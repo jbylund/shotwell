@@ -53,6 +53,25 @@ namespace LibraryFiles {
     public string convert_basename(string basename) { return basename; }
 }
 
+// Records the files that develop() puts on the blacklist, and their size at that moment
+namespace MonitorStub {
+    public Gee.ArrayList<string> blacklisted;
+    public Gee.ArrayList<int64?> sizes;
+}
+
+public class LibraryMonitor {
+    public static void blacklist_file(File file, string reason) {
+        MonitorStub.blacklisted.add(file.get_path());
+        int64 size = -1;
+        try {
+            size = file.query_info(FileAttribute.STANDARD_SIZE, FileQueryInfoFlags.NONE).get_size();
+        } catch (Error err) {
+            // not created
+        }
+        MonitorStub.sizes.add(size);
+    }
+}
+
 public string md5_file(File file) throws Error {
     Checksum md5 = new Checksum(ChecksumType.MD5);
     uint8[] contents;
