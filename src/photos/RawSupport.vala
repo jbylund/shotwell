@@ -368,8 +368,13 @@ public enum RawDeveloper {
     // still usable. Returns null if no image was written; the error is only logged. CAMERA
     // developments come from the camera, so there is nothing to develop and null is returned.
     //
+    // If hide_from_monitor is true, the new file is put on LibraryMonitor's blacklist as soon as
+    // it is claimed, before anything is written to it, so that the monitor does not take it for
+    // a new file in the library before its row is in the database. The caller then removes it
+    // with LibraryMonitor.unblacklist_file().
+    //
     // This does not touch the database or any Photo, so it can run on any thread.
-    public BackingPhotoRow? develop(PhotoFileReader master_reader) {
+    public BackingPhotoRow? develop(PhotoFileReader master_reader, bool hide_from_monitor = false) {
         bool wrote_img_to_disk = false;
         BackingPhotoRow bps = null;
         
@@ -378,6 +383,9 @@ public enum RawDeveloper {
                 try {
                     // Create file and prep.
                     bps = create_backing_row_for_development(master_reader.get_filepath());
+                    if (hide_from_monitor)
+                        LibraryMonitor.blacklist_file(File.new_for_path(bps.filepath), "RawDeveloper.develop");
+                    
                     // Don't rotate this pixbuf before writing it out. We don't
                     // need to because we'll display it using the orientation
                     // from the parent raw file, so rotating it here would cause
@@ -438,6 +446,8 @@ public enum RawDeveloper {
 
                     // Write out file.
                     bps = create_backing_row_for_development(master_reader.get_filepath());
+                    if (hide_from_monitor)
+                        LibraryMonitor.blacklist_file(File.new_for_path(bps.filepath), "RawDeveloper.develop");
 
                     // Peek at data. If we really have a JPEG image, just use it,
                     // otherwise do GdkPixbuf roundtrip

@@ -57,6 +57,8 @@ void reset_stubs() {
     MetadataStub.previews = {};
     MetadataStub.fail_write = false;
     MetadataStub.write_count = 0;
+    MonitorStub.blacklisted = new Gee.ArrayList<string>();
+    MonitorStub.sizes = new Gee.ArrayList<int64?>();
 }
 
 Bytes load_bytes(string path) {
@@ -182,6 +184,40 @@ void add_shotwell_tests() {
     });
 }
 
+void add_monitor_tests() {
+    Test.add_func("/functional/photos/raw/develop_not_hidden_by_default", () => {
+        reset_stubs();
+        MetadataStub.previews = { new BytesPreview(load_bytes(TEST_DATA_DIR + "/shotwell-street.jpg")) };
+
+        assert(RawDeveloper.EMBEDDED.develop(new TestRawReader(make_master())) != null);
+        assert(MonitorStub.blacklisted.size == 0);
+    });
+
+    Test.add_func("/functional/photos/raw/develop_embedded_hidden_from_monitor", () => {
+        reset_stubs();
+        MetadataStub.previews = { new BytesPreview(load_bytes(TEST_DATA_DIR + "/shotwell-street.jpg")) };
+
+        BackingPhotoRow? row = RawDeveloper.EMBEDDED.develop(new TestRawReader(make_master()), true);
+        assert(row != null);
+        // The development is on the blacklist, and was put there while it was still empty
+        assert(MonitorStub.blacklisted.size == 1);
+        assert(MonitorStub.blacklisted[0] == row.filepath);
+        assert(MonitorStub.sizes[0] == 0);
+    });
+
+    Test.add_func("/functional/photos/raw/develop_shotwell_hidden_from_monitor", () => {
+        reset_stubs();
+        var reader = new TestRawReader(make_master());
+        reader.pixbuf = make_pixbuf(37, 23);
+
+        BackingPhotoRow? row = RawDeveloper.SHOTWELL.develop(reader, true);
+        assert(row != null);
+        assert(MonitorStub.blacklisted.size == 1);
+        assert(MonitorStub.blacklisted[0] == row.filepath);
+        assert(MonitorStub.sizes[0] == 0);
+    });
+}
+
 void add_camera_tests() {
     Test.add_func("/functional/photos/raw/develop_camera", () => {
         reset_stubs();
@@ -200,6 +236,7 @@ int main(string[] args) {
     PhotoFileFormat.JFIF.init();
     add_embedded_tests();
     add_shotwell_tests();
+    add_monitor_tests();
     add_camera_tests();
     int result = Test.run();
 
