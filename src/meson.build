@@ -281,7 +281,7 @@ executable(
         'video-support/VideoSourceCollection.vala',
         'video-support/VideoMetadata.vala'
     ] + shotwell_resources + face_sources + benchmark_sources,
-    include_directories : vapi_incdir,
+    include_directories : [vapi_incdir, xxhash_incdir],
     dependencies : [
         shotwell_deps,
         sw_publishing_gui,
@@ -293,6 +293,7 @@ executable(
         '--pkg', 'libgphoto2',
         '--pkg', 'libraw',
         '--pkg', 'version',
+        '--pkg', 'xxh3',
         '--gresources',
         join_paths(meson.project_source_root(), 'data',
         'org.gnome.Shotwell.gresource.xml')

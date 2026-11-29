@@ -22,6 +22,8 @@ jfif_support_test = executable('jfif-support-test',
                                 'jfif/PhotoFileFormat-jfifstub.vala',
                                 'jfif/util_image-stub.vala'],
                                dependencies : [gio, gee, gtk, gexiv2, math, glycin],
+                               include_directories : [vapi_incdir, xxhash_incdir],
+                               vala_args : ['--pkg', 'xxh3'],
                                c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
                              )
 
@@ -44,6 +46,8 @@ raw_developer_test = executable('raw-developer-test',
                                  'jfif/PhotoFileFormat-jfifstub.vala',
                                  'jfif/util_image-stub.vala'],
                                 dependencies : [gio, gee, gtk, libraw, math, glycin],
+                                include_directories : [vapi_incdir, xxhash_incdir],
+                                vala_args : ['--pkg', 'xxh3'],
                                 c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
                               )
 sorted_list_test = executable('sorted-list-test',
@@ -73,6 +77,8 @@ test('byte-budget', byte_budget_test)
 
 content_hash_test = executable('content-hash-test',
   ['ContentHash-Test.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
   dependencies: [gio])
 
 test('content-hash', content_hash_test)

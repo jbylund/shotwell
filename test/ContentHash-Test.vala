@@ -5,6 +5,12 @@
 const string HASH_OF_NOTHING = "d41d8cd98f00b204e9800998ecf8427e";
 const string HASH_OF_ABC = "900150983cd24fb0d6963f7d28e17f72";
 
+// Made with xxhsum 0.8.4 ("xxhsum -H2"), not with this code: the empty input, "abc", and the
+// 200,000-byte pattern that pattern() makes.
+const string XXH3_OF_NOTHING = "99aa06d3014798d86001c324468d497f";
+const string XXH3_OF_ABC = "06b05ab6733a618578af5f94892f3950";
+const string XXH3_OF_PATTERN = "7f2d18d9763912c0a33e3a3486b3aa1e";
+
 uint8[] bytes_of(string text) {
     uint8[] data = new uint8[text.length];
     for (int i = 0; i < text.length; i++)
@@ -30,11 +36,17 @@ void hashes_in_pieces_like_in_one_piece() {
     assert(hasher.get_string() == HASH_OF_ABC);
 }
 
-void hashes_a_file_larger_than_the_read_buffer() throws Error {
-    // 200,000 bytes: three full 64 KB reads and a partial one
+// 200,000 bytes: three full 64 KB reads and a partial one
+uint8[] pattern() {
     uint8[] data = new uint8[200000];
     for (int i = 0; i < data.length; i++)
         data[i] = (uint8) (i * 31 + (i >> 8));
+    
+    return data;
+}
+
+void hashes_a_file_larger_than_the_read_buffer() throws Error {
+    uint8[] data = pattern();
     
     FileIOStream ios;
     File file = File.new_tmp("content-hash-XXXXXX", out ios);
@@ -47,6 +59,52 @@ void hashes_a_file_larger_than_the_read_buffer() throws Error {
     file.delete();
     
     assert(from_file == content_hash_data(data, data.length));
+}
+
+void xxh3_matches_the_reference_values() {
+    assert(content_hash_data(bytes_of(""), 0, HashAlgorithm.XXH3_128) == XXH3_OF_NOTHING);
+    assert(content_hash_data(bytes_of("abc"), 3, HashAlgorithm.XXH3_128) == XXH3_OF_ABC);
+    assert(content_hash_bytes(new Bytes(bytes_of("abc")), HashAlgorithm.XXH3_128) == XXH3_OF_ABC);
+    assert(content_hash_data(bytes_of("abcdef"), 3, HashAlgorithm.XXH3_128) == XXH3_OF_ABC);
+    
+    uint8[] data = pattern();
+    assert(content_hash_data(data, data.length, HashAlgorithm.XXH3_128) == XXH3_OF_PATTERN);
+}
+
+void xxh3_in_pieces_is_the_same_as_in_one_piece() {
+    uint8[] data = pattern();
+    
+    // pieces of 1 byte, 7 bytes, then 4093 bytes at a time, across the internal block sizes
+    var hasher = new ContentHasher(HashAlgorithm.XXH3_128);
+    hasher.update(data[0:1], 1);
+    hasher.update(data[1:8], 7);
+    for (int offset = 8; offset < data.length; offset += 4093) {
+        int length = int.min(4093, data.length - offset);
+        hasher.update(data[offset:offset + length], length);
+    }
+    
+    assert(hasher.get_string() == XXH3_OF_PATTERN);
+}
+
+void xxh3_of_a_file_is_the_same_as_of_its_bytes() throws Error {
+    uint8[] data = pattern();
+    
+    FileIOStream ios;
+    File file = File.new_tmp("content-hash-XXXXXX", out ios);
+    size_t written;
+    ios.output_stream.write_all(data, out written, null);
+    ios.close();
+    
+    string from_file = content_hash_file(file, HashAlgorithm.XXH3_128);
+    file.delete();
+    
+    assert(from_file == XXH3_OF_PATTERN);
+}
+
+void the_default_algorithm_is_md5() {
+    assert(content_hash_data(bytes_of("abc"), 3) == HASH_OF_ABC);
+    assert(content_hash_data(bytes_of("abc"), 3, HashAlgorithm.MD5) == HASH_OF_ABC);
+    assert(HASH_OF_ABC != XXH3_OF_ABC);
 }
 
 void hashing_a_missing_file_fails() {
@@ -71,5 +129,15 @@ void main(string[] args) {
         }
     });
     Test.add_func("/content-hash/missing-file", hashing_a_missing_file_fails);
+    Test.add_func("/content-hash/xxh3/reference-values", xxh3_matches_the_reference_values);
+    Test.add_func("/content-hash/xxh3/pieces", xxh3_in_pieces_is_the_same_as_in_one_piece);
+    Test.add_func("/content-hash/xxh3/file", () => {
+        try {
+            xxh3_of_a_file_is_the_same_as_of_its_bytes();
+        } catch (Error err) {
+            error("%s", err.message);
+        }
+    });
+    Test.add_func("/content-hash/default-algorithm", the_default_algorithm_is_md5);
     Test.run();
 }

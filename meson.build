@@ -32,6 +32,7 @@ configure_file(output : 'config.h', configuration: conf)
 
 config_incdir = include_directories('.')
 vapi_incdir = include_directories('vapi')
+xxhash_incdir = include_directories('third-party/xxhash')
 shotwell_plugin_dir = join_paths(get_option('libdir'), 'shotwell', 'plugins', 'builtin')
 
 cc = meson.get_compiler('c')
