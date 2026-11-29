@@ -27,8 +27,8 @@ public class PhotoImportParams {
     public ImportID import_id;
     public PhotoFileSniffer.Options sniffer_options;
     public string? exif_md5;
-    public string? thumbnail_md5;
-    public string? full_md5;
+    public string? thumbnail_xxh3;
+    public string? full_xxh3;
     
     // IN/OUT:
     public Thumbnails? thumbnails;
@@ -45,15 +45,15 @@ public class PhotoImportParams {
     public RawDeveloper thumbnails_developer = RawDeveloper.CAMERA;
     
     public PhotoImportParams(File file, File? final_associated_file, ImportID import_id, 
-        PhotoFileSniffer.Options sniffer_options, string? exif_md5, string? thumbnail_md5, string? full_md5, 
+        PhotoFileSniffer.Options sniffer_options, string? exif_md5, string? thumbnail_xxh3, string? full_xxh3, 
         Thumbnails? thumbnails = null) {
         this.file = file;
         this.final_associated_file = final_associated_file;
         this.import_id = import_id;
         this.sniffer_options = sniffer_options;
         this.exif_md5 = exif_md5;
-        this.thumbnail_md5 = thumbnail_md5;
-        this.full_md5 = full_md5;
+        this.thumbnail_xxh3 = thumbnail_xxh3;
+        this.full_xxh3 = full_xxh3;
         this.thumbnails = thumbnails;
     }
     
@@ -63,8 +63,8 @@ public class PhotoImportParams {
         this.import_id = import_id;
         this.sniffer_options = PhotoFileSniffer.Options.NO_MD5;
         this.exif_md5 = null;
-        this.thumbnail_md5 = null;
-        this.full_md5 = null;
+        this.thumbnail_xxh3 = null;
+        this.full_xxh3 = null;
         this.thumbnails = null;
     }
 }
@@ -935,7 +935,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     public override BackingFileState[] get_backing_files_state() {
         BackingFileState[] backing = new BackingFileState[0];
         lock (row) {
-            backing += new BackingFileState.from_photo_row(row.master, row.md5);
+            backing += new BackingFileState.from_photo_row(row.master, new ContentHashes(row.xxh3, row.md5));
             if (has_editable())
                 backing += new BackingFileState.from_photo_row(editable, null);
             
@@ -1188,12 +1188,12 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         
         var timestamp = coarsify_date_time(info.get_modification_date_time());
         
-        // if the MD5s were supplied, don't sniff for them. Only the full MD5 is required:
-        // - the caller computed thumbnail_md5 from the same bytes with the same call, so null
+        // if the hashes were supplied, don't sniff for them. Only the full hash is required:
+        // - the caller computed thumbnail_xxh3 from the same bytes with the same call, so null
         //   there means the file has no EXIF thumbnail (or its metadata could not be read), which
         //   is what the sniffer would find too
         // - nothing computes exif_md5; the column has been ignored since database version 6
-        if (params.full_md5 != null)
+        if (params.full_xxh3 != null)
             params.sniffer_options |= PhotoFileSniffer.Options.NO_MD5;
         
         // interrogate file for photo information
@@ -1214,11 +1214,11 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         if (detected == null || detected.file_format == PhotoFileFormat.UNKNOWN)
             return ImportResult.UNSUPPORTED_FORMAT;
         
-        // copy over supplied MD5s if provided
+        // copy over supplied hashes if provided
         if ((params.sniffer_options & PhotoFileSniffer.Options.NO_MD5) != 0) {
             detected.exif_md5 = params.exif_md5;
-            detected.thumbnail_md5 = params.thumbnail_md5;
-            detected.md5 = params.full_md5;
+            detected.thumbnail_xxh3 = params.thumbnail_xxh3;
+            detected.xxh3 = params.full_xxh3;
         }
         
         Orientation orientation = Orientation.TOP_LEFT;
@@ -1229,8 +1229,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         Rating rating = Rating.UNRATED;
         
 #if TRACE_MD5
-        debug("importing MD5 %s: exif=%s preview=%s full=%s", file.get_path(), detected.exif_md5,
-            detected.thumbnail_md5, detected.md5);
+        debug("importing hashes %s: exif=%s preview=%s full=%s", file.get_path(), detected.exif_md5,
+            detected.thumbnail_xxh3, detected.xxh3);
 #endif
         
         if (detected.metadata != null) {
@@ -1272,6 +1272,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         params.row.md5 = detected.md5;
         params.row.thumbnail_md5 = detected.thumbnail_md5;
         params.row.exif_md5 = detected.exif_md5;
+        params.row.xxh3 = detected.xxh3;
+        params.row.thumbnail_xxh3 = detected.thumbnail_xxh3;
         params.row.time_created = 0;
         params.row.flags = 0;
         params.row.master.file_format = detected.file_format;
@@ -1424,6 +1426,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         params.row.md5 = null;
         params.row.thumbnail_md5 = null;
         params.row.exif_md5 = null;
+        params.row.xxh3 = null;
+        params.row.thumbnail_xxh3 = null;
         params.row.time_created = 0;
         params.row.flags = 0;
         params.row.master.file_format = PhotoFileFormat.JFIF;
@@ -1574,7 +1578,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         // build an Alteration list for the relevant changes
         string[] list = new string[0];
         
-        if (updated_row.md5 != detected.md5)
+        // a row without an XXH3 has not been hashed with it, so its content is not known to differ
+        if (updated_row.xxh3 != detected.xxh3)
             list += "metadata:md5";
         
         if (updated_row.master.original_orientation != backing.original_orientation) {
@@ -1609,6 +1614,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         updated_row.md5 = detected.md5;
         updated_row.exif_md5 = detected.exif_md5;
         updated_row.thumbnail_md5 = detected.thumbnail_md5;
+        updated_row.xxh3 = detected.xxh3;
+        updated_row.thumbnail_xxh3 = detected.thumbnail_xxh3;
         
         PhotoMetadata? metadata = null;
         if (detected.metadata != null) {
@@ -1916,19 +1923,19 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // This is not thread-safe.  Obviously, at least one field must be non-null for this to be
     // effective, although there is no guarantee that any one will be sufficient.  file_format
     // should be UNKNOWN if not to require matching file formats.
-    public static bool is_duplicate(File? file, string? thumbnail_md5, string? full_md5,
+    public static bool is_duplicate(File? file, ContentHashes? thumbnail, ContentHashes? full,
         PhotoFileFormat file_format) {
 #if !NO_DUPE_DETECTION
-        return PhotoTable.get_instance().has_duplicate(file, thumbnail_md5, full_md5, file_format);
+        return PhotoTable.get_instance().has_duplicate(file, thumbnail, full, file_format);
 #else
         return false;
 #endif
     }
     
-    protected static PhotoID[]? get_duplicate_ids(File? file, string? thumbnail_md5, string? full_md5,
-        PhotoFileFormat file_format) {
+    protected static PhotoID[]? get_duplicate_ids(File? file, ContentHashes? thumbnail,
+        ContentHashes? full, PhotoFileFormat file_format) {
 #if !NO_DUPE_DETECTION
-        return PhotoTable.get_instance().get_duplicate_ids(file, thumbnail_md5, full_md5, file_format);
+        return PhotoTable.get_instance().get_duplicate_ids(file, thumbnail, full, file_format);
 #else
         return null;
 #endif
@@ -2161,9 +2168,9 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
     }
     
-    public override string get_master_md5() {
+    public override ContentHashes get_master_hashes() {
         lock (row) {
-            return row.md5;
+            return new ContentHashes(row.xxh3, row.md5);
         }
     }
     
@@ -2431,7 +2438,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         bool success;
         lock (row) {
             success = PhotoTable.get_instance().master_exif_updated(get_photo_id(), info.get_size(),
-                timestamp, detected.md5, detected.exif_md5, detected.thumbnail_md5, row);
+                timestamp, detected.md5, detected.exif_md5, detected.thumbnail_md5, detected.xxh3,
+                detected.thumbnail_xxh3, row);
         }
         
         if (success)
@@ -5204,8 +5212,8 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
         return photo;
     }
     
-    public LibraryPhoto? get_trashed_by_md5(string md5) {
-        return (LibraryPhoto?) get_trashcan().fetch_by_md5(md5);
+    public LibraryPhoto? get_trashed_by_hashes(ContentHashes hashes) {
+        return (LibraryPhoto?) get_trashcan().fetch_by_hashes(hashes);
     }
     
     public LibraryPhoto? get_offline_by_file(File file) {
@@ -5217,8 +5225,8 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
         return photo;
     }
     
-    public LibraryPhoto? get_offline_by_md5(string md5) {
-        return (LibraryPhoto?) get_offline_bin().fetch_by_md5(md5);
+    public LibraryPhoto? get_offline_by_hashes(ContentHashes hashes) {
+        return (LibraryPhoto?) get_offline_bin().fetch_by_hashes(hashes);
     }
     
     public int get_offline_count() {
@@ -5655,14 +5663,14 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         base.destroy();
     }
     
-    public static bool has_nontrash_duplicate(File? file, string? thumbnail_md5, string? full_md5,
-        PhotoFileFormat file_format) {
-        return get_nontrash_duplicate(file, thumbnail_md5, full_md5, file_format).is_valid();
+    public static bool has_nontrash_duplicate(File? file, ContentHashes? thumbnail,
+        ContentHashes? full, PhotoFileFormat file_format) {
+        return get_nontrash_duplicate(file, thumbnail, full, file_format).is_valid();
     }
     
-    public static PhotoID get_nontrash_duplicate(File? file, string? thumbnail_md5,
-        string? full_md5, PhotoFileFormat file_format) {
-        PhotoID[]? ids = get_duplicate_ids(file, thumbnail_md5, full_md5, file_format);
+    public static PhotoID get_nontrash_duplicate(File? file, ContentHashes? thumbnail,
+        ContentHashes? full, PhotoFileFormat file_format) {
+        PhotoID[]? ids = get_duplicate_ids(file, thumbnail, full, file_format);
         
         if (ids == null || ids.length == 0)
             return PhotoID(); // return an invalid PhotoID

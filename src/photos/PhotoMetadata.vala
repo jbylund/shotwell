@@ -254,7 +254,8 @@ public class PhotoMetadata : MediaMetadata {
     
     private GExiv2.Metadata exiv2 = new GExiv2.Metadata();
     string source_name = "<uninitialized>";
-    private string? thumbnail_md5 = null;
+    private ContentHashes? thumbnail_hashes_cache = null;
+    private bool thumbnail_hashes_have_md5 = false;
     
     public PhotoMetadata() {
     }
@@ -749,20 +750,21 @@ public class PhotoMetadata : MediaMetadata {
         set_all_generic(tags, option, (tag) => { set_date_time(tag, date_time); });
     }
     
-    // Returns raw bytes of EXIF preview, if present
-    public string? thumbnail_hash() {
-        if (this.thumbnail_md5 != null) {
-            return this.thumbnail_md5;
-        }
-
+    // The hashes of the bytes of the EXIF preview; empty if there is none. The MD5 is only
+    // made when asked for (see LegacyHashes), and the result is kept.
+    public ContentHashes thumbnail_hashes(bool with_md5) {
+        if (thumbnail_hashes_cache != null && (!with_md5 || thumbnail_hashes_have_md5))
+            return thumbnail_hashes_cache;
+        
         uchar[] buffer;
-        if (exiv2.get_exif_thumbnail(out buffer)) {
-            this.thumbnail_md5 = content_hash_data(buffer, buffer.length);
-
-            return this.thumbnail_md5;
-         }
-
-        return null;
+        if (exiv2.get_exif_thumbnail(out buffer))
+            thumbnail_hashes_cache = content_hashes_data(buffer, buffer.length, with_md5);
+        else
+            thumbnail_hashes_cache = new ContentHashes(null, null);
+        
+        thumbnail_hashes_have_md5 = with_md5;
+        
+        return thumbnail_hashes_cache;
     }
     
     public uint get_preview_count() {

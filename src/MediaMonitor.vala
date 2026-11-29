@@ -67,8 +67,9 @@ public abstract class MoveCandidates : Object {
     // The only candidate, if get_count() is 1.
     public abstract Monitorable? get_single();
     
-    // The candidates whose hash is md5.  Null if there are none.
-    public abstract Gee.Collection<Monitorable>? with_md5(string md5);
+    // The candidates whose hash is the same as the file's, by the algorithm that both have.  Null
+    // if there are none.
+    public abstract Gee.Collection<Monitorable>? with_hashes(ContentHashes hashes);
 }
 
 // Candidates that are already known, narrowed by comparing each one's hash.
@@ -90,10 +91,10 @@ public class ListMoveCandidates : MoveCandidates {
         return null;
     }
     
-    public override Gee.Collection<Monitorable>? with_md5(string md5) {
+    public override Gee.Collection<Monitorable>? with_hashes(ContentHashes hashes) {
         Gee.ArrayList<Monitorable> matching = new Gee.ArrayList<Monitorable>();
         foreach (Monitorable candidate in candidates) {
-            if (candidate.get_master_md5() == md5)
+            if (candidate.get_master_hashes().matches(hashes))
                 matching.add(candidate);
         }
         
@@ -120,20 +121,21 @@ public class MoveIndex : Object {
     private class Key {
         public int64 size;
         public int64 mtime;
-        public string md5;
+        // the hash, and the algorithm it is of: "x:" for XXH3, "m:" for MD5
+        public string hash_key;
         
-        public Key(int64 size, int64 mtime, string md5) {
+        public Key(int64 size, int64 mtime, string hash_key) {
             this.size = size;
             this.mtime = mtime;
-            this.md5 = md5;
+            this.hash_key = hash_key;
         }
         
         public static uint hash(Key key) {
-            return (uint) (key.size ^ (key.size >> 32) ^ (key.mtime * 0x9E3779B1)) ^ str_hash(key.md5);
+            return (uint) (key.size ^ (key.size >> 32) ^ (key.mtime * 0x9E3779B1)) ^ str_hash(key.hash_key);
         }
         
         public static bool equal(Key a, Key b) {
-            return a.size == b.size && a.mtime == b.mtime && a.md5 == b.md5;
+            return a.size == b.size && a.mtime == b.mtime && a.hash_key == b.hash_key;
         }
     }
     
@@ -156,8 +158,8 @@ public class MoveIndex : Object {
             return entry.first;
         }
         
-        public override Gee.Collection<Monitorable>? with_md5(string md5) {
-            return index.items.get(new Key(stamp.size, stamp.mtime, md5));
+        public override Gee.Collection<Monitorable>? with_hashes(ContentHashes hashes) {
+            return index.find(stamp, hashes);
         }
     }
     
@@ -167,8 +169,9 @@ public class MoveIndex : Object {
         new Gee.HashMap<Key, Gee.ArrayList<Monitorable>>(Key.hash, Key.equal);
     
     // An item without a modification time can never match.  One without a hash counts as a
-    // candidate for its size and time, but cannot be found by hash.
-    public void add(int64 size, DateTime? mtime, string? md5, Monitorable item) {
+    // candidate for its size and time, but cannot be found by hash.  An item is found by each
+    // of the hashes that it has.
+    public void add(int64 size, DateTime? mtime, ContentHashes? hashes, Monitorable item) {
         if (mtime == null)
             return;
         
@@ -181,10 +184,17 @@ public class MoveIndex : Object {
         }
         entry.count++;
         
-        if (md5 == null)
+        if (hashes == null)
             return;
         
-        Key key = new Key(size, seconds, md5);
+        if (hashes.xxh3 != null)
+            add_item(new Key(size, seconds, "x:" + hashes.xxh3), item);
+        
+        if (hashes.md5 != null)
+            add_item(new Key(size, seconds, "m:" + hashes.md5), item);
+    }
+    
+    private void add_item(Key key, Monitorable item) {
         Gee.ArrayList<Monitorable>? list = items.get(key);
         if (list == null) {
             list = new Gee.ArrayList<Monitorable>();
@@ -192,6 +202,31 @@ public class MoveIndex : Object {
         }
         
         list.add(item);
+    }
+    
+    // The items with this size and time that have the same hash, by XXH3 and by MD5; null if
+    // there are none.
+    private Gee.Collection<Monitorable>? find(FileStamp stamp, ContentHashes hashes) {
+        Gee.ArrayList<Monitorable>? by_xxh3 = (hashes.xxh3 != null)
+            ? items.get(new Key(stamp.size, stamp.mtime, "x:" + hashes.xxh3)) : null;
+        Gee.ArrayList<Monitorable>? by_md5 = (hashes.md5 != null)
+            ? items.get(new Key(stamp.size, stamp.mtime, "m:" + hashes.md5)) : null;
+        
+        if (by_md5 == null)
+            return by_xxh3;
+        
+        if (by_xxh3 == null)
+            return by_md5;
+        
+        // an item that has both hashes is in both lists
+        Gee.ArrayList<Monitorable> both = new Gee.ArrayList<Monitorable>();
+        both.add_all(by_xxh3);
+        foreach (Monitorable item in by_md5) {
+            if (!both.contains(item))
+                both.add(item);
+        }
+        
+        return both;
     }
     
     // Returns null if no item has this file's size and modification time.

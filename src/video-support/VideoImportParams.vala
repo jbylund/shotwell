@@ -6,7 +6,7 @@ public class VideoImportParams {
     // IN:
     public File file;
     public ImportID import_id = ImportID();
-    public string? md5;
+    public string? xxh3;
     public DateTime? exposure_time_override;
 
     // IN/OUT:
@@ -15,11 +15,11 @@ public class VideoImportParams {
     // OUT:
     public VideoRow row = new VideoRow();
 
-    public VideoImportParams(File file, ImportID import_id, string? md5,
+    public VideoImportParams(File file, ImportID import_id, string? xxh3,
         Thumbnails? thumbnails = null, DateTime? exposure_time_override = null) {
         this.file = file;
         this.import_id = import_id;
-        this.md5 = md5;
+        this.xxh3 = xxh3;
         this.thumbnails = thumbnails;
         this.exposure_time_override = exposure_time_override;
     }

@@ -25,6 +25,7 @@ public class TombstoneRow {
     public string filepath;
     public int64 filesize;
     public string? md5;
+    public string? xxh3;
     public int64 time_created;
     public Tombstone.Reason reason;
 } 
@@ -65,12 +66,15 @@ public class TombstoneTable : DatabaseTable {
         return instance;
     }
     
-    public TombstoneRow add(string filepath, int64 filesize, string? md5, Tombstone.Reason reason)
-        throws DatabaseError {
+    public TombstoneRow add(string filepath, int64 filesize, ContentHashes? hashes,
+        Tombstone.Reason reason) throws DatabaseError {
+        string? md5 = (hashes != null) ? hashes.md5 : null;
+        string? xxh3 = (hashes != null) ? hashes.xxh3 : null;
+        
         Sqlite.Statement stmt;
         int res = db.prepare_v2("INSERT INTO TombstoneTable "
-            + "(filepath, filesize, md5, time_created, reason) "
-            + "VALUES (?, ?, ?, ?, ?)",
+            + "(filepath, filesize, md5, time_created, reason, xxh3) "
+            + "VALUES (?, ?, ?, ?, ?, ?)",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -86,16 +90,23 @@ public class TombstoneTable : DatabaseTable {
         assert(res == Sqlite.OK);
         res = stmt.bind_int(5, reason.serialize());
         assert(res == Sqlite.OK);
+        res = stmt.bind_text(6, xxh3);
+        assert(res == Sqlite.OK);
         
         res = stmt.step();
         if (res != Sqlite.DONE)
             throw_error("TombstoneTable.add", res);
+        
+        // a tombstone that only has an MD5 can only be matched by it
+        if (xxh3 == null)
+            LegacyHashes.add_size(filesize);
         
         TombstoneRow row = new TombstoneRow();
         row.id = TombstoneID(db.last_insert_rowid());
         row.filepath = filepath;
         row.filesize = filesize;
         row.md5 = md5;
+        row.xxh3 = xxh3;
         row.time_created = time_created;
         row.reason = reason;
         
@@ -108,8 +119,8 @@ public class TombstoneTable : DatabaseTable {
             return null;
         
         Sqlite.Statement stmt;
-        int res = db.prepare_v2("SELECT id, filepath, filesize, md5, time_created, reason "
-            + "FROM TombstoneTable", -1, out stmt);
+        int res = db.prepare_v2("SELECT id, filepath, filesize, md5, time_created, reason, "
+            + "xxh3 FROM TombstoneTable", -1, out stmt);
         assert(res == Sqlite.OK);
         
         TombstoneRow[] rows = new TombstoneRow[row_count];
@@ -129,6 +140,7 @@ public class TombstoneTable : DatabaseTable {
             row.md5 = stmt.column_text(3);
             row.time_created = stmt.column_int64(4);
             row.reason = Tombstone.Reason.unserialize(stmt.column_int(5));
+            row.xxh3 = stmt.column_text(6);
             
             rows[index++] = row;
         }

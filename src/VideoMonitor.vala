@@ -133,7 +133,7 @@ private class VideoMonitor : MediaMonitor {
     
     private void add_to_snapshot(Video video) {
         videos_for_moves.add((int64) video.get_filesize(), video.get_timestamp(),
-            video.get_master_md5(), video);
+            video.get_master_hashes(), video);
     }
     
     // Same result as candidates_for_unknown_file(), from the snapshot.

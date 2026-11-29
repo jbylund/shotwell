@@ -425,6 +425,22 @@ public abstract class DatabaseTable {
         return add_column(table_name, column_name, column_constraints);
     }
     
+    // The first column of every row of a query without parameters, as integers (NULL is 0)
+    public static Gee.ArrayList<int64?> query_int64s(string sql) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2(sql, -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        Gee.ArrayList<int64?> values = new Gee.ArrayList<int64?>();
+        while ((res = stmt.step()) == Sqlite.ROW)
+            values.add(stmt.column_int64(0));
+        
+        if (res != Sqlite.DONE)
+            fatal("query_int64s", res);
+        
+        return values;
+    }
+    
     // Adds the XXH3 hash columns of a table that has them (see docs/xxhash-migration-plan.md). A
     // row's XXH3 column is NULL until the row has been hashed; the rows of a table that have no
     // XXH3 yet are the "legacy" rows, which can only be matched by their MD5. Fatal on failure,

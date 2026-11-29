@@ -20,7 +20,7 @@ public class PhotoMetadata {
         MetadataStub.write_count++;
     }
 
-    public string? thumbnail_hash() { return null; }
+    public ContentHashes thumbnail_hashes(bool with_md5) { return new ContentHashes(null, null); }
     public uint get_preview_count() { return MetadataStub.previews.length; }
     public PhotoPreview? get_preview(uint number) { return MetadataStub.previews[number]; }
 }

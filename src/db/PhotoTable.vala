@@ -76,6 +76,9 @@ public class PhotoRow {
     public string md5;
     public string thumbnail_md5;
     public string exif_md5;
+    // XXH3 (schema version 25); NULL for a row that has not been hashed since
+    public string? xxh3;
+    public string? thumbnail_xxh3;
     public int64 time_created;
     public uint64 flags;
     public Rating rating;
@@ -222,8 +225,9 @@ public class PhotoTable : DatabaseTable {
         int res = db.prepare_v2(
             "INSERT INTO PhotoTable (filename, width, height, filesize, timestamp, exposure_time, "
             + "orientation, original_orientation, import_id, event_id, md5, thumbnail_md5, "
-            + "exif_md5, time_created, file_format, title, rating, editable_id, developer, has_gps, gps_lat, gps_lon, comment) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + "exif_md5, time_created, file_format, title, rating, editable_id, developer, has_gps, gps_lat, gps_lon, comment, "
+            + "xxh3, thumbnail_xxh3) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -283,6 +287,10 @@ public class PhotoTable : DatabaseTable {
         assert(res == Sqlite.OK);
         res = stmt.bind_text(23, photo_row.comment);
         assert(res == Sqlite.OK);
+        res = stmt.bind_text(24, photo_row.xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_text(25, photo_row.thumbnail_xxh3);
+        assert(res == Sqlite.OK);
         
         res = stmt.step();
         if (res != Sqlite.DONE) {
@@ -313,7 +321,8 @@ public class PhotoTable : DatabaseTable {
             "UPDATE PhotoTable SET width = ?, height = ?, filesize = ?, timestamp = ?, "
             + "exposure_time = ?, orientation = ?, original_orientation = ?, md5 = ?, " 
             + "exif_md5 = ?, thumbnail_md5 = ?, file_format = ?, title = ?, "
-            + "has_gps = ?, gps_lat = ?, gps_lon = ?, time_reimported = ? "
+            + "has_gps = ?, gps_lat = ?, gps_lon = ?, time_reimported = ?, "
+            + "xxh3 = ?, thumbnail_xxh3 = ? "
             + "WHERE id = ?", -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -355,7 +364,11 @@ public class PhotoTable : DatabaseTable {
         assert(res == Sqlite.OK);
         res = stmt.bind_int64(16, time_reimported);
         assert(res == Sqlite.OK);
-        res = stmt.bind_int64(17, row.photo_id.id);
+        res = stmt.bind_text(17, row.xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_text(18, row.thumbnail_xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_int64(19, row.photo_id.id);
         assert(res == Sqlite.OK);
         
         res = stmt.step();
@@ -367,11 +380,12 @@ public class PhotoTable : DatabaseTable {
     }
 
     public bool master_exif_updated(PhotoID photoID, int64 filesize, DateTime timestamp, 
-        string md5, string? exif_md5, string? thumbnail_md5, PhotoRow row) {
+        string? md5, string? exif_md5, string? thumbnail_md5, string? xxh3, string? thumbnail_xxh3,
+        PhotoRow row) {
         Sqlite.Statement stmt;
         int res = db.prepare_v2(
             "UPDATE PhotoTable SET filesize = ?, timestamp = ?, md5 = ?, exif_md5 = ?,"
-            + "thumbnail_md5 =? WHERE id = ?", -1, out stmt);
+            + "thumbnail_md5 =?, xxh3 = ?, thumbnail_xxh3 = ? WHERE id = ?", -1, out stmt);
         assert(res == Sqlite.OK);
         
         res = stmt.bind_int64(1, filesize);
@@ -384,7 +398,11 @@ public class PhotoTable : DatabaseTable {
         assert(res == Sqlite.OK);
         res = stmt.bind_text(5, thumbnail_md5);
         assert(res == Sqlite.OK);
-        res = stmt.bind_int64(6, photoID.id);
+        res = stmt.bind_text(6, xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_text(7, thumbnail_xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_int64(8, photoID.id);
         assert(res == Sqlite.OK);
         
         res = stmt.step();
@@ -400,6 +418,8 @@ public class PhotoTable : DatabaseTable {
         row.md5 = md5;
         row.exif_md5 = exif_md5;
         row.thumbnail_md5 = thumbnail_md5;
+        row.xxh3 = xxh3;
+        row.thumbnail_xxh3 = thumbnail_xxh3;
         
         return true;
     }
@@ -428,7 +448,8 @@ public class PhotoTable : DatabaseTable {
             + "original_orientation, import_id, event_id, transformations, md5, thumbnail_md5, "
             + "exif_md5, time_created, flags, rating, file_format, title, backlinks, "
             + "time_reimported, editable_id, metadata_dirty, developer, develop_shotwell_id, "
-            + "develop_camera_id, develop_embedded_id, has_gps, gps_lat, gps_lon, comment "
+            + "develop_camera_id, develop_embedded_id, has_gps, gps_lat, gps_lon, comment, "
+            + "xxh3, thumbnail_xxh3 "
             + "FROM PhotoTable WHERE id=?", 
             -1, out stmt);
         assert(res == Sqlite.OK);
@@ -476,6 +497,8 @@ public class PhotoTable : DatabaseTable {
         row.gps_coords.latitude = stmt.column_double(28);
         row.gps_coords.longitude = stmt.column_double(29);
         row.comment = stmt.column_text(30);
+        row.xxh3 = stmt.column_text(31);
+        row.thumbnail_xxh3 = stmt.column_text(32);
         
         return row;
     }
@@ -487,7 +510,8 @@ public class PhotoTable : DatabaseTable {
             + "original_orientation, import_id, event_id, transformations, md5, thumbnail_md5, "
             + "exif_md5, time_created, flags, rating, file_format, title, backlinks, time_reimported, "
             + "editable_id, metadata_dirty, developer, develop_shotwell_id, develop_camera_id, " 
-            + "develop_embedded_id, has_gps, gps_lat, gps_lon, comment FROM PhotoTable",
+            + "develop_embedded_id, has_gps, gps_lat, gps_lon, comment, "
+            + "xxh3, thumbnail_xxh3 FROM PhotoTable",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -531,6 +555,8 @@ public class PhotoTable : DatabaseTable {
             row.gps_coords.latitude = stmt.column_double(29);
             row.gps_coords.longitude = stmt.column_double(30);
             row.comment = stmt.column_text(31);
+            row.xxh3 = stmt.column_text(32);
+            row.thumbnail_xxh3 = stmt.column_text(33);
             
             validate_orientation(row);
             
@@ -553,8 +579,9 @@ public class PhotoTable : DatabaseTable {
             + "timestamp, exposure_time, orientation, original_orientation, import_id, event_id, "
             + "transformations, md5, thumbnail_md5, exif_md5, time_created, flags, rating, "
             + "file_format, title, has_gps, gps_lat, gps_lon, editable_id, developer, "
-            + "develop_shotwell_id, develop_camera_id, develop_embedded_id, comment) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + "develop_shotwell_id, develop_camera_id, develop_embedded_id, comment, "
+            + "xxh3, thumbnail_xxh3) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -617,6 +644,10 @@ public class PhotoTable : DatabaseTable {
         res = stmt.bind_int64(27, develop_embedded_id.id);
         assert(res == Sqlite.OK);
         res = stmt.bind_text(28, original.comment);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_text(29, original.xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_text(30, original.thumbnail_xxh3);
         assert(res == Sqlite.OK);
         
         res = stmt.step();
@@ -969,10 +1000,49 @@ public class PhotoTable : DatabaseTable {
     }
     
     // Use PhotoFileFormat.UNKNOWN if not to search for matching file format; it's only used if
-    // searching for MD5 duplicates.
-    private Sqlite.Statement get_duplicate_stmt(File? file, string? thumbnail_md5, string? md5,
-        PhotoFileFormat file_format) {
-        assert(file != null || thumbnail_md5 != null || md5 != null);
+    // searching for hash duplicates.
+    //
+    // A row is matched on the hash of the algorithm that it has: by its XXH3 if it has one, and
+    // otherwise by its MD5 (a legacy row, see LegacyHashes). So the MD5 in the hashes is only
+    // needed when a legacy row could be the same file. A row that has no full hash at all is
+    // matched by its thumbnail hash, in the same way.
+    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? thumbnail,
+        ContentHashes? full, PhotoFileFormat file_format) {
+        bool have_thumbnail = thumbnail != null && !thumbnail.is_empty();
+        bool have_full = full != null && !full.is_empty();
+        assert(file != null || have_thumbnail || have_full);
+        
+        Gee.ArrayList<string> values = new Gee.ArrayList<string>();
+        Gee.ArrayList<string> terms = new Gee.ArrayList<string>();
+        
+        if (have_full) {
+            if (full.xxh3 != null) {
+                terms.add("xxh3=?");
+                values.add(full.xxh3);
+            }
+            
+            if (full.md5 != null) {
+                terms.add("(xxh3 IS NULL AND md5=?)");
+                values.add(full.md5);
+            }
+        }
+        
+        if (have_thumbnail) {
+            Gee.ArrayList<string> thumbnail_terms = new Gee.ArrayList<string>();
+            if (thumbnail.xxh3 != null) {
+                thumbnail_terms.add("thumbnail_xxh3=?");
+                values.add(thumbnail.xxh3);
+            }
+            
+            if (thumbnail.md5 != null) {
+                thumbnail_terms.add("(thumbnail_xxh3 IS NULL AND thumbnail_md5=?)");
+                values.add(thumbnail.md5);
+            }
+            
+            // when a full hash is given, only the rows that have none are matched by thumbnail
+            string guard = have_full ? "xxh3 IS NULL AND md5 IS NULL AND " : "";
+            terms.add("(%s(%s))".printf(guard, string.joinv(" OR ", thumbnail_terms.to_array())));
+        }
         
         string sql = "SELECT id FROM PhotoTable WHERE";
         bool first = true;
@@ -982,24 +1052,9 @@ public class PhotoTable : DatabaseTable {
             first = false;
         }
         
-        if (thumbnail_md5 != null || md5 != null) {
-            if (first)
-                sql += " ((";
-            else
-                sql += " OR ((";
-            first = false;
-            
-            if (md5 != null) {
-                sql += " md5=?";
-
-            }
-            if (thumbnail_md5 != null) {
-                if (md5 == null)
-                    sql += " thumbnail_md5=?";
-                else
-                    sql += " OR (md5 IS NULL AND thumbnail_md5=?)";
-            }
-            
+        if (terms.size > 0) {
+            sql += first ? " ((" : " OR ((";
+            sql += string.joinv(" OR ", terms.to_array());
             sql += ")";
             
             if (file_format != PhotoFileFormat.UNKNOWN)
@@ -1019,17 +1074,13 @@ public class PhotoTable : DatabaseTable {
             assert(res == Sqlite.OK);
         }
         
-        if (thumbnail_md5 != null) {
-            res = stmt.bind_text(col++, thumbnail_md5);
+        // the values were added in the order of the terms
+        foreach (string value in values) {
+            res = stmt.bind_text(col++, value);
             assert(res == Sqlite.OK);
         }
         
-        if (md5 != null) {
-            res = stmt.bind_text(col++, md5);
-            assert(res == Sqlite.OK);
-        }
-        
-        if ((thumbnail_md5 != null || md5 != null) && file_format != PhotoFileFormat.UNKNOWN) {
+        if (terms.size > 0 && file_format != PhotoFileFormat.UNKNOWN) {
             res = stmt.bind_int(col++, file_format.serialize());
             assert(res == Sqlite.OK);
         }
@@ -1037,8 +1088,9 @@ public class PhotoTable : DatabaseTable {
         return stmt;
     }
 
-    public bool has_duplicate(File? file, string? thumbnail_md5, string? md5, PhotoFileFormat file_format) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail_md5, md5, file_format);
+    public bool has_duplicate(File? file, ContentHashes? thumbnail, ContentHashes? full,
+        PhotoFileFormat file_format) {
+        Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail, full, file_format);
         int res = stmt.step();
         
         if (res == Sqlite.DONE) {
@@ -1054,9 +1106,9 @@ public class PhotoTable : DatabaseTable {
         }
     }
     
-    public PhotoID[] get_duplicate_ids(File? file, string? thumbnail_md5, string? md5,
+    public PhotoID[] get_duplicate_ids(File? file, ContentHashes? thumbnail, ContentHashes? full,
         PhotoFileFormat file_format) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail_md5, md5, file_format);
+        Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail, full, file_format);
         
         PhotoID[] ids = new PhotoID[0];
 

@@ -193,7 +193,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             
         ContentHasher? hasher = null;
         if (calc_md5)
-            hasher = new ContentHasher();
+            hasher = new ContentHasher(HashAlgorithm.XXH3_128);
         
         detected.metadata = new PhotoMetadata();
         try {
@@ -204,7 +204,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
         }
         
         if (calc_md5 && detected.metadata != null) {
-            detected.thumbnail_md5 = detected.metadata.thumbnail_hash();
+            detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
         }
     
         if (calc_md5) {
@@ -228,7 +228,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             if (fins != null)
                 fins.close(null);
             
-            detected.md5 = hasher.get_string();
+            detected.xxh3 = hasher.get_string();
         }
                 
         return detected;

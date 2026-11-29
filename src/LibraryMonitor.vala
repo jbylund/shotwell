@@ -130,9 +130,9 @@ public class LibraryMonitor : DirectoryMonitor {
             
             // The hash picks the candidates out of however many share the file's size and
             // modification time, so the file is read once.
-            string? md5 = null;
+            ContentHashes hashes;
             try {
-                md5 = content_hash_file(file);
+                hashes = LegacyHashes.hash_file(file);
             } catch (Error err) {
                 this.err = err;
                 
@@ -140,13 +140,13 @@ public class LibraryMonitor : DirectoryMonitor {
             }
             
             foreach (MoveCandidates group in candidates) {
-                Gee.Collection<Monitorable>? with_md5 = group.with_md5(md5);
-                if (with_md5 == null)
+                Gee.Collection<Monitorable>? with_hashes = group.with_hashes(hashes);
+                if (with_hashes == null)
                     continue;
                 
-                foreach (Monitorable candidate in with_md5) {
+                foreach (Monitorable candidate in with_hashes) {
                     // the hash may have changed since the candidates were collected
-                    if (candidate.get_master_md5() != md5)
+                    if (!candidate.get_master_hashes().matches(hashes))
                         continue;
                     
                     // weed out any candidate that already has a backing master
@@ -187,9 +187,9 @@ public class LibraryMonitor : DirectoryMonitor {
         }
         
         public override void execute() {
-            string? md5 = null;
+            ContentHashes hashes;
             try {
-                md5 = content_hash_file(file);
+                hashes = LegacyHashes.hash_file(file);
             } catch (Error err) {
                 this.err = err;
                 
@@ -197,7 +197,7 @@ public class LibraryMonitor : DirectoryMonitor {
             }
             
             foreach (Monitorable candidate in candidates) {
-                if (candidate.get_master_md5() == md5) {
+                if (candidate.get_master_hashes().matches(hashes)) {
                     match = candidate;
                     
                     break;

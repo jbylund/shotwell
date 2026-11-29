@@ -449,7 +449,8 @@ public class BatchImport : Object {
     private ulong last_preparing_ms = 0;
     private Gee.HashSet<File> skipset;
 #if !NO_DUPE_DETECTION
-    private Gee.HashMap<string, File> imported_full_md5_table = new Gee.HashMap<string, File>();
+    // by XXH3: every file of the import has one, even when the library has none yet
+    private Gee.HashMap<string, File> imported_full_hash_table = new Gee.HashMap<string, File>();
 #endif
     private uint throbber_id = 0;
     private uint max_outstanding_import_jobs = Workers.thread_per_cpu_minus_one();
@@ -750,15 +751,13 @@ public class BatchImport : Object {
     // library and therefore not detected there.
     private File? get_in_current_import(PreparedFile prepared_file) {
 #if !NO_DUPE_DETECTION
-        if (prepared_file.full_md5 != null
-            && imported_full_md5_table.has_key(prepared_file.full_md5)) {
-            
-            return imported_full_md5_table.get(prepared_file.full_md5);
-        }
+        string? full_xxh3 = prepared_file.full.xxh3;
+        if (full_xxh3 != null && imported_full_hash_table.has_key(full_xxh3))
+            return imported_full_hash_table.get(full_xxh3);
         
         // add for next one
-        if (prepared_file.full_md5 != null)
-            imported_full_md5_table.set(prepared_file.full_md5, prepared_file.file);
+        if (full_xxh3 != null)
+            imported_full_hash_table.set(full_xxh3, prepared_file.file);
 #endif
         return null;
     }
@@ -855,10 +854,10 @@ public class BatchImport : Object {
             
             // now check if the file is a duplicate
             
-            if (prepared_file.is_video && Video.is_duplicate(prepared_file.file, prepared_file.full_md5)) {
+            if (prepared_file.is_video && Video.is_duplicate(prepared_file.file, prepared_file.full)) {
                 VideoID[] duplicate_ids =
                     VideoTable.get_instance().get_duplicate_ids(prepared_file.file,
-                    prepared_file.full_md5);
+                    prepared_file.full);
                 assert(duplicate_ids.length > 0);
                 
                 DuplicatedFile? duplicated_file =
@@ -869,7 +868,7 @@ public class BatchImport : Object {
                     Video? dupe_video =
                         (Video) Video.global.get_offline_bin().fetch_by_master_file(prepared_file.file);
                     if (dupe_video == null)
-                        dupe_video = (Video) Video.global.get_offline_bin().fetch_by_md5(prepared_file.full_md5);
+                        dupe_video = (Video) Video.global.get_offline_bin().fetch_by_hashes(prepared_file.full);
                     
                     if(dupe_video != null) {
                         debug("duplicate video found offline, marking as online: %s",
@@ -906,15 +905,15 @@ public class BatchImport : Object {
                     prepared_file.file.get_path(), prepared_file.file.get_path(),
                     DuplicatedFile.create_from_file(get_in_current_import(prepared_file)),
                     ImportResult.PHOTO_EXISTS);
-            } else if (Photo.is_duplicate(prepared_file.file, null, prepared_file.full_md5,
+            } else if (Photo.is_duplicate(prepared_file.file, null, prepared_file.full,
                 prepared_file.file_format)) {
                 if (untrash_duplicates) {
                     // If a file is being linked and has a dupe in the trash, we take it out of the trash
                     // and revert its edits.
                     photo = LibraryPhoto.global.get_trashed_by_file(prepared_file.file);
                     
-                    if (photo == null && prepared_file.full_md5 != null)
-                        photo = LibraryPhoto.global.get_trashed_by_md5(prepared_file.full_md5);
+                    if (photo == null && !prepared_file.full.is_empty())
+                        photo = LibraryPhoto.global.get_trashed_by_hashes(prepared_file.full);
                     
                     if (photo != null) {
                         debug("duplicate linked photo found in trash, untrashing and removing transforms for %s",
@@ -930,8 +929,8 @@ public class BatchImport : Object {
                     // if a duplicate is found marked offline, make it online
                     photo = LibraryPhoto.global.get_offline_by_file(prepared_file.file);
                     
-                    if (photo == null && prepared_file.full_md5 != null)
-                        photo = LibraryPhoto.global.get_offline_by_md5(prepared_file.full_md5);
+                    if (photo == null && !prepared_file.full.is_empty())
+                        photo = LibraryPhoto.global.get_offline_by_hashes(prepared_file.full);
                     
                     if (photo != null) {
                         debug("duplicate photo found marked offline, marking online: %s",
@@ -960,7 +959,7 @@ public class BatchImport : Object {
                 
                 PhotoID[] photo_ids =
                     PhotoTable.get_instance().get_duplicate_ids(prepared_file.file, null,
-                    prepared_file.full_md5, prepared_file.file_format);
+                    prepared_file.full, prepared_file.file_format);
                 assert(photo_ids.length > 0);
                 
                 DuplicatedFile duplicated_file = DuplicatedFile.create_from_photo_id(photo_ids[0]);
@@ -1685,14 +1684,15 @@ private class PreparedFile {
     public string dest_id;
     public bool copy_to_library;
     public string? exif_md5;
-    public string? thumbnail_md5;
-    public string? full_md5;
+    public ContentHashes thumbnail;
+    // XXH3 always; the MD5 only if a row of the library that has no XXH3 could be this file
+    public ContentHashes full;
     public PhotoFileFormat file_format;
     public uint64 filesize;
     public bool is_video;
     
     public PreparedFile(BatchImportJob job, File file, File? associated_file, string source_id, string dest_id, 
-        bool copy_to_library, string? exif_md5, string? thumbnail_md5, string? full_md5, 
+        bool copy_to_library, string? exif_md5, ContentHashes thumbnail, ContentHashes full, 
         PhotoFileFormat file_format, uint64 filesize, bool is_video = false) {
         this.job = job;
         this.result = ImportResult.SUCCESS;
@@ -1702,8 +1702,8 @@ private class PreparedFile {
         this.dest_id = dest_id;
         this.copy_to_library = copy_to_library;
         this.exif_md5 = exif_md5;
-        this.thumbnail_md5 = thumbnail_md5;
-        this.full_md5 = full_md5;
+        this.thumbnail = thumbnail;
+        this.full = full;
         this.file_format = file_format;
         this.filesize = filesize;
         this.is_video = is_video;
@@ -1886,17 +1886,28 @@ private class PrepareFilesJob : BackgroundImportJob {
         }
         
         string exif_only_md5 = null;
-        string thumbnail_md5 = null;
-        string full_md5 = null;
+        ContentHashes thumbnail = new ContentHashes(null, null);
+        ContentHashes full = new ContentHashes(null, null);
+        
+        uint64 filesize = 0;
+        try {
+            filesize = query_total_file_size(file, get_cancellable());
+        } catch (Error err) {
+            warning("Unable to query file size of %s: %s", file.get_path(), err.message);
+            
+            return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
+        }
         
         try {
-            full_md5 = content_hash_file(file);
+            // The file is read once. The MD5 is only made along with the XXH3 when a row that
+            // has no XXH3 could be this file (the same size), which is never the case in a
+            // library that has been converted.
+            full = content_hashes_file(file, LegacyHashes.may_match((int64) filesize));
 #if TRACE_MD5
-            debug("import MD5 for file %s = %s", file.get_path(), full_md5);
+            debug("import hashes for file %s = %s", file.get_path(), full.to_string());
 #endif
         } catch (Error err) {
-            warning("Unable to perform MD5 checksum on file %s: %s", file.get_path(),
-                err.message);
+            warning("Unable to hash file %s: %s", file.get_path(), err.message);
                 
             return ImportResult.FILE_ERROR;
         }
@@ -1920,17 +1931,9 @@ private class PrepareFilesJob : BackgroundImportJob {
             }
             
             if (metadata != null) {
-                thumbnail_md5 = metadata.thumbnail_hash();
+                // only stored: the duplicate check is by the full hash
+                thumbnail = metadata.thumbnail_hashes(false);
             }
-        }
-
-        uint64 filesize = 0;
-        try {
-            filesize = query_total_file_size(file, get_cancellable());
-        } catch (Error err) {
-            warning("Unable to query file size of %s: %s", file.get_path(), err.message);
-            
-            return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
         }
         
         // never copy file if already in library directory
@@ -1939,7 +1942,7 @@ private class PrepareFilesJob : BackgroundImportJob {
         // notify the BatchImport this is ready to go
         prepared_file = new PreparedFile(job, file, associated_file, job.get_source_identifier(), 
             job.get_dest_identifier(), copy_to_library && !is_in_library_dir, exif_only_md5,        
-            thumbnail_md5, full_md5, file_format, filesize, is_video);
+            thumbnail, full, file_format, filesize, is_video);
         
         return ImportResult.SUCCESS;
     }
@@ -2066,7 +2069,7 @@ private class PreparedFileImportJob : BackgroundJob {
         PhotoImportParams? photo_import_params = null;
         if (prepared_file.is_video) {
             video_import_params = new VideoImportParams(final_file, import_id,
-                prepared_file.full_md5, new Thumbnails(),
+                prepared_file.full.xxh3, new Thumbnails(),
                 prepared_file.job.get_exposure_time_override());
             
             result = VideoReader.prepare_for_import(video_import_params);
@@ -2074,7 +2077,7 @@ private class PreparedFileImportJob : BackgroundJob {
             // The thumbnails of a RAW+JPEG pair are made below, from the image of its developer
             photo_import_params = new PhotoImportParams(final_file, final_associated_file, import_id,
                 PhotoFileSniffer.Options.GET_ALL, prepared_file.exif_md5,
-                prepared_file.thumbnail_md5, prepared_file.full_md5,
+                prepared_file.thumbnail.xxh3, prepared_file.full.xxh3,
                 (final_associated_file == null) ? new Thumbnails() : null);
             
             result = Photo.prepare_for_import(photo_import_params);

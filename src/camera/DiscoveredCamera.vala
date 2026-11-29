@@ -711,7 +711,7 @@ public class DiscoveredCamera : Object {
         public PhotoMetadata? metadata = null;
         public Error? metadata_error = null;
         public Gdk.Pixbuf? preview = null;
-        public string? preview_md5 = null;
+        public ContentHashes? preview_hashes = null;
         public Error? preview_error = null;
         public PhotoMetadata? associated_metadata = null;
         public Error? associated_error = null;
@@ -785,10 +785,11 @@ public class DiscoveredCamera : Object {
     }
 
     // Hashes and decodes a preview.
-    private static Gdk.Pixbuf? decode_preview(Bytes raw, out string? checksum, ref Error? error) {
-        checksum = null;
+    private static Gdk.Pixbuf? decode_preview(Bytes raw, out ContentHashes? hashes, ref Error? error) {
+        hashes = null;
         try {
-            checksum = content_hash_bytes(raw);
+            // the MD5 is only for a photo of the library that has no XXH3 (see LegacyHashes)
+            hashes = content_hashes_bytes(raw, LegacyHashes.has_legacy_photos());
 
             MemoryInputStream mins = new MemoryInputStream.from_bytes(raw);
 
@@ -849,9 +850,9 @@ public class DiscoveredCamera : Object {
                 if (exif != null)
                     item.metadata = parse_exif(exif, ref item.metadata_error);
                 if (preview != null) {
-                    string? checksum;
-                    item.preview = decode_preview(preview, out checksum, ref item.preview_error);
-                    item.preview_md5 = checksum;
+                    ContentHashes? hashes;
+                    item.preview = decode_preview(preview, out hashes, ref item.preview_error);
+                    item.preview_hashes = hashes;
                 }
                 if (associated != null)
                     item.associated_metadata = parse_exif(associated, ref item.associated_error);

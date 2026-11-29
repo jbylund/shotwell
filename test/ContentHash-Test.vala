@@ -116,6 +116,61 @@ void hashing_a_missing_file_fails() {
     }
 }
 
+void hashes_in_one_pass_are_the_two_hashes() {
+    uint8[] data = pattern();
+    
+    ContentHashes both = content_hashes_data(data, data.length, true);
+    assert(both.xxh3 == XXH3_OF_PATTERN);
+    assert(both.md5 == content_hash_data(data, data.length));
+    
+    ContentHashes only_xxh3 = content_hashes_data(data, data.length, false);
+    assert(only_xxh3.xxh3 == XXH3_OF_PATTERN);
+    assert(only_xxh3.md5 == null);
+    
+    assert(content_hashes_bytes(new Bytes(bytes_of("abc")), true).md5 == HASH_OF_ABC);
+}
+
+void hashes_in_one_pass_of_a_file() throws Error {
+    uint8[] data = pattern();
+    
+    FileIOStream ios;
+    File file = File.new_tmp("content-hash-XXXXXX", out ios);
+    size_t written;
+    ios.output_stream.write_all(data, out written, null);
+    ios.close();
+    
+    ContentHashes both = content_hashes_file(file, true);
+    ContentHashes only_xxh3 = content_hashes_file(file, false);
+    file.delete();
+    
+    assert(both.xxh3 == XXH3_OF_PATTERN && only_xxh3.xxh3 == XXH3_OF_PATTERN);
+    assert(both.md5 == content_hash_data(data, data.length));
+    assert(only_xxh3.md5 == null);
+}
+
+void hashes_match_by_the_algorithm_they_share() {
+    var a = new ContentHashes("x1", "m1");
+    
+    // same XXH3 matches, even if the MD5 of one is not known
+    assert(a.matches(new ContentHashes("x1", null)));
+    assert(!a.matches(new ContentHashes("x2", "m1")));
+    
+    // no XXH3 on one side: the MD5 decides
+    assert(a.matches(new ContentHashes(null, "m1")));
+    assert(!a.matches(new ContentHashes(null, "m2")));
+    
+    // nothing in common cannot be compared, so it is no match
+    assert(!new ContentHashes("x1", null).matches(new ContentHashes(null, "m1")));
+    assert(!a.matches(null));
+    assert(!new ContentHashes(null, null).matches(new ContentHashes(null, null)));
+    
+    // same_as(): two empty hashes are the same
+    assert(new ContentHashes(null, null).same_as(new ContentHashes("", "")));
+    assert(new ContentHashes(null, null).same_as(null));
+    assert(!a.same_as(new ContentHashes(null, null)));
+    assert(a.same_as(new ContentHashes("x1", null)));
+}
+
 void main(string[] args) {
     Test.init(ref args);
     Test.add_func("/content-hash/known-values", hashes_known_values);
@@ -139,5 +194,14 @@ void main(string[] args) {
         }
     });
     Test.add_func("/content-hash/default-algorithm", the_default_algorithm_is_md5);
+    Test.add_func("/content-hash/one-pass", hashes_in_one_pass_are_the_two_hashes);
+    Test.add_func("/content-hash/one-pass-file", () => {
+        try {
+            hashes_in_one_pass_of_a_file();
+        } catch (Error err) {
+            error("%s", err.message);
+        }
+    });
+    Test.add_func("/content-hash/matching", hashes_match_by_the_algorithm_they_share);
     Test.run();
 }

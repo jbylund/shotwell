@@ -143,7 +143,7 @@ class PhotoImportSource : ImportSource {
     public const Gdk.InterpType INTERP = Gdk.InterpType.BILINEAR;
 
     private PhotoFileFormat file_format;
-    private string? preview_md5 = null;
+    private ContentHashes? preview_hashes = null;
     private PhotoMetadata? metadata = null;
     private PhotoImportSource? associated = null; // JPEG source for RAW+JPEG
     private DateTime? exposure_time_cache = null;
@@ -183,9 +183,9 @@ class PhotoImportSource : ImportSource {
     }
 
     // Needed because previews and exif are loaded after other information has been gathered.
-    public void update(Gdk.Pixbuf? preview, string? preview_md5, PhotoMetadata? metadata) {
+    public void update(Gdk.Pixbuf? preview, ContentHashes? preview_hashes, PhotoMetadata? metadata) {
         set_preview(preview);
-        this.preview_md5 = preview_md5;
+        this.preview_hashes = preview_hashes;
         this.metadata = metadata;
         this.exposure_time_cache = null;
     }
@@ -241,8 +241,8 @@ class PhotoImportSource : ImportSource {
         return file_format;
     }
     
-    public string? get_preview_md5() {
-        return preview_md5;
+    public ContentHashes? get_preview_hashes() {
+        return preview_hashes;
     }
     
     public void set_associated(PhotoImportSource? associated) {
@@ -313,15 +313,15 @@ class ImportPreview : MediaSourceItem {
     public bool is_already_imported() {
         PhotoImportSource photo_import_source = get_import_source() as PhotoImportSource;
         if (photo_import_source != null) {
-            string? preview_md5 = photo_import_source.get_preview_md5();
+            ContentHashes? preview_hashes = photo_import_source.get_preview_hashes();
             PhotoFileFormat file_format = photo_import_source.get_file_format();
             
             // ignore trashed duplicates
-            if (!is_string_empty(preview_md5)
-                && LibraryPhoto.has_nontrash_duplicate(null, preview_md5, null, file_format)) {
+            if (preview_hashes != null && !preview_hashes.is_empty()
+                && LibraryPhoto.has_nontrash_duplicate(null, preview_hashes, null, file_format)) {
                 
                 duplicated_file = DuplicatedFile.create_from_photo_id(
-                    LibraryPhoto.get_nontrash_duplicate(null, preview_md5, null, file_format));
+                    LibraryPhoto.get_nontrash_duplicate(null, preview_hashes, null, file_format));
                 
                 return true;
             }
@@ -1230,7 +1230,7 @@ public class ImportPage : CheckerboardPage {
         public PhotoImportSource? associated = null;
         public PhotoMetadata? metadata = null;
         public Gdk.Pixbuf? preview = null;
-        public string? preview_md5 = null;
+        public ContentHashes? preview_hashes = null;
         public PhotoMetadata? associated_metadata = null;
         public bool associated_loaded = false;
         public bool done = false;
@@ -1282,7 +1282,7 @@ public class ImportPage : CheckerboardPage {
             warning("Unable to fetch metadata for %s/%s: %s", fulldir, filename, item.metadata_error.message);
 
         load.preview = item.preview;
-        load.preview_md5 = item.preview_md5;
+        load.preview_hashes = item.preview_hashes;
         if (item.preview_error != null) {
             // only issue the warning message if we're not reading a video. GPhoto is capable
             // of reading video previews about 50% of the time, so we don't want to put a guard
@@ -1352,7 +1352,8 @@ public class ImportPage : CheckerboardPage {
             progress_bar.set_text(_("Fetching preview for %s").printf(import_source.get_name()));
             
 #if TRACE_MD5
-            debug("camera MD5 %s: preview=%s", import_source.get_filename(), head.preview_md5);
+            debug("camera hashes %s: preview=%s", import_source.get_filename(),
+                (head.preview_hashes != null) ? head.preview_hashes.to_string() : "-");
 #endif
 
             if (import_source is VideoImportSource) {
@@ -1362,11 +1363,11 @@ public class ImportPage : CheckerboardPage {
 
             if (import_source is PhotoImportSource) {
                 var photo_import_source = (PhotoImportSource)import_source;
-                photo_import_source.update(head.preview, head.preview_md5, head.metadata);
+                photo_import_source.update(head.preview, head.preview_hashes, head.metadata);
             }
 
             if (associated != null && head.associated_loaded)
-                associated.update(head.preview, head.preview_md5, head.associated_metadata);
+                associated.update(head.preview, head.preview_hashes, head.associated_metadata);
             
             // *now* add to the SourceCollection, now that it is completed
             pending.add(import_source);

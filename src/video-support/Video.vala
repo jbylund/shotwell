@@ -199,10 +199,10 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         }
     }
 
-    public static bool is_duplicate(File? file, string? full_md5) {
-        assert(file != null || full_md5 != null);
+    public static bool is_duplicate(File? file, ContentHashes? full_hashes) {
+        assert(file != null || (full_hashes != null && !full_hashes.is_empty()));
 #if !NO_DUPE_DETECTION
-        return VideoTable.get_instance().has_duplicate(file, full_md5);
+        return VideoTable.get_instance().has_duplicate(file, full_hashes);
 #else
         return false;
 #endif
@@ -237,7 +237,7 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         BackingFileState[] backing = new BackingFileState[1];
         lock (backing_row) {
             backing[0] = new BackingFileState(backing_row.filepath, backing_row.filesize,
-                backing_row.timestamp, backing_row.md5);
+                backing_row.timestamp, new ContentHashes(backing_row.xxh3, backing_row.md5));
         }
 
         return backing;
@@ -247,9 +247,9 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         return ThumbnailCache.fetch(this, scale);
     }
 
-    public override string get_master_md5() {
+    public override ContentHashes get_master_hashes() {
         lock (backing_row) {
-            return backing_row.md5;
+            return new ContentHashes(backing_row.xxh3, backing_row.md5);
         }
     }
 

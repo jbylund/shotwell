@@ -163,12 +163,12 @@ public class TombstoneSourceCollection : DatabaseSourceCollection {
 public class TombstonedFile {
     public File file;
     public int64 filesize;
-    public string? md5;
+    public ContentHashes? hashes;
     
-    public TombstonedFile(File file, int64 filesize, string? md5) {
+    public TombstonedFile(File file, int64 filesize, ContentHashes? hashes) {
         this.file = file;
         this.filesize = filesize;
-        this.md5 = md5;
+        this.hashes = hashes;
     }
 }
 
@@ -231,7 +231,7 @@ public class Tombstone : DataSource {
         Gee.Collection<TombstonedFile> files = new Gee.ArrayList<TombstonedFile>();
         foreach (MediaSource source in sources) {
             foreach (BackingFileState state in source.get_backing_files_state())
-                files.add(new TombstonedFile(state.get_file(), state.filesize, state.md5));
+                files.add(new TombstonedFile(state.get_file(), state.filesize, state.hashes));
         }
         
         entomb_many_files(files, reason);
@@ -252,7 +252,7 @@ public class Tombstone : DataSource {
         Gee.ArrayList<Tombstone> tombstones = new Gee.ArrayList<Tombstone>();
         foreach (TombstonedFile file in files) {
             tombstones.add(new Tombstone(TombstoneTable.get_instance().add(file.file.get_path(),
-                file.filesize, file.md5, reason)));
+                file.filesize, file.hashes, reason)));
         }
         
         global.add_many(tombstones);
@@ -285,8 +285,8 @@ public class Tombstone : DataSource {
         return file;
     }
     
-    public string? get_md5() {
-        return is_string_empty(row.md5) ? null : row.md5;
+    public ContentHashes get_hashes() {
+        return new ContentHashes(row.xxh3, row.md5);
     }
     
     public Reason get_reason() {
@@ -307,15 +307,12 @@ public class Tombstone : DataSource {
         notify_altered(new Alteration("file", old_filepath));
     }
     
-    public bool matches(File file, int64 filesize, string? md5) {
+    public bool matches(File file, int64 filesize, ContentHashes? hashes) {
         if (row.filesize != filesize)
             return false;
         
-        // normalize to deal with empty strings
-        string? this_md5 = is_string_empty(row.md5) ? null : row.md5;
-        string? other_md5 = is_string_empty(md5) ? null : md5;
-        
-        if (this_md5 != other_md5)
+        // empty hashes are the same (a tombstone made without them)
+        if (!get_hashes().same_as(hashes))
             return false;
         
         if (!get_file().equal(file))

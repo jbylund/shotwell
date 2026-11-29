@@ -115,7 +115,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
             LibraryMonitor.unblacklist_file(dest);
     } catch (Error err) {
         message("There was a problem copying %s: %s", src.get_path(), err.message);
-        if (blacklist && (content_hash_file(src) != content_hash_file(dest)))
+        if (blacklist && (content_hash_file(src, HashAlgorithm.XXH3_128) != content_hash_file(dest, HashAlgorithm.XXH3_128)))
             LibraryMonitor.unblacklist_file(dest);
     }
     

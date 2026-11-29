@@ -332,7 +332,7 @@ private class PhotoMonitor : MediaMonitor {
     
     private void add_to_snapshot(LibraryPhoto photo) {
         BackingPhotoRow master = photo.get_master_photo_row();
-        masters_for_moves.add(master.filesize, master.timestamp, photo.get_master_md5(), photo);
+        masters_for_moves.add(master.filesize, master.timestamp, photo.get_master_hashes(), photo);
         
         BackingPhotoRow? editable = photo.get_editable_photo_row();
         if (editable != null)

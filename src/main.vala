@@ -45,7 +45,8 @@ void library_exec(string[] mounts) {
     Db.VerifyResult result = Db.verify_database(out app_version, out schema_version);
     switch (result) {
         case Db.VerifyResult.OK:
-            // do nothing; no problems
+            // no problems; find out which rows can only be matched by their MD5
+            LegacyHashes.initialize();
         break;
         
         case Db.VerifyResult.FUTURE_VERSION:
