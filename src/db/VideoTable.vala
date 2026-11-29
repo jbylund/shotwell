@@ -72,6 +72,7 @@ public class VideoTable : DatabaseTable {
             + "import_id INTEGER, "
             + "event_id INTEGER, "
             + "md5 TEXT, "
+            + "xxh3 TEXT, "
             + "time_created INTEGER, "
             + "rating INTEGER DEFAULT 0, "
             + "title TEXT, "
@@ -95,6 +96,11 @@ public class VideoTable : DatabaseTable {
         res2 = stmt2.step();
         if (res2 != Sqlite.DONE)
             fatal("VideoTable constructor", res2);
+
+        // XXH3 hash (schema version 25), added to a library that was made before
+        add_hash_columns("VideoTable", { "xxh3" });
+        ensure_index("CREATE INDEX IF NOT EXISTS VideoTableXxh3 ON VideoTable(xxh3)");
+        ensure_index("CREATE INDEX IF NOT EXISTS VideoTableLegacyFilesize ON VideoTable(filesize) WHERE xxh3 IS NULL");
 
         set_table_name("VideoTable");
     }

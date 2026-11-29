@@ -43,6 +43,7 @@ public class TombstoneTable : DatabaseTable {
             + "filepath TEXT NOT NULL, "
             + "filesize INTEGER, "
             + "md5 TEXT, "
+            + "xxh3 TEXT, "
             + "time_created INTEGER, "
             + "reason INTEGER DEFAULT 0 "
             + ")", -1, out stmt);
@@ -51,6 +52,10 @@ public class TombstoneTable : DatabaseTable {
         res = stmt.step();
         if (res != Sqlite.DONE)
             fatal("create TombstoneTable", res);
+        
+        // XXH3 hash (schema version 25), added to a library that was made before
+        add_hash_columns("TombstoneTable", { "xxh3" });
+        ensure_index("CREATE INDEX IF NOT EXISTS TombstoneTableLegacyFilesize ON TombstoneTable(filesize) WHERE xxh3 IS NULL");
     }
     
     public static TombstoneTable get_instance() {

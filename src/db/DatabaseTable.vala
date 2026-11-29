@@ -19,7 +19,7 @@ public abstract class DatabaseTable {
      * tables are created on demand and tables and columns are easily ignored when already present.
      * However, the change should be noted in upgrade_database() as a comment.
      ***/
-    public const int SCHEMA_VERSION = 24;
+    public const int SCHEMA_VERSION = 25;
 
     protected static Sqlite.Database db;
 
@@ -423,6 +423,33 @@ public abstract class DatabaseTable {
         message("%s", upgrade_msg);
         
         return add_column(table_name, column_name, column_constraints);
+    }
+    
+    // Adds the XXH3 hash columns of a table that has them (see docs/xxhash-migration-plan.md). A
+    // row's XXH3 column is NULL until the row has been hashed; the rows of a table that have no
+    // XXH3 yet are the "legacy" rows, which can only be matched by their MD5. Fatal on failure,
+    // like creating the table.
+    protected static void add_hash_columns(string table_name, string[] columns) {
+        foreach (string column in columns) {
+            if (!ensure_column(table_name, column, "TEXT",
+                "%s: adding %s column".printf(table_name, column)))
+                fatal("add %s to %s".printf(column, table_name), db.errcode());
+        }
+    }
+    
+    // CREATE INDEX IF NOT EXISTS; a failure is not fatal because the index only speeds up queries.
+    protected static void ensure_index(string sql) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2(sql, -1, out stmt);
+        if (res != Sqlite.OK) {
+            warning("Unable to prepare \"%s\"".printf(sql), res);
+            
+            return;
+        }
+        
+        res = stmt.step();
+        if (res != Sqlite.DONE)
+            warning("Unable to create an index with \"%s\"".printf(sql), res);
     }
     
     public int get_row_count() {

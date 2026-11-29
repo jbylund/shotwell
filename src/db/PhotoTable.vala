@@ -128,6 +128,8 @@ public class PhotoTable : DatabaseTable {
             + "md5 TEXT, "
             + "thumbnail_md5 TEXT, "
             + "exif_md5 TEXT, "
+            + "xxh3 TEXT, "
+            + "thumbnail_xxh3 TEXT, "
             + "time_created INTEGER, "
             + "flags INTEGER DEFAULT 0, "
             + "rating INTEGER DEFAULT 0, "
@@ -195,6 +197,13 @@ public class PhotoTable : DatabaseTable {
         if (res != Sqlite.DONE) {
             DatabaseTable.warning ("Failed to create index on thumbnail_md5 and md5", res);
         }
+
+        // XXH3 hashes (schema version 25), added to a library that was made before
+        add_hash_columns("PhotoTable", { "xxh3", "thumbnail_xxh3" });
+        ensure_index("CREATE INDEX IF NOT EXISTS PhotoTableXxh3Format ON PhotoTable(xxh3, file_format)");
+        ensure_index("CREATE INDEX IF NOT EXISTS PhotoTableThumbnailXxh3Format ON PhotoTable(thumbnail_xxh3, file_format)");
+        // the photos that have no XXH3 yet, by size: empty in a library that has been converted
+        ensure_index("CREATE INDEX IF NOT EXISTS PhotoTableLegacyFilesize ON PhotoTable(filesize) WHERE xxh3 IS NULL");
 
         set_table_name("PhotoTable");
     }
