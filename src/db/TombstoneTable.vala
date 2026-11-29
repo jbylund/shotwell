@@ -113,6 +113,25 @@ public class TombstoneTable : DatabaseTable {
         return row;
     }
     
+    // Gives a row that has no XXH3 its hash; false if it had one (or does not exist).
+    public bool set_xxh3(TombstoneID id, string xxh3) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("UPDATE TombstoneTable SET xxh3 = ? WHERE id = ? AND xxh3 IS NULL",
+            -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.bind_text(1, xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_int64(2, id.id);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.step();
+        if (res != Sqlite.DONE)
+            fatal("TombstoneTable.set_xxh3", res);
+        
+        return db.changes() > 0;
+    }
+    
     public TombstoneRow[]? fetch_all() throws DatabaseError {
         int row_count = get_row_count();
         if (row_count == 0)

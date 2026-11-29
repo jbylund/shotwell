@@ -78,6 +78,7 @@ executable(
         'util/image.vala',
         'util/ContentHash.vala',
         'LegacyHashes.vala',
+        'HashBackfill.vala',
         'util/misc.vala',
         'util/string.vala',
         'util/system.vala',

@@ -289,6 +289,19 @@ public class Tombstone : DataSource {
         return new ContentHashes(row.xxh3, row.md5);
     }
     
+    public int64 get_filesize() {
+        return row.filesize;
+    }
+    
+    // Gives a tombstone that has no XXH3 its hash (see HashBackfill)
+    public void set_xxh3(string xxh3) {
+        if (row.xxh3 != null)
+            return;
+        
+        TombstoneTable.get_instance().set_xxh3(row.id, xxh3);
+        row.xxh3 = xxh3;
+    }
+    
     public Reason get_reason() {
         return row.reason;
     }

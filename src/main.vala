@@ -214,6 +214,26 @@ void library_exec(string[] mounts) {
     if (CommandlineOptions.benchmark_import != null)
         BenchmarkImport.start(CommandlineOptions.benchmark_import);
 #endif
+    
+    // Photos of a library that an older version made get their XXH3 in the background (see
+    // HashBackfill), unless this is a benchmark, which it would disturb.
+    bool backfill_later = !CommandlineOptions.no_runtime_monitoring;
+#if BENCHMARK
+    if (CommandlineOptions.benchmark_import != null)
+        backfill_later = false;
+#endif
+    if (CommandlineOptions.convert_hashes) {
+        HashBackfill.get_instance().finished.connect(() => {
+            AppWindow.get_instance().close();
+        });
+        HashBackfill.get_instance().start();
+    } else if (backfill_later) {
+        Timeout.add_seconds(30, () => {
+            HashBackfill.get_instance().start();
+            
+            return false;
+        });
+    }
         
     debug("%lf seconds to Gtk.main()", startup_timer.elapsed());
     
@@ -225,6 +245,7 @@ void library_exec(string[] mounts) {
     Event.terminate();
     LibraryPhoto.terminate();
     MediaCollectionRegistry.terminate();
+    HashBackfill.terminate();
     LibraryMonitorPool.terminate();
     Tombstone.terminate();
     ThumbnailCache.terminate();
@@ -355,6 +376,7 @@ bool no_startup_progress = false;
 string? data_dir = null;
 bool show_version = false;
 bool no_runtime_monitoring = false;
+bool convert_hashes = false;
 bool fullscreen = false;
 bool show_metadata = false;
 string? profile = null;
@@ -368,6 +390,7 @@ string? benchmark_import = null;
 const OptionEntry[] entries = {
     { "datadir", 'd', 0, OptionArg.FILENAME, ref data_dir, N_("Path to Shotwell’s private data"), N_("DIRECTORY") },
     { "no-runtime-monitoring", 0, 0, OptionArg.NONE, ref no_runtime_monitoring, N_("Do not monitor library directory at runtime for changes"), null },
+    { "convert-hashes", 0, 0, OptionArg.NONE, ref convert_hashes, N_("Give the photos of a library made by an older version their XXH3 hashes, then quit"), null },
     { "no-startup-progress", 0, 0, OptionArg.NONE, ref no_startup_progress, N_("Don’t display startup progress meter"), null },
     { "version", 'V', 0, OptionArg.NONE, ref show_version, N_("Show the application’s version") },
     { "fullscreen", 'f', 0, OptionArg.NONE, ref fullscreen, N_("Start the application in fullscreen mode"), null },

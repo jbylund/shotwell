@@ -379,6 +379,28 @@ public class PhotoTable : DatabaseTable {
         row.orientation = row.master.original_orientation;
     }
 
+    // Gives a row that has no XXH3 its hashes; false if it had one (or does not exist).
+    public bool set_xxh3(PhotoID photo_id, string xxh3, string? thumbnail_xxh3) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2(
+            "UPDATE PhotoTable SET xxh3 = ?, thumbnail_xxh3 = ? WHERE id = ? AND xxh3 IS NULL",
+            -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.bind_text(1, xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_text(2, thumbnail_xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_int64(3, photo_id.id);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.step();
+        if (res != Sqlite.DONE)
+            fatal("PhotoTable.set_xxh3", res);
+        
+        return db.changes() > 0;
+    }
+
     public bool master_exif_updated(PhotoID photoID, int64 filesize, DateTime timestamp, 
         string? md5, string? exif_md5, string? thumbnail_md5, string? xxh3, string? thumbnail_xxh3,
         PhotoRow row) {

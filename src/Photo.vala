@@ -2174,6 +2174,19 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
     }
     
+    // Gives a photo that has no XXH3 its hashes (see HashBackfill). Nothing about the photo
+    // changes for the user, so nobody is told.
+    public void set_xxh3(string xxh3, string? thumbnail_xxh3) {
+        lock (row) {
+            if (row.xxh3 != null)
+                return;
+            
+            PhotoTable.get_instance().set_xxh3(row.photo_id, xxh3, thumbnail_xxh3);
+            row.xxh3 = xxh3;
+            row.thumbnail_xxh3 = thumbnail_xxh3;
+        }
+    }
+    
     // Flags' meanings are determined by subclasses.  Top 16 flags (0xFFFF000000000000) reserved
     // for Photo.
     public uint64 get_flags() {

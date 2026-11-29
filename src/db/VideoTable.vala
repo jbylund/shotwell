@@ -286,6 +286,25 @@ public class VideoTable : DatabaseTable {
         return all;
     }
     
+    // Gives a row that has no XXH3 its hash; false if it had one (or does not exist).
+    public bool set_xxh3(VideoID video_id, string xxh3) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("UPDATE VideoTable SET xxh3 = ? WHERE id = ? AND xxh3 IS NULL",
+            -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.bind_text(1, xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_int64(2, video_id.id);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.step();
+        if (res != Sqlite.DONE)
+            fatal("VideoTable.set_xxh3", res);
+        
+        return db.changes() > 0;
+    }
+    
     public void set_filepath(VideoID video_id, string filepath) throws DatabaseError {
         update_text_by_id_2(video_id.id, "filename", filepath);
     }

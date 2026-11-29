@@ -252,6 +252,17 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
             return new ContentHashes(backing_row.xxh3, backing_row.md5);
         }
     }
+    
+    // Gives a video that has no XXH3 its hash (see HashBackfill)
+    public void set_xxh3(string xxh3) {
+        lock (backing_row) {
+            if (backing_row.xxh3 != null)
+                return;
+            
+            VideoTable.get_instance().set_xxh3(backing_row.video_id, xxh3);
+            backing_row.xxh3 = xxh3;
+        }
+    }
 
     public override Gdk.Pixbuf get_preview_pixbuf(Scaling scaling) throws Error {
         Gdk.Pixbuf pixbuf = get_thumbnail(ThumbnailCache.Size.BIG);
