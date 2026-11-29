@@ -191,9 +191,9 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             detected.image_dim = Dimensions((int)frame.get_width(), (int)frame.get_height());
         }
             
-        Checksum? md5_checksum = null;
+        ContentHasher? hasher = null;
         if (calc_md5)
-            md5_checksum = new Checksum(ChecksumType.MD5);
+            hasher = new ContentHasher();
         
         detected.metadata = new PhotoMetadata();
         try {
@@ -222,13 +222,13 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
                 
                 count += bytes_read;
                 
-                md5_checksum.update(buffer, bytes_read);                            
+                hasher.update(buffer, bytes_read);                            
             }
                     
             if (fins != null)
                 fins.close(null);
             
-            detected.md5 = md5_checksum.get_string();
+            detected.md5 = hasher.get_string();
         }
                 
         return detected;

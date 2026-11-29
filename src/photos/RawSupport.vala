@@ -198,7 +198,7 @@ public class RawSniffer : PhotoFileSniffer {
             detected.thumbnail_md5 = detected.metadata.thumbnail_hash();
         
         if (calc_md5)
-            detected.md5 = md5_file(file);
+            detected.md5 = content_hash_file(file);
         
         detected.format_name = "raw";
         detected.file_format = PhotoFileFormat.RAW;

@@ -60,31 +60,6 @@ public int64 now_sec() {
     return (ulong) (GLib.get_real_time() / Util.USEC_PER_SEC);
 }
 
-public string md5_file(File file) throws Error {
-#if BENCHMARK
-    var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
-#endif
-    Checksum md5 = new Checksum(ChecksumType.MD5);
-    uint8[] buffer = new uint8[64 * 1024];
-    
-    FileInputStream fins = file.read(null);
-    for (;;) {
-        size_t bytes_read = fins.read(buffer, null);
-        if (bytes_read <= 0)
-            break;
-        
-        md5.update((uchar[]) buffer, bytes_read);
-    }
-    
-    try {
-        fins.close(null);
-    } catch (Error err) {
-        warning("Unable to close MD5 input stream for %s: %s", file.get_path(), err.message);
-    }
-    
-    return md5.get_string();
-}
-
 // Once generic functions are available in Vala, this could be genericized.
 public bool equal_sets(Gee.Set<string>? a, Gee.Set<string>? b) {
     if ((a != null && a.size == 0) && (b == null))

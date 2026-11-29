@@ -788,7 +788,7 @@ public class DiscoveredCamera : Object {
     private static Gdk.Pixbuf? decode_preview(Bytes raw, out string? checksum, ref Error? error) {
         checksum = null;
         try {
-            checksum = Checksum.compute_for_bytes(ChecksumType.MD5, raw);
+            checksum = content_hash_bytes(raw);
 
             MemoryInputStream mins = new MemoryInputStream.from_bytes(raw);
 

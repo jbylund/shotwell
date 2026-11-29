@@ -52,12 +52,3 @@ public class BackingPhotoRow {
 namespace LibraryFiles {
     public string convert_basename(string basename) { return basename; }
 }
-
-public string md5_file(File file) throws Error {
-    Checksum md5 = new Checksum(ChecksumType.MD5);
-    uint8[] contents;
-    file.load_contents(null, out contents, null);
-    md5.update(contents, contents.length);
-
-    return md5.get_string();
-}

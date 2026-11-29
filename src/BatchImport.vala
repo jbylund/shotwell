@@ -1890,7 +1890,7 @@ private class PrepareFilesJob : BackgroundImportJob {
         string full_md5 = null;
         
         try {
-            full_md5 = md5_file(file);
+            full_md5 = content_hash_file(file);
 #if TRACE_MD5
             debug("import MD5 for file %s = %s", file.get_path(), full_md5);
 #endif

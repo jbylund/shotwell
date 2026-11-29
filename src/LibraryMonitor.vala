@@ -132,7 +132,7 @@ public class LibraryMonitor : DirectoryMonitor {
             // modification time, so the file is read once.
             string? md5 = null;
             try {
-                md5 = md5_file(file);
+                md5 = content_hash_file(file);
             } catch (Error err) {
                 this.err = err;
                 
@@ -189,7 +189,7 @@ public class LibraryMonitor : DirectoryMonitor {
         public override void execute() {
             string? md5 = null;
             try {
-                md5 = md5_file(file);
+                md5 = content_hash_file(file);
             } catch (Error err) {
                 this.err = err;
                 

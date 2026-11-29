@@ -15,6 +15,7 @@ jfif_support_test = executable('jfif-support-test',
                                 'jfif/Dimensions.vala',
                                 'jfif/string.vala',
                                 'jfif/file.vala',
+                                'jfif/ContentHash.vala',
                                 'jfif/util_core-stub.vala',
                                 'jfif/ProgressMonitor-stub.vala',
                                 'jfif/PhotoMetadata-stub.vala',
@@ -36,6 +37,7 @@ raw_developer_test = executable('raw-developer-test',
                                  'raw-developer/Dimensions.vala',
                                  'raw-developer/string.vala',
                                  'raw-developer/file.vala',
+                                 'raw-developer/ContentHash.vala',
                                  'raw-developer/RawDeveloper-stubs.vala',
                                  'jfif/util_core-stub.vala',
                                  'jfif/ProgressMonitor-stub.vala',
@@ -68,3 +70,9 @@ byte_budget_test = executable('byte-budget-test',
   dependencies: [gee, gio, threads_lib_dep])
 
 test('byte-budget', byte_budget_test)
+
+content_hash_test = executable('content-hash-test',
+  ['ContentHash-Test.vala', 'ContentHash.vala'],
+  dependencies: [gio])
+
+test('content-hash', content_hash_test)

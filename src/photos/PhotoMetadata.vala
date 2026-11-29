@@ -757,10 +757,7 @@ public class PhotoMetadata : MediaMetadata {
 
         uchar[] buffer;
         if (exiv2.get_exif_thumbnail(out buffer)) {
-            var md5 = new Checksum(ChecksumType.MD5);
-            md5.update(buffer, buffer.length);
-
-            this.thumbnail_md5 = md5.get_string();
+            this.thumbnail_md5 = content_hash_data(buffer, buffer.length);
 
             return this.thumbnail_md5;
          }
