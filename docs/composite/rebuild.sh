@@ -47,6 +47,8 @@ MANIFEST=(
   origin/joe/composite-tooling
   # import
   origin/joe/import-perf/08-pair-thumbnails-in-worker
+  origin/joe/jpeg-turbo-thumbnails
+  origin/joe/gitlab/import-hierarchical-keywords
   # camera
   origin/joe/camera-pipeline/08-listing-look-ahead
   origin/joe/gitlab/pair-raw-jpeg-by-name
