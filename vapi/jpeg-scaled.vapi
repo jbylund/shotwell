@@ -9,4 +9,9 @@ namespace JpegScaled {
     [CCode (cname = "shotwell_jpeg_decode_scaled")]
     public GLib.Bytes? decode (string path, int min_width, int min_height, out int width,
         out int height, out int rowstride);
+    
+    // The same for a JPEG that is in memory.
+    [CCode (cname = "shotwell_jpeg_decode_scaled_mem")]
+    public GLib.Bytes? decode_mem ([CCode (array_length_type = "gsize")] uint8[] data, int min_width,
+        int min_height, out int width, out int height, out int rowstride);
 }

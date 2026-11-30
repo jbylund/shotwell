@@ -38,3 +38,12 @@ test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
 test('regexp-replace', regexp_replace_test)
 test('asyncable-background-job', asyncable_background_job_test)
+
+jpeg_scaled_test = executable('jpeg-scaled-test',
+  ['testJpegScaled.vala'],
+  include_directories : vapi_incdir,
+  vala_args : ['--pkg', 'jpeg-scaled'],
+  dependencies : [gio, libjpeg],
+  c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
+
+test('jpeg-scaled', jpeg_scaled_test)
