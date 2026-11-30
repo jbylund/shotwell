@@ -73,11 +73,13 @@ jobs:
           gh release create "$tag" "$deb" --prerelease --target "$SHA" \
             --title "Pull request #${PR}" \
             --notes "Built from ${SHA} by the deb workflow. Replaced on every push to the pull request."
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/$(basename "$deb")"
+          # GitHub renames uploaded files (a "~" becomes "."), so take the link from the release.
+          name=$(gh release view "$tag" --json assets --jq '.assets[0].name')
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${name}"
           body="<!-- deb-workflow -->
-          **Ubuntu 26.04 x86_64 package** for \`${SHA:0:8}\`: [$(basename "$deb")](${url})
+          **Ubuntu 26.04 x86_64 package** for \`${SHA:0:8}\`: [${name}](${url})
 
-          \`sudo apt install ./$(basename "$deb")\` (installs to /opt/shotwell-fork, replaces the distribution's shotwell, same library and settings). This comment is edited when the pull request gets a new commit."
+          \`sudo apt install ./${name}\` (installs to /opt/shotwell-fork, replaces the distribution's shotwell, same library and settings). This comment is edited when the pull request gets a new commit."
           id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
             --jq '[.[] | select(.body | startswith("<!-- deb-workflow -->"))][0].id // empty')
           if [ -n "$id" ]; then

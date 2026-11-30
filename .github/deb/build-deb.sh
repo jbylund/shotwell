@@ -64,7 +64,7 @@ depends=$(find "$stage$PREFIX" -type f \( -perm -u+x -o -name '*.so*' \) \
     | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u \
     | while read -r soname; do
         [ -e "$stage$PREFIX/lib/$soname" ] && continue
-        path=$(ldconfig -p | awk -v s="$soname" '$1==s && $0 !~ /usr\/local/ {print $NF; exit}')
+        path=$(ldconfig -p | awk -v s="$soname" '$1==s && $0 !~ /usr\/local/ && !found {print $NF; found=1}')
         [ -n "$path" ] && dpkg -S "$(realpath "$path")" 2>/dev/null | cut -d: -f1 | cut -d: -f1
     done | sort -u | paste -sd, | sed 's/,/, /g')
 extra="libglib2.0-bin, desktop-file-utils, bubblewrap, glycin-loaders, shared-mime-info, gstreamer1.0-plugins-good, gstreamer1.0-libav, adwaita-icon-theme"
