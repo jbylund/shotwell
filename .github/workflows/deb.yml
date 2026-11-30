@@ -1,0 +1,87 @@
+# Builds the shotwell-fork .deb (Ubuntu 26.04, x86_64) for a pull request, attaches it to a
+# pre-release named pr-<number> and keeps one comment on the pull request up to date.
+#
+# Fork only. It runs on pull_request_target, so this file and the scripts in .github/deb
+# come from the base branch (mainline) and work for every pull request against it, whatever
+# the branch contains. The pull request's code is built in a container and never gets the
+# token. Only pull requests from this repository are built.
+name: deb
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: deb-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  deb:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the build scripts (base branch)
+        uses: actions/checkout@v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+
+      - name: Check out the pull request
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: src
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      # The builder image (valac 0.56.19, gexiv2 0.16, glycin 2.2 from source) takes a while
+      # to build, so keep its layers in the Actions cache.
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: tools/.github/deb
+          tags: shotwell-deb-builder:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the package
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          tools/.github/deb/build.sh src out "+r${GITHUB_RUN_NUMBER}.pr${PR}.g${SHA:0:8}"
+          ls -l out
+
+      - name: Publish the package and comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          deb=$(ls out/*.deb)
+          tag="pr-${PR}"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release delete "$tag" --cleanup-tag --yes
+          fi
+          gh release create "$tag" "$deb" --prerelease --target "$SHA" \
+            --title "Pull request #${PR}" \
+            --notes "Built from ${SHA} by the deb workflow. Replaced on every push to the pull request."
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/$(basename "$deb")"
+          body="<!-- deb-workflow -->
+          **Ubuntu 26.04 x86_64 package** for \`${SHA:0:8}\`: [$(basename "$deb")](${url})
+
+          \`sudo apt install ./$(basename "$deb")\` (installs to /opt/shotwell-fork, replaces the distribution's shotwell, same library and settings). This comment is edited when the pull request gets a new commit."
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+            --jq '[.[] | select(.body | startswith("<!-- deb-workflow -->"))][0].id // empty')
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -f body="$body"
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -f body="$body"
+          fi
