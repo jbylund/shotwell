@@ -473,3 +473,54 @@ share) and not the speed, which is also a reason, and the steps above are the sa
 | The title problem | issue 59 |
 | XXH3 and the rules for legacy rows | `xxhash-migration-plan.md` |
 | The camera import | `camera-import-pipeline-plan.md`, `camera-import-4934-notes.md` |
+
+## 12. Picking this up on another machine
+
+Everything is on the fork (`git@github.com:jbylund/shotwell.git`, remote `fork`). Nothing needed lives
+only in a local worktree, with one exception noted below.
+
+**Branches**
+
+| Branch | What it is |
+|---|---|
+| `joe/composite-tooling` | this doc, `import-performance-plan.md`, `docs/import-measurements/` (the harness), `docs/composite/rebuild.sh` (builds the composite of all branches) |
+| `joe/gitlab/find-match-index` | PR 53, the monitor fix |
+| `joe/jpeg-turbo-thumbnails` | PR 54, scaled JPEG decode and the thumbnail chain |
+| `joe/gitlab/import-hierarchical-keywords` | PR 55 (keywords from the worker) |
+| `joe/import-pipeline/c4-queue-reorder`, `.../c2-block-reader` | PR 56, PR 57 |
+| `joe/jpeg-turbo-raw-preview` | PR 58, RAW preview at a reduced scale |
+| `joe/xxh3/04-parallel-hash` | parallel hash under a byte budget, and metadata read once (two commits) |
+| `wip/full` | everything above combined, the state that was benchmarked last (`d2532abf`) |
+| `wip/hash-stage`, `joe/kw-from-worker-pr51base`, `measure/pr51-find-match` | earlier experiments; pushed so nothing is lost. `measure/pr51-find-match` had an uncommitted `DirectoryMonitor.vala` edit that is NOT pushed; it was an experiment and is not needed |
+
+**Start**
+
+```bash
+git clone git@github.com:jbylund/shotwell.git && cd shotwell
+git remote add origin https://gitlab.gnome.org/GNOME/shotwell.git   # optional, for upstream
+git fetch --all
+git worktree add ../shotwell-tooling joe/composite-tooling
+git worktree add ../shotwell-full wip/full
+```
+
+1. Read `docs/import-performance-plan.md` section 13 (measurements) and this file.
+2. `docs/import-measurements/README.md` says how to build the benchmark image (`shotwell-bench`) and run
+   `scenario.sh`; the Docker setup is needed because the benchmark runs on a clean library with a cold cache.
+   The corpora are not in git: they are the user's photos (about 3,000 JPEG, a few hundred RAW, a corpus
+   with duplicates); build equivalents with `pick.py`.
+3. To get the combined build for real use: `docs/composite/rebuild.sh --push` (expect conflicts in
+   `Photo.vala` and `meson.build`; `wip/full` is the already-resolved reference).
+
+**Next steps, in order**
+
+1. Write the P8 test first: the same 3,000 photos into libraries of 0, 10,000 and 100,000 photos, monitor
+   on. It is the one number we do not have, and the case for the design depends on it.
+2. The ceiling prototype (section 9): extend `import-measurements/floorbench.c` into a stand-alone program
+   (tee read, one scaled decode, three in-process encodes and writes, batched SQLite inserts) and compare
+   with the floor of Plan 13.10 (about 1,400 JPEG files/s) and with the import (52% and 64% of it).
+3. Look at issue 59 (`lang="x-default"` titles); P3 and P11 depend on it.
+4. M4 (`FileFacts`) as the first step of section 9, using the equivalence harness as the check.
+
+**Standing rules from the owner**: fork-only decisions are fine (libjpeg outside the glycin sandbox);
+confirm before outward actions; normal pushes only, no force-push; keep local paths and user names out of
+issue and PR text.
