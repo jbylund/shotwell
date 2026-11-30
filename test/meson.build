@@ -100,3 +100,12 @@ block_reader_test = executable('block-reader-test',
   dependencies: [gee, gio, posix])
 
 test('block-reader', block_reader_test)
+
+jpeg_scaled_test = executable('jpeg-scaled-test',
+  ['testJpegScaled.vala'],
+  include_directories : vapi_incdir,
+  vala_args : ['--pkg', 'jpeg-scaled'],
+  dependencies : [gio, libjpeg],
+  c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
+
+test('jpeg-scaled', jpeg_scaled_test)
