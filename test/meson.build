@@ -126,3 +126,18 @@ thumbnail_maker_test = executable('thumbnail-maker-test',
   c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
 
 test('thumbnail-maker', thumbnail_maker_test)
+
+import_pipeline_test = executable('import-pipeline-test',
+  ['testImportPipeline.vala', 'ImportPipeline.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
+  dependencies: [gee, gio, posix, threads_lib_dep])
+
+test('import-pipeline', import_pipeline_test)
+
+# not a test: a headless import made of the real parts of the v2 pipeline, to measure it (docs/import-pipeline-v2-plan.md)
+import_v2_driver = executable('import-v2-driver',
+  ['ImportV2Driver.vala', 'ImportPipeline.vala', 'JpegAnalyzer.vala', 'ThumbnailMaker.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
+  dependencies: [gee, gio, posix, sqlite, libjpeg, threads_lib_dep])

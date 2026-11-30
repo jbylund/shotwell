@@ -25,4 +25,8 @@ namespace JpegScaled {
     [CCode (cname = "shotwell_scale_area")]
     public GLib.Bytes? scale_area ([CCode (array_length = false)] uint8[] pixels, int width, int height,
         int rowstride, int dest_width, int dest_height);
+
+    // The dimensions of a JPEG in memory from its header, without decoding it; false if it is not a JPEG.
+    [CCode (cname = "shotwell_jpeg_dimensions")]
+    public bool dimensions ([CCode (array_length_type = "gsize")] uint8[] data, out int width, out int height);
 }

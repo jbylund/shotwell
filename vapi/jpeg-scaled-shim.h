@@ -265,4 +265,31 @@ static inline GBytes *shotwell_scale_area(const guchar *src, int sw, int sh, int
     return g_bytes_new_take(dst, (gsize) dw * dh * 3);
 }
 
+/* The dimensions of a JPEG in memory, from its header; no pixel is decoded. FALSE if it is not a JPEG. */
+static inline gboolean shotwell_jpeg_dimensions(const guchar *data, gsize size, int *width, int *height) {
+    struct jpeg_decompress_struct cinfo;
+    ShotwellJpegError jerr;
+
+    if (data == NULL || size == 0)
+        return FALSE;
+
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = shotwell_jpeg_error_exit;
+    jerr.pub.output_message = shotwell_jpeg_output_message;
+    if (setjmp(jerr.jump)) {
+        jpeg_destroy_decompress(&cinfo);
+
+        return FALSE;
+    }
+
+    jpeg_create_decompress(&cinfo);
+    jpeg_mem_src(&cinfo, data, size);
+    jpeg_read_header(&cinfo, TRUE);
+    *width = (int) cinfo.image_width;
+    *height = (int) cinfo.image_height;
+    jpeg_destroy_decompress(&cinfo);
+
+    return TRUE;
+}
+
 #endif

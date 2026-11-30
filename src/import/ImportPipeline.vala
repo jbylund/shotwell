@@ -1,0 +1,232 @@
+/* SPDX-FileCopyrightText: 2026 Shotwell contributors
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+// One file of an import, as the source of the import gives it.
+public class ImportItem {
+    public string path;
+    // the place of the file in the enumeration; the pipeline sets it, and the outcomes come back in this order
+    public int64 sequence = -1;
+    // whatever the source wants to get back with the outcome (the job a file came from, for one)
+    public Object? source_data;
+    
+    public ImportItem(string path, Object? source_data = null) {
+        this.path = path;
+        this.source_data = source_data;
+    }
+}
+
+// What became of one file: what was made from it, or why nothing was. The bytes of the file are not here any
+// more: they were let go of as soon as the file was analyzed and written.
+public class ImportOutcome<A> {
+    public ImportItem item;
+    public FileFacts? facts;
+    public A? analysis;
+    public Error? error;
+    
+    public ImportOutcome(ImportItem item, FileFacts? facts, A? analysis, Error? error) {
+        this.item = item;
+        this.facts = facts;
+        this.analysis = analysis;
+        this.error = error;
+    }
+    
+    public bool is_success() {
+        return error == null;
+    }
+}
+
+// What a kind of import does with a file whose bytes are in memory. analyze() and write() are called from the
+// worker threads, many at a time, and must not share anything that is not safe to share.
+public abstract class ImportStages<A> : Object {
+    // Makes everything that is known from the file: a pure function of the facts. Throws for a file that
+    // cannot be imported.
+    public abstract A analyze(FileFacts facts) throws Error;
+    
+    // Writes what the import writes for the file, with its bytes still in memory (the copy into the
+    // library, the thumbnails, the developed image of a RAW file).
+    public virtual void write(FileFacts facts, A analysis) throws Error {
+    }
+}
+
+private class LoadedFile {
+    public ImportItem item;
+    public FileFacts facts;
+    
+    public LoadedFile(ImportItem item, FileFacts facts) {
+        this.item = item;
+        this.facts = facts;
+    }
+}
+
+// The stages of docs/import-pipeline-design.md (section 4), without knowing what is imported:
+//
+//   a dispatcher gives the files their place in the order
+//   -> the readers read each file once, into memory, and hash it (at most `budget_bytes` of files in memory)
+//   -> the workers analyze it and write what is to be written, and let go of its bytes
+//   -> a reorder buffer, from which take_outcome() gives the outcomes in the order of the files.
+//
+// A file that fails is an outcome with an error, not a gap, so the committer sees it in its place. All the
+// files get an outcome, also when the cancellable is cancelled (the ones not done are failures with
+// IOError.CANCELLED), and nothing is left held in the budget.
+public class ImportPipeline<A> : Object {
+    private ImportStages<A> stages;
+    private int read_thread_count;
+    private int work_thread_count;
+    private ByteBudget budget;
+    private bool with_md5;
+    
+    private BoundedQueue<ImportItem> read_queue;
+    private BoundedQueue<LoadedFile> work_queue;
+    private ReorderBuffer<ImportOutcome<A>> results;
+    private Cancellable cancellable;
+    
+    private Thread<bool> dispatcher;
+    private Thread<bool>[] readers;
+    private Thread<bool>[] workers;
+    private int readers_running = 0;
+    private bool started = false;
+    
+    public ImportPipeline(ImportStages<A> stages, int read_threads, int work_threads, int64 budget_bytes,
+        bool with_md5 = false) {
+        assert(read_threads >= 1 && work_threads >= 1);
+        
+        this.stages = stages;
+        this.read_thread_count = read_threads;
+        this.work_thread_count = work_threads;
+        this.budget = new ByteBudget(budget_bytes);
+        this.with_md5 = with_md5;
+    }
+    
+    // Starts the stages and returns. Take the outcomes with take_outcome() until it gives null.
+    public void start(Gee.List<ImportItem> items, Cancellable? cancellable = null) {
+        assert(!started);
+        started = true;
+        this.cancellable = (cancellable != null) ? cancellable : new Cancellable();
+        
+        // created here and not in a field initializer: the type of A is not known before
+        read_queue = new BoundedQueue<ImportItem>(read_thread_count * 2);
+        work_queue = new BoundedQueue<LoadedFile>(work_thread_count * 2);
+        // the outcomes that wait for an earlier file are at most those of the files that are being worked on
+        results = new ReorderBuffer<ImportOutcome<A>>(4 * (read_thread_count + work_thread_count) + 16);
+        
+        readers_running = read_thread_count;
+        readers = new Thread<bool>[read_thread_count];
+        workers = new Thread<bool>[work_thread_count];
+        for (int ctr = 0; ctr < work_thread_count; ctr++)
+            workers[ctr] = new Thread<bool>("import-work", work_loop);
+        for (int ctr = 0; ctr < read_thread_count; ctr++)
+            readers[ctr] = new Thread<bool>("import-read", read_loop);
+        
+        Gee.List<ImportItem> to_do = items;
+        dispatcher = new Thread<bool>("import-dispatch", () => { return dispatch_loop(to_do); });
+    }
+    
+    // The next outcome in the order of the files, waiting for it; null when every file has been given.
+    public ImportOutcome<A>? take_outcome() throws Error {
+        return results.take();
+    }
+    
+    // The same, but gives up at `deadline_us` (monotonic time): then timed_out is true and the result null.
+    public ImportOutcome<A>? take_outcome_until(int64 deadline_us, out bool timed_out) throws Error {
+        return results.take_until(deadline_us, out timed_out);
+    }
+    
+    // Waits for the threads to end. They end by themselves once every outcome has been taken, or when the
+    // import is cancelled and the outcomes have been taken.
+    public void join() {
+        if (!started)
+            return;
+        
+        dispatcher.join();
+        foreach (Thread<bool> reader in readers)
+            reader.join();
+        foreach (Thread<bool> worker in workers)
+            worker.join();
+        started = false;
+    }
+    
+    public int64 get_bytes_held() {
+        return budget.get_held();
+    }
+    
+    private bool dispatch_loop(Gee.List<ImportItem> items) {
+        int64 count = 0;
+        try {
+            foreach (ImportItem item in items) {
+                item.sequence = count++;
+                read_queue.put(item);
+            }
+            
+            read_queue.close();
+            results.close(count);
+        } catch (Error err) {
+            return false;
+        }
+        
+        return true;
+    }
+    
+    private bool read_loop() {
+        try {
+            for (;;) {
+                ImportItem? item = read_queue.take();
+                if (item == null)
+                    break;
+                
+                FileFacts facts;
+                try {
+                    facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable);
+                } catch (Error err) {
+                    results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
+                    
+                    continue;
+                }
+                
+                try {
+                    work_queue.put(new LoadedFile(item, facts));
+                } catch (Error err) {
+                    facts.release();
+                    
+                    throw err;
+                }
+            }
+        } catch (Error err) {
+            // a queue or the results were aborted: nobody is taking the outcomes any more
+        }
+        
+        // the last reader ends the work of the workers
+        if (AtomicInt.dec_and_test(ref readers_running))
+            work_queue.close();
+        
+        return true;
+    }
+    
+    private bool work_loop() {
+        try {
+            for (;;) {
+                LoadedFile? loaded = work_queue.take();
+                if (loaded == null)
+                    break;
+                
+                ImportOutcome<A> outcome;
+                try {
+                    cancellable.set_error_if_cancelled();
+                    A analysis = stages.analyze(loaded.facts);
+                    stages.write(loaded.facts, analysis);
+                    outcome = new ImportOutcome<A>(loaded.item, loaded.facts, analysis, null);
+                } catch (Error err) {
+                    outcome = new ImportOutcome<A>(loaded.item, loaded.facts, null, err);
+                }
+                
+                // what the budget holds is the bytes of the file: they are not needed after this
+                loaded.facts.release();
+                results.put(loaded.item.sequence, outcome);
+            }
+        } catch (Error err) {
+            // the results were aborted
+        }
+        
+        return true;
+    }
+}
