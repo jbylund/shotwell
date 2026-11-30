@@ -48,3 +48,9 @@ reorder_buffer_test = executable('reorder-buffer-test',
   dependencies: [gee, gio, threads_lib_dep])
 
 test('reorder-buffer', reorder_buffer_test)
+
+block_reader_test = executable('block-reader-test',
+  ['testBlockReader.vala', 'BlockReader.vala'],
+  dependencies: [gee, gio, posix])
+
+test('block-reader', block_reader_test)
