@@ -36,6 +36,9 @@ public class PhotoImportParams {
     // OUT:
     public PhotoRow row = new PhotoRow();
     public Gee.Collection<string>? keywords = null;
+    // The metadata that prepare_for_import() read from the file, for what is done with the file
+    // next in the same worker (the RAW development) so that it is not read again. Null once used.
+    public PhotoMetadata? metadata = null;
     public PreparedRawDevelopment? raw_development = null;
     
     // OUT, for a RAW+JPEG pair: the developed image that the thumbnails were made from and its
@@ -1219,7 +1222,15 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             detected.exif_md5 = params.exif_md5;
             detected.thumbnail_xxh3 = params.thumbnail_xxh3;
             detected.xxh3 = params.full_xxh3;
+            
+            // The caller leaves it out when no row of the library could be found by it (see
+            // LegacyHashes.has_photos_without_full_hash()): it is the same hash of the same bytes
+            // that the caller would have made, and none if the file has no EXIF thumbnail.
+            if (detected.thumbnail_xxh3 == null && detected.metadata != null)
+                detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
         }
+        
+        params.metadata = detected.metadata;
         
         Orientation orientation = Orientation.TOP_LEFT;
         DateTime? exposure_time = null;
@@ -1378,7 +1389,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     //
     // NOTE: This method is thread-safe.
     public static PreparedRawDevelopment? prepare_raw_development_for_import(File master,
-        bool has_camera_development, RawDeveloper default_developer) {
+        bool has_camera_development, RawDeveloper default_developer, PhotoMetadata? metadata = null) {
         // The choice that on_import_files_completed() makes...
         RawDeveloper d = default_developer;
         if (d == RawDeveloper.CAMERA && !has_camera_development)
@@ -1392,6 +1403,12 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             return null;
         
         PhotoFileReader reader = PhotoFileFormat.RAW.create_reader(master.get_path());
+        
+        // the caller has read the metadata of this file already
+        RawReader? raw_reader = reader as RawReader;
+        if (metadata != null && raw_reader != null)
+            raw_reader.use_metadata(metadata);
+        
         PreparedRawDevelopment prepared = new PreparedRawDevelopment();
         prepared.embedded_available = is_embedded_development_available(reader);
         if (!prepared.embedded_available)
