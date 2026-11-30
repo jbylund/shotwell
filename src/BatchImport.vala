@@ -2198,18 +2198,21 @@ private class PrepareFilesJob : BackgroundImportJob {
 
                 return ImportResult.UNSUPPORTED_FORMAT;
             }
-            PhotoFileReader reader = file_format.create_reader(file.get_path());
-            PhotoMetadata? metadata = null;
-            try {
-                metadata = reader.read_metadata();
-            } catch (Error err) {
-                warning("Unable to read metadata for %s (%s): continuing to attempt import",
-                    file.get_path(), err.message);
-            }
-
-            if (metadata != null) {
-                // only stored: the duplicate check is by the full hash
-                thumbnail = metadata.thumbnail_hashes(false);
+            // The thumbnail hash is stored with the photo and is only used to look up a row that has
+            // no full hash at all. If there is none, the file is not opened for it here: the import
+            // worker makes it from the metadata it reads (Photo.prepare_for_import()).
+            if (LegacyHashes.has_photos_without_full_hash()) {
+                PhotoFileReader reader = file_format.create_reader(file.get_path());
+                PhotoMetadata? metadata = null;
+                try {
+                    metadata = reader.read_metadata();
+                } catch (Error err) {
+                    warning("Unable to read metadata for %s (%s): continuing to attempt import",
+                        file.get_path(), err.message);
+                }
+                
+                if (metadata != null)
+                    thumbnail = metadata.thumbnail_hashes(false);
             }
         }
 
@@ -2364,7 +2367,11 @@ private class PreparedFileImportJob : BackgroundJob {
             if (result == ImportResult.SUCCESS
                 && photo_import_params.row.master.file_format == PhotoFileFormat.RAW) {
                 photo_import_params.raw_development = Photo.prepare_raw_development_for_import(
-                    final_file, final_associated_file != null, default_raw_developer);
+                    final_file, final_associated_file != null, default_raw_developer,
+                    photo_import_params.metadata);
+                
+                // not needed any more
+                photo_import_params.metadata = null;
             }
             
             if (result == ImportResult.SUCCESS && photo_import_params.thumbnails == null) {
