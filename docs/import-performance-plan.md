@@ -2,6 +2,8 @@
 
 Status: proposal. All findings come from reading the code and have not been measured. Phase 0 exists to measure them.
 
+See also `import-pipeline-design.md`: the properties a from-scratch import pipeline should have (one read per byte, metadata once, one scaled decode, bounded memory, constant cost per file), with references to the measurements in section 13, and a migration path from this plan.
+
 ## 1. Goal
 
 When importing raw photos, keep the bottleneck resource busy all the time, and decode each raw file at most once.
