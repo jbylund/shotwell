@@ -420,13 +420,16 @@ public class ImportManifest {
 public class BatchImport : Object {
     private const int WORK_SNIFFER_THROBBER_MSEC = 125;
     
+    // PrepareFilesJob hands the first prepared file to the import workers at once, and the
+    // rest in clusters of at most this many files or this much time. Every cluster blocks
+    // PrepareFilesJob until the main thread has taken it, so do not send them too often.
     public const int REPORT_EVERY_N_PREPARED_FILES = 100;
-    public const int REPORT_PREPARED_FILES_EVERY_N_MSEC = 3000;
+    public const int REPORT_PREPARED_FILES_EVERY_N_MSEC = 500;
     
     private const int READY_SOURCES_COUNT_OVERFLOW = 10;
     
     private const int DISPLAY_QUEUE_TIMER_MSEC = 125;
-    private const int DISPLAY_QUEUE_HYSTERESIS_OVERFLOW = (3 * 1000) / DISPLAY_QUEUE_TIMER_MSEC;
+    private const int DISPLAY_QUEUE_TICK_BUDGET_MSEC = 10;
     
     private static Workers feeder_workers = new Workers(1, false);
     private static Workers import_workers = new Workers(Workers.thread_per_cpu_minus_one(), false);
@@ -479,8 +482,8 @@ public class BatchImport : Object {
     // Called for each Photo or Video imported to the system. For photos, the pixbuf is
     // screen-sized and rotated. For videos, the pixbuf is a frame-grab of the first frame.
     //
-    // The to_follow number is the number of queued-up sources to expect following this signal
-    // in one burst.
+    // The to_follow number is zero for the last source of a burst. Otherwise at least one more
+    // source follows in the same burst, and to_follow is the number of sources still queued.
     public signal void imported(MediaSource source, Gdk.Pixbuf pixbuf, int to_follow);
     
     // Called when a fatal error occurs that stops the import entirely.  Remaining jobs will be
@@ -738,8 +741,8 @@ public class BatchImport : Object {
         
         while(ready_files.size > 0 && import_workers.get_pending_job_count() < max_outstanding_import_jobs) {
             import_workers.enqueue(new PreparedFileImportJob(this, ready_files.remove_at(0),
-                import_roll.import_id, on_import_files_completed, cancellable,
-                on_import_files_cancelled));
+                import_roll.import_id, Config.Facade.get_instance().get_default_raw_developer(),
+                on_import_files_completed, cancellable, on_import_files_cancelled));
         }
     }
     
@@ -1043,6 +1046,7 @@ public class BatchImport : Object {
         
             // import ready photos into database
             MediaSource? source = null;
+            bool regenerate_thumbnails = false;
             if (job.ready.is_video) {
                 job.ready.batch_result.result = Video.import_create(job.ready.video_import_params,
                     out source);
@@ -1059,7 +1063,9 @@ public class BatchImport : Object {
                     debug("Associating %s with sibling %s", ((Photo) source).get_file().get_path(),
                         bpr.filepath);
                     try {
-                        ((Photo) source).add_backing_photo_for_development(RawDeveloper.CAMERA, bpr);
+                        // no notification, which would regenerate the thumbnails; see below
+                        ((Photo) source).add_backing_photo_for_development(RawDeveloper.CAMERA, bpr,
+                            false);
                     } catch (Error e) {
                         warning("Unable to associate JPEG with RAW. File: %s Error: %s", 
                             bpr.filepath, e.message);
@@ -1073,7 +1079,22 @@ public class BatchImport : Object {
                         d = RawDeveloper.EMBEDDED;
                     
                     photo.set_default_raw_developer(d);
-                    photo.set_raw_developer(d, false, false);
+                    photo.set_raw_developer(d, false, false,
+                        job.ready.photo_import_params.raw_development);
+                }
+                
+                // set_raw_developer() made a different development than the import worker
+                if (job.ready.photo_import_params.raw_development != null)
+                    job.ready.photo_import_params.raw_development.delete_if_unused();
+                
+                // The import worker made the thumbnails of a RAW+JPEG pair from the image it
+                // expected the photo to show. If the photo shows anything else, they are
+                // regenerated from what it shows once they have been written, as attaching the
+                // camera JPEG with a notification did before
+                if (job.ready.photo_import_params.final_associated_file != null) {
+                    BackingPhotoRow? thumbnails_backing = job.ready.photo_import_params.thumbnails_backing;
+                    regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(
+                        job.ready.photo_import_params.thumbnails_developer, thumbnails_backing);
                 }
             }
             
@@ -1083,8 +1104,10 @@ public class BatchImport : Object {
                 report_failure(job.ready.batch_result);
                 file_import_complete();
             } else {
-                ready_thumbnails.add(new CompletedImportObject(source, job.ready.get_thumbnails(),
-                    job.ready.prepared_file.job, job.ready.batch_result));
+                CompletedImportObject completed = new CompletedImportObject(source,
+                    job.ready.get_thumbnails(), job.ready.prepared_file.job, job.ready.batch_result);
+                completed.regenerate_thumbnails = regenerate_thumbnails;
+                ready_thumbnails.add(completed);
             }
         }
         
@@ -1147,6 +1170,12 @@ public class BatchImport : Object {
         } else {
             manifest.imported.add(completed.source);
             manifest.add_result(completed.batch_result);
+            
+            // see on_import_files_completed()
+            if (completed.regenerate_thumbnails) {
+                debug("Regenerating the thumbnails of %s", completed.source.to_string());
+                ((LibraryPhoto) completed.source).notify_altered(new Alteration("image", "developer"));
+            }
             
             display_imported_queue.add(completed);
         }
@@ -1240,35 +1269,12 @@ public class BatchImport : Object {
         
         log_status("display_imported_timer");
         
-        // only display one at a time, so the user can see them come into the library in order.
-        // however, if the queue backs up to the hysteresis point (currently defined as more than
-        // 3 seconds wait for the last photo on the queue), then begin doing them in increasingly
-        // larger chunks, to stop the queue from growing and then to get ahead of the other
-        // import cycles.
-        //
-        // if cancelled, want to do as many as possible, but want to relinquish the thread to
-        // keep the system active
-        int total = 1;
-        if (!cancellable.is_cancelled()) {
-            if (display_imported_queue.size > DISPLAY_QUEUE_HYSTERESIS_OVERFLOW)
-                total = 
-                    1 << ((display_imported_queue.size / DISPLAY_QUEUE_HYSTERESIS_OVERFLOW) + 2).clamp(0, 16);
-        } else {
-            // do in overflow-sized chunks
-            total = DISPLAY_QUEUE_HYSTERESIS_OVERFLOW;
-        }
-        
-        total = int.min(total, display_imported_queue.size);
-        
-#if TRACE_IMPORT
-        if (total > 1) {
-            debug("DISPLAY IMPORT QUEUE: hysteresis, dumping %d/%d media sources", total,
-                display_imported_queue.size);
-        }
-#endif
-        
-        // post-decrement because the 0-based total is used when firing "imported"
-        while (total-- > 0) {
+        // hand over every source that is ready, in the order they finished, until the time budget
+        // of this tick is used up; the rest wait for the next tick, so the GTK event queue still
+        // gets a chance to operate
+        int64 deadline = get_monotonic_time() + DISPLAY_QUEUE_TICK_BUDGET_MSEC * 1000;
+        bool more = true;
+        while (more) {
             CompletedImportObject completed_object = display_imported_queue.remove_at(0);
             
             // stash preview for reporting progress
@@ -1283,7 +1289,9 @@ public class BatchImport : Object {
             // NOTE: completed_object must be added prior to file_import_complete()
             ready_sources.add(completed_object);
             
-            imported(completed_object.source, user_preview, total);
+            // decide now whether another source follows in this burst, as "imported" reports it
+            more = display_imported_queue.size > 0 && get_monotonic_time() < deadline;
+            imported(completed_object.source, user_preview, more ? display_imported_queue.size : 0);
             // If we have a photo, use master size. For RAW import, we might end up with reporting
             // the size of the (much smaller) JPEG which will look like no progress at all
             if (completed_object.source is PhotoSource) {
@@ -1766,8 +1774,12 @@ private class PrepareFilesJob : BackgroundImportJob {
                     result);
             }
             
+            // The import workers are idle until the first cluster arrives, so hand over the
+            // first prepared file at once (nothing has been handed over yet while every prepared
+            // file is still in the list)
             if (list.size >= BatchImport.REPORT_EVERY_N_PREPARED_FILES 
-                || ((timer.elapsed() * 1000.0) > BatchImport.REPORT_PREPARED_FILES_EVERY_N_MSEC && list.size > 0)) {
+                || ((timer.elapsed() * 1000.0) > BatchImport.REPORT_PREPARED_FILES_EVERY_N_MSEC && list.size > 0)
+                || (list.size > 0 && list.size == prepared_files)) {
 #if TRACE_IMPORT
                 debug("Notifying that %d prepared files are ready", list.size);
 #endif
@@ -1936,6 +1948,10 @@ private class ReadyForImport {
             }
         }
         
+        // if the RAW file was developed by the import worker, delete the development
+        if (photo_import_params != null && photo_import_params.raw_development != null)
+            photo_import_params.raw_development.delete_if_unused();
+        
         batch_result = new BatchImportResult(prepared_file.job, prepared_file.file,         
             prepared_file.job.get_source_identifier(), prepared_file.job.get_dest_identifier(), 
             null, ImportResult.USER_ABORT);
@@ -1955,12 +1971,15 @@ private class PreparedFileImportJob : BackgroundJob {
     public BatchImportResult? failed = null;
     
     private ImportID import_id;
+    private RawDeveloper default_raw_developer;
     
     public PreparedFileImportJob(BatchImport owner, PreparedFile prepared_file, ImportID import_id,
-        CompletionCallback callback, Cancellable cancellable, CancellationCallback cancellation) {
+        RawDeveloper default_raw_developer, CompletionCallback callback, Cancellable cancellable,
+        CancellationCallback cancellation) {
         base (owner, callback, cancellable, cancellation);
         
         this.import_id = import_id;
+        this.default_raw_developer = default_raw_developer;
         not_ready = prepared_file;
         
         set_completion_priority(Priority.LOW);
@@ -2016,11 +2035,28 @@ private class PreparedFileImportJob : BackgroundJob {
             
             result = VideoReader.prepare_for_import(video_import_params);
         } else {
+            // The thumbnails of a RAW+JPEG pair are made below, from the image of its developer
             photo_import_params = new PhotoImportParams(final_file, final_associated_file, import_id,
                 PhotoFileSniffer.Options.GET_ALL, prepared_file.exif_md5,
-                prepared_file.thumbnail_md5, prepared_file.full_md5, new Thumbnails());
+                prepared_file.thumbnail_md5, prepared_file.full_md5,
+                (final_associated_file == null) ? new Thumbnails() : null);
             
             result = Photo.prepare_for_import(photo_import_params);
+            
+            // Develop RAW files here, not on the main thread in on_import_files_completed()
+            if (result == ImportResult.SUCCESS
+                && photo_import_params.row.master.file_format == PhotoFileFormat.RAW) {
+                photo_import_params.raw_development = Photo.prepare_raw_development_for_import(
+                    final_file, final_associated_file != null, default_raw_developer);
+            }
+            
+            if (result == ImportResult.SUCCESS && photo_import_params.thumbnails == null) {
+                result = Photo.prepare_pair_thumbnails_for_import(photo_import_params);
+                
+                // the photo is not imported, so its development is not either
+                if (result != ImportResult.SUCCESS && photo_import_params.raw_development != null)
+                    photo_import_params.raw_development.delete_if_unused();
+            }
         }
         
         if (result != ImportResult.SUCCESS && final_file != prepared_file.file) {
@@ -2050,6 +2086,9 @@ private class CompletedImportObject {
     public MediaSource source;
     public BatchImportJob original_job;
     public Gdk.Pixbuf user_preview;
+    
+    // The thumbnails are not made from the image the photo shows; regenerate them once written
+    public bool regenerate_thumbnails = false;
     
     public CompletedImportObject(MediaSource source, Thumbnails thumbnails,
         BatchImportJob original_job, BatchImportResult import_result) {
