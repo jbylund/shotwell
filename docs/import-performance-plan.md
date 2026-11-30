@@ -501,3 +501,67 @@ whole-file reads are the hash and the copy only; the metadata does not need more
 - **The monitor needs its own check.** The harness runs with `--no-runtime-monitoring`, so
   anything the library monitor costs is invisible to it (section 13.1). `docs/import-measurements/
   scenario.sh` runs with it on and a library folder that already holds many files.
+
+### 13.5 The parallel hash stage, and what limits the RAW import now (2026-11-30)
+
+The feeder (`PrepareFilesJob`) now has three kinds of threads (branch `joe/xxh3/04-parallel-hash`,
+on top of C2 `BlockReader` and C4 `BoundedQueue`/`ReorderBuffer`, which come from their own
+branches): a dispatcher that looks at the files in order and queues them, 4 hash threads that read
+each file once with `BlockReader`, hash it and read its metadata, and the job's own thread, which
+collects the prepared files in file order and hands them over in groups, also on a timer when the
+next file is slow (`ReorderBuffer.take_until`). A `ByteBudget` (2 GB, `SHOTWELL_HASH_AHEAD_MB`)
+limits the bytes of files that are hashed and not yet started, so the second read (the copy) stays
+in the page cache; a prepared file gives its bytes back when its copy starts or when it is dropped.
+`SHOTWELL_HASH_THREADS` sets the number of hash threads.
+
+**Same result.** The old and the new code import the same rows (path, XXH3, thumbnail XXH3, size,
+dimensions, orientation, exposure time, flags, rating, title) on three corpora: the 400 RAW files;
+300 JPEGs with 50 duplicates of them inside the batch (300 imported, 50 rejected, the same winners);
+and the same with every 7th file failed and every 11th skipped (244 imported, 106 failures).
+
+**It helps little**, 400 RAW files, cold cache, 2 runs each:
+
+| Hash threads | Wall | Shotwell CPU | Feeder job |
+|---|---|---|---|
+| old code | 9.9 / 9.1 s | 102 / 95 s | 9.2 / 8.6 s |
+| 1 | 9.3 / 9.2 s | 102 / 97 s | 8.7 / 8.8 s |
+| 2 | 8.9 / 8.9 s | 127 / 126 s | 8.2 / 8.2 s |
+| 4 | 8.8 / 8.8 s | 127 / 124 s | 6.2 / 6.4 s |
+| 8 | 8.7 / 8.7 s | 127 / 126 s | 6.0 / 6.1 s |
+
+Warm: 8.3 s before and after (the feeder job 7.6 s to 5.2 s). The feeder is no longer the limit, as
+planned, and the wall time moves by 5 to 7%. The Shotwell CPU rises by 25% from 2 threads on, with
+the same work: more threads are busy at once, and with SMT and contention on page allocation
+(`native_queued_spin_lock_slowpath` is 14% of the hash threads) the CPU time of a thread is longer.
+
+**Why: the import is limited by total CPU.** The CPU of the machine is 80 to 90% busy for the
+whole import (0.25 s samples). A profile of the process tree, as a share of all CPU: kernel 56%
+(`kernel_init_pages`, `_copy_to_iter`, locks), libc 18%, the glycin loader process 11% (its
+threads are 38.7% of all samples), gdk-pixbuf 10%, exiv2 1.2%. By thread: the import workers 52.8%,
+the glycin loader 38.7%, the hash threads 5.8%, the main thread 2.0%. The 255 ms of Shotwell CPU
+per RAW file of section 13.2 left out the loader; with it the import needs about 230 CPU seconds
+for 400 files (the timeline gives that, not measured directly), about 50 files/s on 26 busy
+threads. So the estimate of section 13.2 (100 RAW files/s once the feeder is fixed) was wrong: the
+workers were already at their limit.
+
+**What the workers do** (harness counters, per RAW file, wall time in the job, 4 hash threads):
+`raw_scaled_read` **446 ms**, 72% of the 618 ms of `worker_prepared_file_import` (178.5 s of 247 s);
+5.1 `exiv2_read_file` of 17.5 ms (89 ms, 14%); `library_copy` 62 ms; `worker_prepare_file` 47 ms (the
+hash and the metadata of the feeder, now on the hash threads); `glycin_encode_jpeg` 3 x 9.7 ms;
+`exiv2_write_file` 16 ms; `exiv2_preview_extract` 5 ms; `libraw_unpack_thumb` 1.6 ms. The loader
+threads are decoding JPEG (`zune_jpeg`: `decode_mcu_block` 9.9%, `ycbcr_to_rgb` 4.1%,
+`decode_mcu_ycbcr_baseline` 2.4% of the loader's samples, and `kernel_init_pages` 13.4%): the
+embedded preview of the RAW file is decoded at full size to make 512, 360 and 128 px thumbnails,
+the same cost the JPEG import had before fork PR 54. `raw_scaled_read` does not go through
+`GlycinReader.scaled_read`, so the libjpeg decode at a reduced scale does not reach it.
+
+**What this changes.**
+- The next lever for RAW is `raw_scaled_read`: decode the embedded preview (bytes in memory) at the
+  smallest DCT scale that still has the pixels of the largest thumbnail, as fork PR 54 does for JPEG
+  files. In the JPEG import that was a factor of 5. Not built or measured for RAW.
+- Parse the metadata once (5.1 opens per file, 14% of the worker time) is second.
+- The hash stage starts to matter when the workers are cheaper: the feeder alone takes 6.2 s of
+  the 8.8 s for 400 files (about 65 files/s), so after the workers get a factor of 2 the feeder is
+  the limit again. It is the prerequisite for the single-read pipeline, not a speed-up by itself.
+- Thread count: 1 thread gives the old behaviour with the new code; 4 is about as good as 8
+  (6.1 GB/s for 4 threads in section 13.2). A slow source (an SD card) wants 1 or 2.
