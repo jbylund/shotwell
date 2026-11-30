@@ -143,6 +143,39 @@ public class ProcessedImage {
         image.bits = (ushort) pixbuf.bits_per_sample;
     }
     
+    // The thumbnail of the file made for a picture of at least min_width x min_height pixels: a JPEG
+    // is decoded by libjpeg at the smallest scale (1, 1/2, 1/4, 1/8) that keeps that many pixels,
+    // so the preview of 16 MP that most cameras embed is not decoded at its full size to make a
+    // thumbnail of 512 px. What libjpeg cannot decode goes the way of from_thumb().
+    public ProcessedImage.from_thumb_scaled(LibRaw.Processor proc, int min_width, int min_height)
+        throws Exception {
+        LibRaw.Result result = LibRaw.Result.SUCCESS;
+        image = proc.make_mem_thumb(ref result);
+        throw_exception("ProcessedImage.from_thumb_scaled", result);
+        assert(image != null);
+        
+        int width, height, rowstride;
+        Bytes? pixels = JpegScaled.decode_mem(image.data, min_width, min_height, out width,
+            out height, out rowstride);
+        if (pixels != null) {
+            pixbuf = new Gdk.Pixbuf.from_bytes(pixels, Gdk.Colorspace.RGB, false, 8, width, height,
+                rowstride);
+        } else {
+            try {
+                var bytes = new Bytes.static (image.data);
+                pixbuf = new Gdk.Pixbuf.from_stream(new MemoryInputStream.from_bytes(bytes),
+                    null);
+            } catch (Error err) {
+                throw new Exception.UNSUPPORTED_THUMBNAIL(err.message);
+            }
+        }
+        
+        image.width = (ushort) pixbuf.width;
+        image.height = (ushort) pixbuf.height;
+        image.colors = (ushort) pixbuf.n_channels;
+        image.bits = (ushort) pixbuf.bits_per_sample;
+    }
+    
     // This method returns a copy of a pixbuf representing the ProcessedImage.
     public Gdk.Pixbuf get_pixbuf_copy() {
         return pixbuf.copy();
@@ -188,6 +221,10 @@ public class Processor {
     
     public ProcessedImage make_thumb_image() throws Exception {
         return new ProcessedImage.from_thumb(proc);
+    }
+    
+    public ProcessedImage make_thumb_image_scaled(int min_width, int min_height) throws Exception {
+        return new ProcessedImage.from_thumb_scaled(proc, min_width, min_height);
     }
     
     public void open_buffer(uint8[] buffer) throws Exception {

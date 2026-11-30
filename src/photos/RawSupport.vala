@@ -249,7 +249,7 @@ public class RawReader : PhotoFileReader {
         try {
             if (this.get_role () == Role.THUMBNAIL) {
                 processor.unpack_thumb();
-                var image = processor.make_thumb_image ();
+                var image = processor.make_thumb_image_scaled (scaled.width, scaled.height);
                 return resize_pixbuf (image.get_pixbuf_copy (),
                                       scaled,
                                       Gdk.InterpType.BILINEAR);
