@@ -760,3 +760,39 @@ cache, and reading it once at the speed of the disk (about 6.7 GB/s) is about 2.
 minutes is within a factor of 2.3 of that floor; the real machine was shared with other jobs during
 the real import (load 50 on 32 threads), and these runs were not; the monitor was on, but the library
 did not grow while it ran; the mainline numbers were not run on the real library.
+
+### 13.10 The floor: how close is the import to what the machine can do (2026-11-30)
+
+`docs/import-measurements/floorbench.c` does the work that cannot be left out and nothing else: per
+file, read it once (1 MB blocks), hash it with XXH3, and decode the JPEG (or the embedded preview of
+a RAW file, through libraw) at the smallest DCT scale that has the pixels of a 512 x 341 thumbnail.
+No metadata, no encoding or writing of thumbnails, no database, no GUI. All 32 threads (16 cores with
+SMT), the same corpora, 3,000 JPEGs and 400 RAW files (8.2 GB), the source evicted from the page cache
+where it says cold.
+
+| Floor | Threads | files/s | GB/s read | Limit |
+|---|---|---|---|---|
+| 3,000 JPEGs, cold | 8 / 16 / 32 | 469 / 860 / 1,349 | 0.9 / 1.7 / 2.6 | CPU (the same warm: 1,428) |
+| 400 RAW, cold | 8 / 16 / 32 | 259 / 314 / 296 | 5.3 / 6.4 / 6.1 | **the disk** (6.4 GB/s) |
+| 400 RAW, warm | 32 | 968 | 19.8 | CPU |
+
+**The import against it** (section 13.9, in place): 713 files/s for the JPEGs, which is 52% of the
+floor (about 1,400), and 196 files/s for the cold RAW files, which is 64% of the floor (about 300, the
+speed of the disk). A flat 1.5 to 2x of the floor is what is left. The floor leaves out work that the
+import does: three thumbnails scaled, encoded and written per photo, the developed JPEG of a RAW file
+written (3.8 MB), the metadata read twice and written once, the database, and the main thread. The
+SMT threads matter: 16 threads give 860 JPEG files/s and 32 give 1,349.
+
+**The whole library at the floor** (108,040 JPEGs at about 1,390 files/s and 39,543 RAW files at about
+305 files/s cold; the RAW floor is the disk: 797 GB at 6.4 GB/s is 125 s): about 78 s and 130 s, so **about
+3.5 minutes**. The estimate of section 13.9 is 5.9 minutes, 1.7x that, and mainline's 82 minutes is
+24x. Not run on the real library, and the floor is for samples.
+
+**What would move the floor**, not only the import: a RAW file that is read in full to hash it cannot
+go faster than the disk reads it, 2 minutes for 797 GB. Only not reading all of it (a hash of parts,
+which changes what a duplicate is, see section 13.3) would beat that. For the JPEGs the floor is the
+Huffman decoding of the picture, which no scale of the DCT skips. "Constant time per item" is checked
+for the size of the library folder (section 13.9) but **not for the size of the library**: all runs
+started from an empty library, so any cost that grows with the number of photos in the database or
+in the collections (the sorted lists, the views, the database indexes) is not measured. The real import
+of section 13.1 lost about 10% of its rate in 2.5 hours, which is about all there is to see of it.

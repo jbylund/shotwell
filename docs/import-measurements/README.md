@@ -23,3 +23,4 @@ with `linux-perf` for the profiles) on a 32 thread machine (16 cores, SMT), NVMe
 
 The corpora were hard links of files of a real library (the originals are never opened for
 writing; the sources are mounted read-only). They are not in the tree.
+- `floorbench.c`: the floor, measured: per file, read it once in 1 MB blocks, XXH3 it, and decode the JPEG (or the embedded preview of a RAW file) at the smallest scale that covers a 512 x 341 thumbnail, on N threads. Nothing else. Build: `gcc -O2 floorbench.c -I<repo>/vapi -I<repo>/third-party/xxhash $(pkg-config --cflags --libs glib-2.0 libraw) -ljpeg -lpthread`; run: `floorbench jpg|raw THREADS EVICT LISTFILE`.
