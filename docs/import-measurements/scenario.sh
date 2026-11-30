@@ -32,6 +32,15 @@ EOF
 fi
 echo "fillers: $(find "$HOME/Pictures" -type f 2>/dev/null | wc -l) files in library folder; cpus $(nproc)" >&2
 
+# an import of files that are in the library folder already (no copy): the sample is copied there first,
+# outside the timed part, and evicted from the page cache
+if [ "${INPLACE:-0}" = 1 ]; then
+    mkdir -p "$HOME/Pictures/src"
+    cp -r /photos/. "$HOME/Pictures/src/"
+    sync
+    python3 -I /bench/evict.py "$HOME/Pictures/src"
+    photos="$HOME/Pictures/src"
+fi
 if [ "${TIMELINE:-0}" = 1 ]; then python3 -I /scenario/timeline.py "$out.timeline.txt" & tl=$!; fi
 weston --backend=headless --renderer=pixman --socket=wayland-bench --idle-time=0 \
     --width=1920 --height=1080 > "$run_dir/weston.log" 2>&1 &
@@ -48,6 +57,9 @@ t0=$(date +%s.%N)
 set +e
 if [ "${PERF:-0}" = 1 ]; then
     runner=(perf record -F 499 -g -o "$run_dir/perf.data" --)
+elif [ "${PERF:-0}" = 3 ]; then
+    # the whole process tree with DWARF call stacks (libraries without frame pointers; a big file)
+    runner=(perf record -F 299 --call-graph dwarf,16384 -o "$run_dir/perf.data" --)
 else
     runner=()
 fi

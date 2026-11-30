@@ -601,3 +601,63 @@ What is left in the RAW import, from the counters of section 13.5 (per file, wal
 before this change, so it is not the profile of the new build): 5.1 exiv2 opens (89 ms), the copy
 into the library (62 ms), the three thumbnail encodes in the glycin loader (29 ms), the metadata
 write into the developed JPEG (16 ms). A profile of the new build has not been made.
+
+### 13.7 The new composite, and an import in place (2026-11-30)
+
+The composite as it stands (PR 51, fork PRs 53, 54 with the thumbnail chain, 55, 58, the C4 and C2
+components and the hash stage), the same 400 RAW files, cold cache.
+
+**The benchmark copies; an import of files that are in the library folder does not.**
+`PrepareFilesJob` sets `copy_to_library && !is_in_library_dir`. The default benchmark copies every
+file into the library (`library_copy` 86 to 94 ms per file, 43% of the worker time), which is not
+what an import of `~/Pictures` into a library at `~/Pictures` does. `scenario.sh` has `INPLACE=1` for
+it (the sample is copied into the library folder first, outside the timed part, and evicted).
+
+| | wall | files/s | Shotwell CPU |
+|---|---|---|---|
+| copy into the library | 3.57 / 3.56 s | 112 | 60 / 64 s |
+| in place | 2.31 / 2.29 s | 174 | 35 / 35 s |
+
+In place `rchar` is **1.21x** the source (9.9 GB for 8.19 GB) and the disk is read 1.00x: the hash is
+the one whole-file read, and the other 0.2x is metadata and preview reads. The goal of section 13.3
+(1x) is nearly met for this case. Hash threads, in place, 2 runs each: 2 threads 159 files/s, 4 177,
+8 183, 16 182.
+
+**The profile is flat, and the import is limited by CPU.** In place, share of all CPU: libc 29.8%,
+kernel 28.5% (`_copy_to_iter` 6.7%, `kernel_init_pages` 5.7%), libjpeg 21.6% (the decode of the
+preview), gdk-pixbuf 7.3%, exiv2 3.9%, glycin 3.1%. By thread: import workers 72.1%, hash threads
+11.4%, glycin loader 11.1%, main thread 3.6%. The machine is 78 to 86% busy for the import, the
+dispatcher is idle (0.07% of the samples) and each of the 4 hash threads is about 55% busy, so the
+feeder is not what limits it, even though the feeder job runs 2.0 s of the 2.2 s.
+
+**Where the libc time comes from** (DWARF call stacks of the whole tree, `PERF=3`; 17.1% of the
+samples have a leaf in libc, and the caller was found for 44% of those): exiv2
+`PreviewManager::getPreviewProperties` 5.3% (gexiv2 runs it at every open, and it copies each
+embedded preview to read its size), `PhotoPreview.flatten` (`g_memdup2`) 3.8%, `gdk_pixbuf_copy` in
+`raw_scaled_read` 3.4%, `LibRaw::dcraw_make_mem_thumb` 3.0%, the glycin writer's `g_memdup2` 2.7%.
+The other 56% had no caller in the stack. **Suspected, not verified**: `ContentHasher.update()` passes
+`data[0:length]` to the XXH3 binding, which may copy every 1 MB block; the hash threads spend 13% of
+their samples in libc against 6% in the hash itself.
+
+**Four exiv2 opens per RAW file, by caller** (the samples inside `gexiv2_metadata_open_path`, 6.1%
+of all samples): the RAW sniffer in `prepare_for_import` 48.3%, `is_embedded_development_available`
+31%, the hash thread's `prepare_file` 18.8%, the sniff of the developed JPEG 2.1%. `RawReader` caches
+its metadata per instance, but the four use four readers. Sharing one would save about 4% of the CPU,
+not the 14% of the worker time that the wall time of the counters suggests.
+
+**Embedded previews of the sample** (`exiv2 -pp`): NEF 160x120, 570x375, sometimes 1632x1080, and the
+full size (3872x2592 to 6016x4016); CR2 160x120, 660x441 and 5184x3456; ORF 160x120 and 3200x2400
+or 1600x1200. The 570x375 and 660x441 ones have the pixels of a 512 px thumbnail.
+
+**An experiment that did not work: thumbnails from the smallest preview that is large enough**, read
+through the exiv2 metadata of the reader. In place, cold, 2 runs each: 153 files/s against 176 (the
+metadata open on that reader costs more than the decode saves: `raw_scaled_read` 38 to 41 ms against
+28 ms). The pixels differ much more than for the change of section 13.6: mean difference 0.4 out of
+255 at the median but 8.1 at the 95th percentile and 11.9 for the worst picture at 512 px. Not kept.
+It would need the thumbnail list of libraw, or the metadata of the sniffer, and a decision about the
+quality of the thumbnails.
+
+**What is left**, each an estimate: share the metadata (about 4% of the CPU), avoid a copy of the
+blocks in the hash (up to 1.5%, if that is what it is), a libjpeg encode for the three thumbnails
+(3 to 6%, the glycin loader being 11% of the samples), and the libc time that has no caller (up to
+about 10%). The profile is flat; the next 10 to 20% costs several changes.

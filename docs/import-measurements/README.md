@@ -10,13 +10,14 @@ with `linux-perf` for the profiles) on a 32 thread machine (16 cores, SMT), NVMe
   `/photos`. Environment: `EVICT=1` evicts the source from the page cache first (needs
   `build-aux/bench` mounted at `/bench`), `PERF=1` records the process tree with perf (system-wide
   call graphs, needs `--privileged`), `PERF=2` records the main thread only with DWARF unwinding,
-  `TIMELINE=1` writes the CPU use every 0.25 s, `KEEP_THUMBS=1` keeps the thumbnails and the
+  `PERF=3` records the process tree with DWARF call stacks (libc and exiv2 have no frame pointers; a big file), `INPLACE=1` imports files that are in the library folder already (no copy, as for a library that is imported in place), `TIMELINE=1` writes the CPU use every 0.25 s, `KEEP_THUMBS=1` keeps the thumbnails and the
   database of the run.
 - `timeline.py`, `sampler.py`: the CPU timeline and a per process CPU sample.
 - `buckets.py`, `tids.py`, `stacks.py`, `callers.py`: reports on a perf data file (CPU by thread
   type, by thread, inclusive by function for the main thread, callers of a function).
 - `cmp.c`, `cmp.py`, `pick.py`, `sbs.c`, `tags.py`: compare the thumbnails and the tags of two runs
   that kept their output (pixel difference, dimensions, a side by side picture of the worst photo).
+- `leafcallers.py`, `openers.py`: who calls the hot code in libc, and who calls an exiv2 open, from a DWARF perf file. `dbdiff.py`: compare the databases of two runs (the equivalence check).
 - `readscale.py`: cold read speed of a set of files by buffer size and thread count.
 - `touched.py`: which part of a file a metadata or preview read leaves in the page cache.
 
