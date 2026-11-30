@@ -66,6 +66,7 @@ executable(
     'shotwell',
     [
         'unit/Unit.vala',
+        'util/BlockReader.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',
