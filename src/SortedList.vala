@@ -463,7 +463,7 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
             batch[ctr] = item;
         }
         
-        if (list_count == 0 || cmp(list.get(list_count - 1), batch[0]) <= 0) {
+        if (list_count == 0 || compare_to_item(list_count - 1, batch[0]) <= 0) {
             for (int ctr = 0; ctr < add_count; ctr++)
                 list.add(batch[ctr]);
             
@@ -502,13 +502,13 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
             int from = first;
             for (int ctr = 0; ctr < add_count; ctr++) {
                 while (from < positions[ctr])
-                    merged[out_index++] = list.get(from++);
+                    merged[out_index++] = item_at(from++);
                 
                 merged[out_index++] = batch[ctr];
             }
             
             while (from < list_count)
-                merged[out_index++] = list.get(from++);
+                merged[out_index++] = item_at(from++);
             
             assert(out_index == merged_count);
             
@@ -523,11 +523,25 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         return true;
     }
     
+    // list.get() hands out a reference. Passed straight into the comparator, which takes a plain pointer, or into an
+    // array, it is not given back, so these two hold it in a local that is.
+    private int64 compare_to_item(int index, G item) {
+        G at = list.get(index);
+        
+        return cmp(at, item);
+    }
+    
+    private G item_at(int index) {
+        G at = list.get(index);
+        
+        return at;
+    }
+    
     // The index of the first item in [low, high) that is greater than item, or high.
     private int upper_bound(G item, int low, int high) {
         while (low < high) {
             int mid = low + ((high - low) / 2);
-            if (cmp(list.get(mid), item) > 0)
+            if (compare_to_item(mid, item) > 0)
                 high = mid;
             else
                 low = mid + 1;
@@ -539,7 +553,7 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
     // The same as upper_bound(item, low, high), for an item that is probably close to low: the
     // cost is the logarithm of the distance.
     private int gallop_upper_bound(G item, int low, int high) {
-        if (low >= high || cmp(list.get(low), item) > 0)
+        if (low >= high || compare_to_item(low, item) > 0)
             return low;
         
         // list[known_le] <= item.  Move it forward in steps that double until one is greater
@@ -547,7 +561,7 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         int known_le = low;
         int step = 1;
         int probe = low + step;
-        while (probe < high && cmp(list.get(probe), item) <= 0) {
+        while (probe < high && compare_to_item(probe, item) <= 0) {
             known_le = probe;
             step <<= 1;
             probe = low + step;
