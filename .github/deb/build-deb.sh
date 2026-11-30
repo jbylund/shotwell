@@ -10,6 +10,7 @@
 #
 # Env: VERSION_SUFFIX (for example +composite.8449041e), ARCH (default: dpkg's).
 set -euo pipefail
+trap 'echo "build-deb.sh: line $LINENO failed: $BASH_COMMAND" >&2' ERR
 
 PREFIX=/opt/shotwell-fork
 SRC=${SRC:-/src}
@@ -63,8 +64,11 @@ depends=$(find "$stage$PREFIX" -type f \( -perm -u+x -o -name '*.so*' \) \
     | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u \
     | while read -r soname; do
         [ -e "$stage$PREFIX/lib/$soname" ] && continue
-        path=$(ldconfig -p | awk -v s="$soname" '$1==s && $0 !~ /usr\/local/ {print $NF; exit}')
-        [ -n "$path" ] && dpkg -S "$(realpath "$path")" 2>/dev/null | cut -d: -f1 | cut -d: -f1
+        path=$(ldconfig -p | awk -v s="$soname" '$1==s && $0 !~ /usr\/local/ && !found {print $NF; found=1}')
+        # A library that no package owns (nothing found, or only the bundled copy) adds no dependency.
+        if [ -n "$path" ]; then
+            dpkg -S "$(realpath "$path")" 2>/dev/null | cut -d: -f1 | cut -d: -f1 || true
+        fi
     done | sort -u | paste -sd, | sed 's/,/, /g')
 extra="libglib2.0-bin, desktop-file-utils, bubblewrap, glycin-loaders, shared-mime-info, gstreamer1.0-plugins-good, gstreamer1.0-libav, adwaita-icon-theme"
 
