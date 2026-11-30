@@ -423,6 +423,15 @@ public class BatchImport : Object {
     // PrepareFilesJob hands the first prepared file to the import workers at once, and the
     // rest in clusters of at most this many files or this much time. Every cluster blocks
     // PrepareFilesJob until the main thread has taken it, so do not send them too often.
+    private const int64 DEFAULT_HASH_AHEAD_MB = 2048;
+    
+    private static int64 get_hash_ahead_bytes() {
+        string? value = Environment.get_variable("SHOTWELL_HASH_AHEAD_MB");
+        int64 mb = (value == null || value == "") ? DEFAULT_HASH_AHEAD_MB : int64.parse(value);
+        
+        return ((mb > 0) ? mb : DEFAULT_HASH_AHEAD_MB) * 1024 * 1024;
+    }
+    
     public const int REPORT_EVERY_N_PREPARED_FILES = 100;
     public const int REPORT_PREPARED_FILES_EVERY_N_MSEC = 500;
     
@@ -453,6 +462,10 @@ public class BatchImport : Object {
     private Gee.HashMap<string, File> imported_full_hash_table = new Gee.HashMap<string, File>();
 #endif
     private uint throbber_id = 0;
+    // The bytes of the files that have been hashed and have not been handed to a worker yet. The
+    // feeder hashes faster than the workers copy, and a file that waits too long is gone from the
+    // page cache when its copy reads it again. SHOTWELL_HASH_AHEAD_MB changes it.
+    private ByteBudget hash_ahead_budget = new ByteBudget(get_hash_ahead_bytes());
     private uint max_outstanding_import_jobs = Workers.thread_per_cpu_minus_one();
     private bool untrash_duplicates = true;
     private bool mark_duplicates_online = true;
@@ -700,7 +713,8 @@ public class BatchImport : Object {
         // also means the user sees the photos coming in in (roughly) the order they selected them
         // on the screen
         PrepareFilesJob prepare_files_job = new PrepareFilesJob(this, sniffer.files_to_prepare, 
-            on_file_prepared, on_files_prepared, cancellable, on_file_prepare_cancelled);
+            on_file_prepared, on_files_prepared, cancellable, on_file_prepare_cancelled,
+            hash_ahead_budget);
         
         feeder_workers.enqueue(prepare_files_job);
         
@@ -741,7 +755,11 @@ public class BatchImport : Object {
         }
         
         while(ready_files.size > 0 && import_workers.get_pending_job_count() < max_outstanding_import_jobs) {
-            import_workers.enqueue(new PreparedFileImportJob(this, ready_files.remove_at(0),
+            PreparedFile prepared_file = ready_files.remove_at(0);
+            // its copy reads the file now: the feeder may hash more. (A prepared file that is
+            // dropped as a duplicate or a failure gives its bytes back when it is freed.)
+            prepared_file.release_budget();
+            import_workers.enqueue(new PreparedFileImportJob(this, prepared_file,
                 import_roll.import_id, Config.Facade.get_instance().get_default_raw_developer(),
                 on_import_files_completed, cancellable, on_import_files_cancelled));
         }
@@ -1428,8 +1446,10 @@ private abstract class BackgroundImportJob : BackgroundJob {
         else
             warning("Import failure %s: %s", src_identifier, result.to_string());
         
-        failed.add(new BatchImportResult(job, file, src_identifier, dest_identifier, null,
-            result));
+        lock (failed) {
+            failed.add(new BatchImportResult(job, file, src_identifier, dest_identifier, null,
+                result));
+        }
     }
     
     protected void report_error(BatchImportJob job, File? file, string src_identifier, 
@@ -1441,8 +1461,10 @@ private abstract class BackgroundImportJob : BackgroundJob {
         if (result.is_abort())
             abort(result);
         
-        failed.add(new BatchImportResult.from_error(job, file, src_identifier, dest_identifier, 
-            err, default_result));
+        lock (failed) {
+            failed.add(new BatchImportResult.from_error(job, file, src_identifier, dest_identifier,
+                err, default_result));
+        }
     }
 }
 
@@ -1690,6 +1712,13 @@ private class PreparedFile {
     public PhotoFileFormat file_format;
     public uint64 filesize;
     public bool is_video;
+    // the bytes of the file in BatchImport's hash ahead budget, until its copy starts
+    public BudgetHold? budget_hold = null;
+    
+    public void release_budget() {
+        if (budget_hold != null)
+            budget_hold.release();
+    }
     
     public PreparedFile(BatchImportJob job, File file, File? associated_file, string source_id, string dest_id, 
         bool copy_to_library, string? exif_md5, ContentHashes thumbnail, ContentHashes full, 
@@ -1718,102 +1747,198 @@ private class PreparedFileCluster : InterlockedNotificationObject {
     }
 }
 
+// The bytes of one file in a ByteBudget. They are given back by release(), or when the hold is
+// freed, whichever comes first, and only once, so a file that is dropped on the way cannot keep
+// them.
+private class BudgetHold {
+    private ByteBudget budget;
+    private int64 bytes;
+    private int held = 0;
+
+    public BudgetHold(ByteBudget budget, int64 bytes) {
+        this.budget = budget;
+        this.bytes = bytes;
+    }
+
+    // Waits until the bytes are free. False if the cancellable was cancelled first: nothing is held.
+    public bool acquire(Cancellable cancellable) {
+        if (!budget.acquire_or_cancel(bytes, cancellable))
+            return false;
+
+        AtomicInt.set(ref held, 1);
+
+        return true;
+    }
+
+    public void release() {
+        if (AtomicInt.compare_and_exchange(ref held, 1, 0))
+            budget.release(bytes);
+    }
+
+    ~BudgetHold() {
+        release();
+    }
+}
+
+// A file that the feeder has looked at and that waits to be hashed and have its metadata read.
+private class PrepareWork {
+    public int64 sequence;
+    public BatchImportJob job;
+    public File file;
+    public File? associated_file;
+    public bool copy_to_library;
+    public bool is_video;
+    public uint64 filesize;
+    public BudgetHold hold;
+
+    public PrepareWork(int64 sequence, BatchImportJob job, File file, File? associated_file,
+        bool copy_to_library, bool is_video, uint64 filesize, BudgetHold hold) {
+        this.sequence = sequence;
+        this.job = job;
+        this.file = file;
+        this.associated_file = associated_file;
+        this.copy_to_library = copy_to_library;
+        this.is_video = is_video;
+        this.filesize = filesize;
+        this.hold = hold;
+    }
+}
+
+// Prepares the files of an import for the import workers: it hashes them and reads their metadata
+// (what the duplicate checks of process_prepared_files() need) and hands them over in groups.
+//
+// Three kinds of threads work on it, so that the files are read at the speed of the disk and not
+// of one thread (docs/import-performance-plan.md, section 13.2):
+//
+// - A dispatcher looks at the files in order: the things that have to be done in order (asking a
+//   camera for a file, the test variables) and the checks that are cheap. It waits for room in the
+//   hash ahead budget, so that it does not get further ahead of the import workers than the page
+//   cache can keep the files for them, and queues the file.
+// - A few hash threads take files from the queue, hash them (BlockReader, once, in large blocks)
+//   and read their metadata.
+// - This thread, the one the job runs on, collects the prepared files in the order of the files
+//   (ReorderBuffer), so that the order of the import and the winner among duplicates in a batch
+//   do not change, and hands them over in groups.
+//
+// A file that fails is reported by the thread that finds out, and leaves a gap in the sequence.
 private class PrepareFilesJob : BackgroundImportJob {
+    private const int DEFAULT_HASH_THREADS = 4;
+
     // Do not examine until the CompletionCallback has been called.
     public int prepared_files = 0;
-    
+
     private Gee.List<FileToPrepare> files_to_prepare;
     private unowned NotificationCallback notification;
     private File library_dir;
-    
+    private ByteBudget hash_ahead_budget;
+
     // these are for debugging and testing only
     private int import_file_count = 0;
     private int fail_every = 0;
     private int skip_every = 0;
-    
+
     public PrepareFilesJob(BatchImport owner, Gee.List<FileToPrepare> files_to_prepare,
         NotificationCallback notification, CompletionCallback callback, Cancellable cancellable,
-        CancellationCallback cancellation) {
+        CancellationCallback cancellation, ByteBudget hash_ahead_budget) {
         base (owner, callback, cancellable, cancellation);
-        
+
         this.files_to_prepare = files_to_prepare;
         this.notification = notification;
+        this.hash_ahead_budget = hash_ahead_budget;
         library_dir = AppDirs.get_import_dir();
         fail_every = get_test_variable("SHOTWELL_FAIL_EVERY");
         skip_every = get_test_variable("SHOTWELL_SKIP_EVERY");
-        
+
         set_notification_priority(Priority.LOW);
     }
-    
+
     private static int get_test_variable(string name) {
         string value = Environment.get_variable(name);
-        
+
         return (value == null || value.length == 0) ? 0 : int.parse(value);
     }
-    
+
+    // How many files are hashed at the same time. One thread reads a file at about 3.5 GB/s from a
+    // cold NVMe disk, four about 6 GB/s, which is what the disk can do. SHOTWELL_HASH_THREADS
+    // changes it (1 gives the order of reads of a single thread, for a slow source).
+    private static int get_hash_thread_count() {
+        int count = get_test_variable("SHOTWELL_HASH_THREADS");
+
+        return (count >= 1 && count <= 64) ? count : DEFAULT_HASH_THREADS;
+    }
+
     public override void execute() {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.WORKER_PREPARE_FILES_JOB); bench_scope.start();
 #endif
-        Timer timer = new Timer();
-        
+        int hash_thread_count = get_hash_thread_count();
+        var work_queue = new BoundedQueue<PrepareWork>(hash_thread_count * 2);
+        var results = new ReorderBuffer<PreparedFile>();
+
+        var hash_threads = new Thread<bool>[hash_thread_count];
+        for (int i = 0; i < hash_thread_count; i++)
+            hash_threads[i] = new Thread<bool>("import-hash", () => { return hash_loop(work_queue, results); });
+        var dispatcher = new Thread<bool>("import-dispatch", () => { return dispatch_loop(work_queue, results); });
+
         Gee.ArrayList<PreparedFile> list = new Gee.ArrayList<PreparedFile>();
-        foreach (FileToPrepare file_to_prepare in files_to_prepare) {
-            ImportResult result = abort_check();
-            if (result != ImportResult.SUCCESS) {
-                report_failure(file_to_prepare.job, null, file_to_prepare.job.get_dest_identifier(), 
-                    file_to_prepare.job.get_source_identifier(), result);
-                
-                continue;
+        int64 last_hand_over_us = get_monotonic_time();
+        bool finished = false;
+        for (;;) {
+            PreparedFile? prepared_file = null;
+            try {
+                if (list.size > 0) {
+                    // do not hold back what is ready while the next file is slow
+                    bool timed_out;
+                    prepared_file = results.take_until(
+                        last_hand_over_us + BatchImport.REPORT_PREPARED_FILES_EVERY_N_MSEC * 1000,
+                        out timed_out);
+                    if (timed_out) {
+                        hand_over(list);
+                        list = new Gee.ArrayList<PreparedFile>();
+                        last_hand_over_us = get_monotonic_time();
+
+                        continue;
+                    }
+                } else {
+                    prepared_file = results.take();
+                }
+            } catch (Error err) {
+                warning("Unable to collect the prepared files: %s", err.message);
+
+                break;
             }
-            
-            BatchImportJob job = file_to_prepare.job;
-            File? file = file_to_prepare.file;
-            File? associated = file_to_prepare.associated != null ? file_to_prepare.associated.file : null;
-            bool copy_to_library = file_to_prepare.copy_to_library;
-            
-            // if no file seen, then it needs to be offered/generated by the BatchImportJob
-            if (file == null) {
-                if (!create_file(job, out file, out copy_to_library))
-                    continue;
+
+            if (prepared_file == null) {
+                finished = true;
+
+                break;
             }
-            
-            if (associated == null && file_to_prepare.associated != null) {
-                create_file(file_to_prepare.associated.job, out associated, out copy_to_library);
-            }
-            
-            PreparedFile prepared_file;
-            result = prepare_file(job, file, associated, copy_to_library, out prepared_file);
-            if (result == ImportResult.SUCCESS) {
-                prepared_files++;
-                list.add(prepared_file);
-            } else {
-                report_failure(job, file, job.get_source_identifier(), file.get_path(), 
-                    result);
-            }
-            
+
+            prepared_files++;
+            list.add(prepared_file);
+
             // The import workers are idle until the first cluster arrives, so hand over the
             // first prepared file at once (nothing has been handed over yet while every prepared
             // file is still in the list)
-            if (list.size >= BatchImport.REPORT_EVERY_N_PREPARED_FILES 
-                || ((timer.elapsed() * 1000.0) > BatchImport.REPORT_PREPARED_FILES_EVERY_N_MSEC && list.size > 0)
+            if (list.size >= BatchImport.REPORT_EVERY_N_PREPARED_FILES
+                || (((get_monotonic_time() - last_hand_over_us) / 1000) > BatchImport.REPORT_PREPARED_FILES_EVERY_N_MSEC && list.size > 0)
                 || (list.size > 0 && list.size == prepared_files)) {
-#if TRACE_IMPORT
-                debug("Notifying that %d prepared files are ready", list.size);
-#endif
-                PreparedFileCluster cluster = new PreparedFileCluster(list);
+                hand_over(list);
                 list = new Gee.ArrayList<PreparedFile>();
-#if BENCHMARK
-                int64 bench_notify_start = BenchCounters.now_us();
-#endif
-                notify(notification, cluster);
-#if BENCHMARK
-                BenchCounters.add_since(BenchCounters.Probe.WORKER_FEEDER_NOTIFY_WAIT, bench_notify_start);
-#endif
-                timer.start();
+                last_hand_over_us = get_monotonic_time();
             }
         }
-        
+
+        if (!finished) {
+            // something went wrong: nobody is to wait for this thread any more
+            work_queue.abort(new IOError.FAILED("The feeder has stopped"));
+            results.abort(new IOError.FAILED("The feeder has stopped"));
+        }
+
+        dispatcher.join();
+        foreach (Thread<bool> hash_thread in hash_threads)
+            hash_thread.join();
+
         if (list.size > 0) {
             ImportResult result = abort_check();
             if (result == ImportResult.SUCCESS) {
@@ -1828,7 +1953,7 @@ private class PrepareFilesJob : BackgroundImportJob {
                 // subtract these, as they are not being submitted
                 assert(prepared_files >= list.size);
                 prepared_files -= list.size;
-                
+
                 foreach (PreparedFile prepared_file in list) {
                     report_failure(prepared_file.job, prepared_file.file,
                         prepared_file.job.get_source_identifier(), prepared_file.file.get_path(),
@@ -1837,88 +1962,240 @@ private class PrepareFilesJob : BackgroundImportJob {
             }
         }
     }
-    
+
+    private void hand_over(Gee.ArrayList<PreparedFile> list) {
+#if TRACE_IMPORT
+        debug("Notifying that %d prepared files are ready", list.size);
+#endif
+        PreparedFileCluster cluster = new PreparedFileCluster(list);
+#if BENCHMARK
+        int64 bench_notify_start = BenchCounters.now_us();
+#endif
+        notify(notification, cluster);
+#if BENCHMARK
+        BenchCounters.add_since(BenchCounters.Probe.WORKER_FEEDER_NOTIFY_WAIT, bench_notify_start);
+#endif
+    }
+
+    // The dispatcher thread: gives every file a sequence number, in order, and queues what has to be
+    // hashed. A file that is not queued leaves a gap.
+    private bool dispatch_loop(BoundedQueue<PrepareWork> work_queue, ReorderBuffer<PreparedFile> results) {
+        int64 sequence = 0;
+        try {
+            foreach (FileToPrepare file_to_prepare in files_to_prepare) {
+                int64 current = sequence++;
+
+                PrepareWork? work = start_file(file_to_prepare, current);
+                if (work != null)
+                    work_queue.put(work);
+                else
+                    results.skip(current);
+            }
+
+            work_queue.close();
+            results.close(sequence);
+        } catch (Error err) {
+            // the queue or the results were aborted: the collecting thread has stopped
+            return false;
+        }
+
+        return true;
+    }
+
+    // What a file needs before it is hashed. Returns null if there is nothing to hash: the failure
+    // has been reported.
+    private PrepareWork? start_file(FileToPrepare file_to_prepare, int64 sequence) {
+        ImportResult result = abort_check();
+        if (result != ImportResult.SUCCESS) {
+            report_failure(file_to_prepare.job, null, file_to_prepare.job.get_dest_identifier(),
+                file_to_prepare.job.get_source_identifier(), result);
+
+            return null;
+        }
+
+        BatchImportJob job = file_to_prepare.job;
+        File? file = file_to_prepare.file;
+        File? associated = file_to_prepare.associated != null ? file_to_prepare.associated.file : null;
+        bool copy_to_library = file_to_prepare.copy_to_library;
+
+        // if no file seen, then it needs to be offered/generated by the BatchImportJob
+        if (file == null) {
+            if (!create_file(job, out file, out copy_to_library))
+                return null;
+        }
+
+        if (associated == null && file_to_prepare.associated != null) {
+            create_file(file_to_prepare.associated.job, out associated, out copy_to_library);
+        }
+
+        bool is_video;
+        uint64 filesize;
+        result = check_file(file, out is_video, out filesize);
+        if (result != ImportResult.SUCCESS) {
+            report_failure(job, file, job.get_source_identifier(), file.get_path(), result);
+
+            return null;
+        }
+
+        // Wait until the files that were hashed before have been handed to the import workers, if
+        // there are too many bytes in between. The collecting thread never waits for this one.
+        BudgetHold hold = new BudgetHold(hash_ahead_budget, (int64) filesize);
+        if (!hold.acquire(get_cancellable())) {
+            result = abort_check();
+            report_failure(job, null, job.get_dest_identifier(), job.get_source_identifier(), result);
+
+            return null;
+        }
+
+        return new PrepareWork(sequence, job, file, associated, copy_to_library, is_video, filesize,
+            hold);
+    }
+
+    // A hash thread: hashes the queued files and reads their metadata, and gives the result to the
+    // collecting thread under the sequence number of the file.
+    private bool hash_loop(BoundedQueue<PrepareWork> work_queue, ReorderBuffer<PreparedFile> results) {
+        try {
+            for (;;) {
+                PrepareWork? work = work_queue.take();
+                if (work == null)
+                    break;
+
+                PreparedFile? prepared_file = null;
+                ImportResult result = abort_check();
+                if (result == ImportResult.SUCCESS) {
+                    result = prepare_file(work, out prepared_file);
+                    if (result == ImportResult.SUCCESS) {
+                        prepared_file.budget_hold = work.hold;
+                        results.put(work.sequence, prepared_file);
+
+                        continue;
+                    }
+
+                    report_failure(work.job, work.file, work.job.get_source_identifier(),
+                        work.file.get_path(), result);
+                } else {
+                    report_failure(work.job, null, work.job.get_dest_identifier(),
+                        work.job.get_source_identifier(), result);
+                }
+
+                work.hold.release();
+                results.skip(work.sequence);
+            }
+        } catch (Error err) {
+            // the queue or the results were aborted: the collecting thread has stopped
+            return false;
+        }
+
+        return true;
+    }
+
     // If there's no file, call this function to get it from the batch import job.
     private bool create_file(BatchImportJob job, out File file, out bool copy_to_library) {
         try {
             if (!job.prepare(out file, out copy_to_library, get_cancellable())) {
-                report_failure(job, null, job.get_source_identifier(), 
+                report_failure(job, null, job.get_source_identifier(),
                      job.get_dest_identifier(), ImportResult.FILE_ERROR);
-                
+
                 return false;
             }
         } catch (Error err) {
-            report_error(job, null, job.get_source_identifier(), job.get_dest_identifier(), 
+            report_error(job, null, job.get_source_identifier(), job.get_dest_identifier(),
                 err, ImportResult.FILE_ERROR);
-            
+
             return false;
         }
         return true;
     }
-    
-    private ImportResult prepare_file(BatchImportJob job, File file, File? associated_file, 
-        bool copy_to_library, out PreparedFile prepared_file) {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.WORKER_PREPARE_FILE); bench_scope.start();
-#endif
-        prepared_file = null;
 
-        bool is_video = VideoReader.is_supported_video_file(file);
-        
+    // The part of preparing a file that is done in order, on the dispatcher thread
+    private ImportResult check_file(File file, out bool is_video, out uint64 filesize) {
+        filesize = 0;
+        is_video = VideoReader.is_supported_video_file(file);
+
         if ((!is_video) && (!Photo.is_file_image(file)))
             return ImportResult.NOT_AN_IMAGE;
 
         if ((!is_video) && (!PhotoFileFormat.is_file_supported(file)))
             return ImportResult.UNSUPPORTED_FORMAT;
-        
+
         import_file_count++;
-        
+
         // test case (can be set with SHOTWELL_FAIL_EVERY environment variable)
         if (fail_every > 0) {
             if (import_file_count % fail_every == 0)
                 return ImportResult.FILE_ERROR;
         }
-        
+
         // test case (can be set with SHOTWELL_SKIP_EVERY environment variable)
         if (skip_every > 0) {
             if (import_file_count % skip_every == 0)
                 return ImportResult.NOT_A_FILE;
         }
-        
-        string exif_only_md5 = null;
-        ContentHashes thumbnail = new ContentHashes(null, null);
-        ContentHashes full = new ContentHashes(null, null);
-        
-        uint64 filesize = 0;
+
         try {
             filesize = query_total_file_size(file, get_cancellable());
         } catch (Error err) {
             warning("Unable to query file size of %s: %s", file.get_path(), err.message);
-            
+
             return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
         }
-        
+
+        return ImportResult.SUCCESS;
+    }
+
+    // The XXH3 of a file, and its MD5 if with_md5, from one read of the file.
+    private ContentHashes hash_file(File file, bool with_md5) throws Error {
+        string? path = file.get_path();
+        if (path == null)
+            return content_hashes_file(file, with_md5);
+
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
+#endif
+        ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
+        BlockReader.read_file(path, (buffer, length) => {
+            builder.update(buffer, length);
+        }, get_cancellable());
+
+        return builder.get_hashes();
+    }
+
+    // The part of preparing a file that takes the time, on a hash thread
+    private ImportResult prepare_file(PrepareWork work, out PreparedFile prepared_file) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.WORKER_PREPARE_FILE); bench_scope.start();
+#endif
+        prepared_file = null;
+        File file = work.file;
+
+        string exif_only_md5 = null;
+        ContentHashes thumbnail = new ContentHashes(null, null);
+        ContentHashes full = new ContentHashes(null, null);
+
         try {
             // The file is read once. The MD5 is only made along with the XXH3 when a row that
             // has no XXH3 could be this file (the same size), which is never the case in a
             // library that has been converted.
-            full = content_hashes_file(file, LegacyHashes.may_match((int64) filesize));
+            full = hash_file(file, LegacyHashes.may_match((int64) work.filesize));
 #if TRACE_MD5
             debug("import hashes for file %s = %s", file.get_path(), full.to_string());
 #endif
         } catch (Error err) {
+            if (err.matches(IOError.quark(), IOError.CANCELLED))
+                return ImportResult.USER_ABORT;
+
             warning("Unable to hash file %s: %s", file.get_path(), err.message);
-                
+
             return ImportResult.FILE_ERROR;
         }
-        
+
         // we only care about file extensions and metadata if we're importing a photo --
         // we don't care about these things for video
         PhotoFileFormat file_format = PhotoFileFormat.get_by_file_extension(file);
-        if (!is_video) {
+        if (!work.is_video) {
             if (file_format == PhotoFileFormat.UNKNOWN) {
                 warning("Skipping %s: unrecognized file extension", file.get_path());
-                
+
                 return ImportResult.UNSUPPORTED_FORMAT;
             }
             PhotoFileReader reader = file_format.create_reader(file.get_path());
@@ -1929,21 +2206,22 @@ private class PrepareFilesJob : BackgroundImportJob {
                 warning("Unable to read metadata for %s (%s): continuing to attempt import",
                     file.get_path(), err.message);
             }
-            
+
             if (metadata != null) {
                 // only stored: the duplicate check is by the full hash
                 thumbnail = metadata.thumbnail_hashes(false);
             }
         }
-        
+
         // never copy file if already in library directory
         bool is_in_library_dir = file.has_prefix(library_dir);
-        
+
         // notify the BatchImport this is ready to go
-        prepared_file = new PreparedFile(job, file, associated_file, job.get_source_identifier(), 
-            job.get_dest_identifier(), copy_to_library && !is_in_library_dir, exif_only_md5,        
-            thumbnail, full, file_format, filesize, is_video);
-        
+        prepared_file = new PreparedFile(work.job, file, work.associated_file,
+            work.job.get_source_identifier(), work.job.get_dest_identifier(),
+            work.copy_to_library && !is_in_library_dir, exif_only_md5, thumbnail, full, file_format,
+            work.filesize, work.is_video);
+
         return ImportResult.SUCCESS;
     }
 }
