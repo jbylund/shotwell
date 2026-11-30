@@ -1,0 +1,37 @@
+# Fills the Actions cache with the layers of the deb builder image (valac, gexiv2 and glycin
+# from source: about 10 minutes). The deb workflow only reads that cache, because runs
+# triggered by pull_request_target may not write it. This one runs on mainline, which may.
+#
+# Fork only. It runs when the Dockerfile changes, once a week (the cache is dropped after 7
+# days without use) and on demand.
+name: deb builder image
+
+on:
+  push:
+    branches: [mainline]
+    paths:
+      - .github/deb/Dockerfile
+      - .github/workflows/deb-builder-image.yml
+  schedule:
+    - cron: '17 5 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .github/deb
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
