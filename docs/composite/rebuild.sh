@@ -63,6 +63,7 @@ MANIFEST=(
   origin/joe/gitlab/properties-debounce
   # library monitor
   origin/joe/gitlab/discovery-snapshot
+  origin/joe/gitlab/find-match-index
   # fixes
   origin/joe/gitlab/metadata-loop-5048
 )
