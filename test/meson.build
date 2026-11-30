@@ -109,3 +109,20 @@ jpeg_scaled_test = executable('jpeg-scaled-test',
   c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
 
 test('jpeg-scaled', jpeg_scaled_test)
+
+buffered_file_reader_test = executable('buffered-file-reader-test',
+  ['testBufferedFileReader.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
+  dependencies: [gee, gio, posix, threads_lib_dep])
+
+test('buffered-file-reader', buffered_file_reader_test)
+
+thumbnail_maker_test = executable('thumbnail-maker-test',
+  ['testThumbnailMaker.vala', 'ThumbnailMaker.vala'],
+  include_directories : vapi_incdir,
+  vala_args : ['--pkg', 'jpeg-scaled'],
+  dependencies : [gio, libjpeg],
+  c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
+
+test('thumbnail-maker', thumbnail_maker_test)

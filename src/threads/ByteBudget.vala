@@ -60,3 +60,36 @@ public class ByteBudget {
         return result;
     }
 }
+
+// The bytes of one file in a ByteBudget. They are given back by release(), or when the hold is
+// freed, whichever comes first, and only once, so a file that is dropped on the way cannot keep
+// them.
+public class BudgetHold {
+    private ByteBudget budget;
+    private int64 bytes;
+    private int held = 0;
+
+    public BudgetHold(ByteBudget budget, int64 bytes) {
+        this.budget = budget;
+        this.bytes = bytes;
+    }
+
+    // Waits until the bytes are free. False if the cancellable was cancelled first: nothing is held.
+    public bool acquire(Cancellable cancellable) {
+        if (!budget.acquire_or_cancel(bytes, cancellable))
+            return false;
+
+        AtomicInt.set(ref held, 1);
+
+        return true;
+    }
+
+    public void release() {
+        if (AtomicInt.compare_and_exchange(ref held, 1, 0))
+            budget.release(bytes);
+    }
+
+    ~BudgetHold() {
+        release();
+    }
+}

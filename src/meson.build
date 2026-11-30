@@ -76,6 +76,9 @@ executable(
     [
         'unit/Unit.vala',
         'util/BlockReader.vala',
+        'import/FileFacts.vala',
+        'import/BufferedFileReader.vala',
+        'import/ThumbnailMaker.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',
