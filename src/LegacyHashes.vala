@@ -17,6 +17,7 @@ public class LegacyHashes {
     private static Mutex mutex;
     private static Gee.HashSet<int64?>? sizes = null;
     private static bool any_photos = true;
+    private static bool any_photos_without_full_hash = true;
     
     // Loads the sizes from the database. Call once the library is open, from the main thread
     // (the database is not used from other threads), and again to shrink the set.
@@ -36,12 +37,17 @@ public class LegacyHashes {
         loaded.add_all(DatabaseTable.query_int64s(
             "SELECT DISTINCT filesize FROM TombstoneTable WHERE xxh3 IS NULL"));
         
+        bool without_full_hash = DatabaseTable.query_int64s(
+            "SELECT 1 FROM PhotoTable WHERE xxh3 IS NULL AND (md5 IS NULL OR md5 = '') LIMIT 1").size > 0;
+        
         mutex.lock();
         sizes = loaded;
         any_photos = photo_sizes.size > 0;
+        any_photos_without_full_hash = without_full_hash;
         mutex.unlock();
         
-        message("%d file sizes have photos, videos or tombstones that have no XXH3", loaded.size);
+        message("%d file sizes have photos, videos or tombstones that have no XXH3; photos with no full hash at all: %s",
+            loaded.size, without_full_hash ? "yes" : "no");
     }
     
     // True if a row that has no XXH3 could be a file of this size. Before initialize() every
@@ -63,6 +69,20 @@ public class LegacyHashes {
         
         mutex.lock();
         result = any_photos;
+        mutex.unlock();
+        
+        return result;
+    }
+    
+    // True if a photo has neither an XXH3 nor an MD5. A new photo is looked up by its thumbnail hash
+    // as well only to find such a row (see PhotoTable.get_duplicate_stmt), so while there is none
+    // the thumbnail hash of a file does not have to be made before the file is imported: the import
+    // worker makes it from the metadata it reads anyway. Before initialize() there may be one.
+    public static bool has_photos_without_full_hash() {
+        bool result;
+        
+        mutex.lock();
+        result = any_photos_without_full_hash;
         mutex.unlock();
         
         return result;

@@ -214,6 +214,11 @@ public class RawReader : PhotoFileReader {
         base (filepath, PhotoFileFormat.RAW);
     }
     
+    // The metadata of the file, when it has been read already: read_metadata() gives it
+    public void use_metadata(PhotoMetadata metadata) {
+        cached_metadata = metadata;
+    }
+    
     public override PhotoMetadata read_metadata() throws Error {
         if (cached_metadata == null) {
             PhotoMetadata metadata = new PhotoMetadata();
