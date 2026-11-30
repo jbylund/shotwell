@@ -720,3 +720,43 @@ files/s (the copied rate, in place is probably higher) and about 3.4 minutes for
 196 files/s in place, so **about 6 minutes**, against the 17 of section 13.2. The RAW rate is from a cold
 sample of 400 files, the JPEG rate from a different corpus, with an empty library and nothing in the
 library monitor.
+
+### 13.9 Against mainline (2026-11-30)
+
+The numbers above start from PR 51 builds, which already had other performance branches. This is
+the unmodified code: `mainline` (upstream master `b4785bba` and the fork's CI commit) with only the
+benchmark harness (`joe/import-perf/bench-6-overlay`) on top, built with `build.sh --overlay`, run
+the same way as the rest (the benchmark container, an empty library, the library monitor on, 2
+runs each unless one is listed). "Now" is the build of section 13.8.
+
+| | mainline | now | |
+|---|---|---|---|
+| 3,000 JPEGs, copied | 32.2 / 34.9 s, 86 files/s | 4.17 s, 690 files/s | 8x |
+| 400 RAW, copied, cold | 16.6 / 16.8 s, 24 files/s | 3.26 s, 123 files/s | 5x |
+| 400 RAW, in place, cold | 16.2 / 16.9 s, 24 files/s | 2.04 s, 196 files/s | 8x |
+| 3,000 JPEGs, in place | 34.8 s, 83 files/s | 4.0 s, 713 files/s | 8.6x |
+| 400 RAW, in place, 117,000 files in the library folder | 36.3 / 36.0 s, **11 files/s** | 2.1 / 2.0 s, 196 files/s | **18x** |
+| 3,000 JPEGs, in place, 117,000 files in the library folder | 35.4 s, 81 files/s | 4.0 s, 712 files/s | 8.8x |
+
+On mainline a big library folder halves the RAW rate (24 to 11 files/s): every file that an import
+writes into the monitored folder (the developed JPEG of a RAW file) makes `FileInfoMap.find_match()`
+scan all the files the monitor knows (section 13.1). JPEGs imported in place write nothing there, so
+they do not pay. The 11 files/s agrees with the real import of a library of about 104,000 photos on
+PR 51 (before the changes of this work), which ran about 12 files/s for 2.5 hours on a machine that was
+busy with other work.
+
+**Estimate for the whole library** (about 108,000 JPEGs and 39,500 RAW files, imported in place, as
+the real import was; the rates of the table in the folder that holds 117,000 files; not run, nothing
+of this size was imported):
+
+| | JPEGs | RAW | Total |
+|---|---|---|---|
+| mainline | 108,040 / 82 = 22 min | 39,543 / 11 = 60 min | **about 82 min** |
+| now | 108,040 / 713 = 2.5 min | 39,543 / 196 = 3.4 min | **about 6 min** |
+
+About 14x. Caveats: the rates are from samples of 3,000 JPEGs and 400 RAW files, imported in a clean
+container, and the RAW sample is cold, the JPEGs are not; a library of 1 TB does not fit the page
+cache, and reading it once at the speed of the disk (about 6.7 GB/s) is about 2.6 minutes, so 6
+minutes is within a factor of 2.3 of that floor; the real machine was shared with other jobs during
+the real import (load 50 on 32 threads), and these runs were not; the monitor was on, but the library
+did not grow while it ran; the mainline numbers were not run on the real library.
