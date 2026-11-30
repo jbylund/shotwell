@@ -678,8 +678,24 @@ public class ThumbnailCache : Object {
     }
     
     private void save_thumbnail(File file, Gdk.Pixbuf pixbuf, ThumbnailSource source) throws Error {
-        source.get_preferred_thumbnail_format().create_writer(file.get_path()).write(pixbuf,
-            DEFAULT_QUALITY);
+        PhotoFileFormat format = source.get_preferred_thumbnail_format();
+        
+        // A JPEG of plain RGB pixels is encoded here, in this process, and not by a glycin loader
+        // (which costs a copy of the pixels each way and about as much CPU again as the encode)
+        if (format == PhotoFileFormat.JFIF && !pixbuf.has_alpha && pixbuf.n_channels == 3
+            && pixbuf.bits_per_sample == 8) {
+            Bytes? encoded = JpegScaled.encode(pixbuf.get_pixels(), pixbuf.width, pixbuf.height,
+                pixbuf.rowstride, (int) DEFAULT_QUALITY);
+            if (encoded != null) {
+                FileOutputStream os = file.replace(null, false, FileCreateFlags.NONE);
+                os.write_all(encoded.get_data(), null);
+                os.close();
+                
+                return;
+            }
+        }
+        
+        format.create_writer(file.get_path()).write(pixbuf, DEFAULT_QUALITY);
     }
 }
 

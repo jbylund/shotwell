@@ -13,6 +13,7 @@
 #include <setjmp.h>
 #include <jpeglib.h>
 #include <glib.h>
+#include <stdlib.h>
 
 typedef struct {
     struct jpeg_error_mgr pub;
@@ -137,6 +138,131 @@ static inline GBytes *shotwell_jpeg_decode_scaled_mem(const guchar *data, gsize 
     jpeg_destroy_decompress(&cinfo);
 
     return bytes;
+}
+
+/* Encodes 8 bit RGB pixels (3 channels, rowstride bytes per row) as a baseline JPEG in memory. Returns NULL
+ * if libjpeg cannot do it. Used for the thumbnails, which are written by the import workers. */
+static inline GBytes *shotwell_jpeg_encode(const guchar *pixels, int width, int height, int rowstride,
+    int quality) {
+    struct jpeg_compress_struct cinfo;
+    ShotwellJpegError jerr;
+    guchar *volatile buffer = NULL;
+    unsigned long size = 0;
+
+    if (pixels == NULL || width <= 0 || height <= 0)
+        return NULL;
+
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = shotwell_jpeg_error_exit;
+    jerr.pub.output_message = shotwell_jpeg_output_message;
+    if (setjmp(jerr.jump)) {
+        jpeg_destroy_compress(&cinfo);
+        free(buffer);
+
+        return NULL;
+    }
+
+    jpeg_create_compress(&cinfo);
+    jpeg_mem_dest(&cinfo, (unsigned char **) &buffer, &size);
+    cinfo.image_width = width;
+    cinfo.image_height = height;
+    cinfo.input_components = 3;
+    cinfo.in_color_space = JCS_RGB;
+    jpeg_set_defaults(&cinfo);
+    jpeg_set_quality(&cinfo, quality, TRUE);
+    /* every colour component at full resolution (4:4:4), as the thumbnails have always been */
+    cinfo.comp_info[0].h_samp_factor = 1;
+    cinfo.comp_info[0].v_samp_factor = 1;
+    jpeg_start_compress(&cinfo, TRUE);
+    while (cinfo.next_scanline < cinfo.image_height) {
+        JSAMPROW row = (JSAMPROW) (pixels + (gsize) cinfo.next_scanline * rowstride);
+        jpeg_write_scanlines(&cinfo, &row, 1);
+    }
+    jpeg_finish_compress(&cinfo);
+    jpeg_destroy_compress(&cinfo);
+
+    return g_bytes_new_with_free_func(buffer, size, (GDestroyNotify) free, buffer);
+}
+
+/* Scales 8 bit RGB pixels down to dw x dh by averaging the area of the source that each destination pixel covers
+ * (a box filter with fractional coverage, the "hyper" kind of downscale; no upscaling). The vertical pass comes first,
+ * along whole rows, which is what the compiler can vectorize; the horizontal pass is then done on the rows that are
+ * left. Returns dw * dh * 3 bytes (rowstride dw * 3), or NULL if a dimension is not a reduction. */
+static inline GBytes *shotwell_scale_area(const guchar *src, int sw, int sh, int srcstride, int dw, int dh) {
+    if (src == NULL || dw <= 0 || dh <= 0 || dw > sw || dh > sh)
+        return NULL;
+
+    const double xs = (double) sw / dw, ys = (double) sh / dh;
+    const int row_samples = sw * 3;
+    float *tmp = g_try_malloc((gsize) dh * row_samples * sizeof(float));
+    guchar *dst = g_try_malloc((gsize) dw * dh * 3);
+    int max_taps_y = (int) ys + 3, max_taps_x = (int) xs + 3;
+    float *wy = g_try_malloc(sizeof(float) * (max_taps_y + max_taps_x));
+    if (tmp == NULL || dst == NULL || wy == NULL) {
+        g_free(tmp); g_free(dst); g_free(wy);
+
+        return NULL;
+    }
+    float *wx = wy + max_taps_y;
+
+    /* vertical pass: each destination row is a weighted sum of whole source rows */
+    for (int y = 0; y < dh; y++) {
+        const double a = y * ys, b = a + ys;
+        int j0 = (int) a, j1 = (int) b;
+        if (j1 >= sh)
+            j1 = sh - 1;
+        double total = 0;
+        for (int j = j0; j <= j1; j++) {
+            const double lo = j > a ? j : a, hi = j + 1 < b ? j + 1 : b;
+            const double w = hi > lo ? hi - lo : 0;
+            wy[j - j0] = (float) w;
+            total += w;
+        }
+        const float norm = (float) (1.0 / total);
+        float *out = tmp + (gsize) y * row_samples;
+        for (int x = 0; x < row_samples; x++)
+            out[x] = 0;
+        for (int j = j0; j <= j1; j++) {
+            const guchar *in = src + (gsize) j * srcstride;
+            const float w = wy[j - j0] * norm;
+            for (int x = 0; x < row_samples; x++)
+                out[x] += w * in[x];
+        }
+    }
+
+    /* horizontal pass, on the dh rows that are left */
+    for (int x = 0; x < dw; x++) {
+        /* the weights of this column are the same in every row, so they are worked out once, outside the rows */
+        const double a = x * xs, b = a + xs;
+        int i0 = (int) a, i1 = (int) b;
+        if (i1 >= sw)
+            i1 = sw - 1;
+        double total = 0;
+        for (int i = i0; i <= i1; i++) {
+            const double lo = i > a ? i : a, hi = i + 1 < b ? i + 1 : b;
+            const double w = hi > lo ? hi - lo : 0;
+            wx[i - i0] = (float) w;
+            total += w;
+        }
+        const float norm = (float) (1.0 / total);
+        for (int i = i0; i <= i1; i++)
+            wx[i - i0] *= norm;
+        for (int y = 0; y < dh; y++) {
+            const float *in = tmp + (gsize) y * row_samples;
+            float r = 0, g = 0, bl = 0;
+            for (int i = i0; i <= i1; i++) {
+                const float w = wx[i - i0];
+                r += w * in[i * 3]; g += w * in[i * 3 + 1]; bl += w * in[i * 3 + 2];
+            }
+            guchar *o = dst + ((gsize) y * dw + x) * 3;
+            o[0] = (guchar) (r + 0.5f); o[1] = (guchar) (g + 0.5f); o[2] = (guchar) (bl + 0.5f);
+        }
+    }
+
+    g_free(tmp);
+    g_free(wy);
+
+    return g_bytes_new_take(dst, (gsize) dw * dh * 3);
 }
 
 #endif

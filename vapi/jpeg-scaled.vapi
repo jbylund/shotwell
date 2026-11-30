@@ -14,4 +14,15 @@ namespace JpegScaled {
     [CCode (cname = "shotwell_jpeg_decode_scaled_mem")]
     public GLib.Bytes? decode_mem ([CCode (array_length_type = "gsize")] uint8[] data, int min_width,
         int min_height, out int width, out int height, out int rowstride);
+
+    // The RGB pixels (8 bit, 3 channels) as a JPEG in memory; null if libjpeg cannot encode them.
+    [CCode (cname = "shotwell_jpeg_encode")]
+    public GLib.Bytes? encode ([CCode (array_length = false)] uint8[] pixels, int width, int height,
+        int rowstride, int quality);
+
+    // The 8 bit RGB pixels scaled down to dw x dh by averaging the area each destination pixel covers; null if
+    // that is not a reduction. The result has the rowstride dw * 3.
+    [CCode (cname = "shotwell_scale_area")]
+    public GLib.Bytes? scale_area ([CCode (array_length = false)] uint8[] pixels, int width, int height,
+        int rowstride, int dest_width, int dest_height);
 }
