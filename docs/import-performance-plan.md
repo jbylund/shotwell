@@ -661,3 +661,62 @@ quality of the thumbnails.
 blocks in the hash (up to 1.5%, if that is what it is), a libjpeg encode for the three thumbnails
 (3 to 6%, the glycin loader being 11% of the samples), and the libc time that has no caller (up to
 about 10%). The profile is flat; the next 10 to 20% costs several changes.
+
+### 13.8 Reading the metadata once, and the whole picture (2026-11-30)
+
+**Four opens of a RAW file became two** (`joe/xxh3/04-parallel-hash`, second commit). The thumbnail
+hash is only used by the duplicate check to find a row that has no full hash at all
+(`PhotoTable.get_duplicate_stmt` guards the thumbnail terms with `xxh3 IS NULL AND md5 IS NULL` when
+a full hash is given). `LegacyHashes.has_photos_without_full_hash()` is one query when the library
+is opened; while no such row exists the feeder no longer opens the file for the thumbnail hash, and
+`Photo.prepare_for_import()` makes the same hash from the metadata its sniffer reads. The sniffer's
+metadata (`PhotoImportParams.metadata`) also goes to `prepare_raw_development_for_import()`, so the
+development does not open the file again. A library of about 104,000 photos had none of those rows.
+
+| | before | after |
+|---|---|---|
+| RAW in place, cold (400 files) | 2.26 s, 177 files/s, 34 s CPU | 2.04 s, 196 files/s, 30 s CPU |
+| RAW copied, cold | 3.50 s, 114 files/s, 59 s CPU | 3.26 s, 123 files/s, 51 s CPU |
+| 2,878 JPEGs, copied | 4.28 s, 672 files/s | 4.17 s, 690 files/s |
+
+Skipping only the feeder's open (an experiment, not kept) gave 178 to 189 files/s in place, so the
+sniffer's metadata going to the development is worth about the other 4 to 5%. The same experiment
+showed that the libc time of the hash threads (15% of their samples) was that open: without it they
+are kernel 90% and the hash 9%. The suspicion that `ContentHasher.update()` copies each block was
+wrong: Vala compiles `data[0:length]` to `data + 0` and a length, no copy.
+
+**The opens that are left** (call stacks, 2.02 per RAW file and 2.01 per JPEG file): RAW in place:
+the RAW sniffer 96.6% of the open time and the sniff of the developed JPEG 3.2% (another file, 80 KB);
+JPEG copied: the read of `LibraryFiles.duplicate()` that names the folder by date 73% and the sniffer
+27%. The RAW file is opened once. The opens are 4.1% of all CPU samples for RAW (6.1% before) and 0.5%
+for the JPEG corpus. What is left in them is gexiv2 reading the size of each embedded preview at every
+open (it copies them); a patch that makes it lazy would be about 4% more, not tried.
+
+**The same results as the title problem showed**: the equivalence check (database rows, thumbnails)
+passes on the RAW sample, on 300 JPEGs with 50 duplicates in the batch and on the same with failures
+injected, and 2 or 3 titles of the 2,878 JPEGs differ between any two runs of either build: some
+titles get a `lang="x-default" ` prefix in one run and not in the next. It is not caused by this
+change; it is in jbylund/shotwell#59.
+
+**Throughput, from the start of the work to now.** Every number is the median of 2 or 3 runs, in the
+benchmark container, an empty library each time, the library monitor on. The corpora are 3,000 JPEGs
+(2,878 imported, about 16.5 MP) and 400 RAW files (8.2 GB); RAW is cold cache. A dash is not measured
+for that change.
+
+| Change | JPEG, copied | RAW, copied | RAW, in place |
+|---|---|---|---|
+| The monitor scan fixed (PR 53); the starting point of the JPEG column | 31.5 s, 91 files/s | | |
+| Not fixed, with 117,000 files in the library folder | 125.7 s, 23 files/s | | |
+| libjpeg decode at a reduced scale (PR 54) | 6.1 s, 474 files/s | | |
+| Keywords from the worker (PR 55) | 5.6 s, 516 files/s | | |
+| Thumbnails from the 512 px one, no 720 px image (PR 54) | 4.24 s, 679 files/s | 9.1 to 9.9 s, 42 files/s | |
+| Parallel hashing in the feeder | | 8.8 s, 45 files/s | |
+| RAW preview at a reduced scale (PR 58) | | 3.57 s, 112 files/s | 2.30 s, 174 files/s |
+| Reading the metadata once | 4.17 s, 690 files/s | 3.26 s, 123 files/s | 2.04 s, 196 files/s |
+
+**Estimate for the whole library** (about 108,000 JPEGs and 39,500 RAW files; the rates measured above,
+added because the import is limited by total CPU; not run): about 2.6 minutes for the JPEGs at 690
+files/s (the copied rate, in place is probably higher) and about 3.4 minutes for the RAW files at
+196 files/s in place, so **about 6 minutes**, against the 17 of section 13.2. The RAW rate is from a cold
+sample of 400 files, the JPEG rate from a different corpus, with an empty library and nothing in the
+library monitor.
