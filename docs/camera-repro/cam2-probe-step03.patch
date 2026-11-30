@@ -1,0 +1,60 @@
+diff --git a/src/camera/DiscoveredCamera.vala b/src/camera/DiscoveredCamera.vala
+index d70a8dc4..85e7014c 100644
+--- a/src/camera/DiscoveredCamera.vala
++++ b/src/camera/DiscoveredCamera.vala
+@@ -205,7 +205,39 @@ internal class CameraImportJob : BatchImportJob {
+     
+ 
+ // A wrapper for a GPhoto.Camera, providing async functions to interact with the camera.
++// BENCH-ONLY: poll the cancel state of a gphoto context
++[CCode (cname = "gp_context_cancel", cheader_filename = "gphoto2/gphoto2-context.h")]
++private extern GPhoto.ContextFeedback bench_gp_context_cancel(GPhoto.Context context);
++
+ public class DiscoveredCamera : Object {
++    // BENCH-ONLY: the SHOTWELL_BENCH_PROBE_AT-th preview fetch cancels the refresh (from the main
++    // thread) and then, while still inside its op on the camera worker, polls the cancel callback
++    // of the context for up to 3 s. Writes what it saw to $SHOTWELL_BENCH_REPORT.probe
++    private static int bench_op_count = 0;
++
++    private void bench_probe() {
++        string? at = Environment.get_variable("SHOTWELL_BENCH_PROBE_AT");
++        if (at == null || AtomicInt.add(ref bench_op_count, 1) + 1 != int.parse(at))
++            return;
++
++        var c = this.cancellable;
++        Idle.add(() => { c.cancel(); return false; });
++        int64 t0 = get_monotonic_time();
++        int64 first_us = -1;
++        int polls = 0;
++        int lost = 0;
++        while (get_monotonic_time() - t0 < 500000) {
++            bool cancel = bench_gp_context_cancel(this.context) == GPhoto.ContextFeedback.CANCEL;
++            polls++;
++            if (cancel && first_us < 0)
++                first_us = get_monotonic_time() - t0;
++            else if (!cancel && first_us >= 0)
++                lost++;
++            Thread.usleep(200);
++        }
++        string result = "first CANCEL after %d ms; %d of %d polls (after the first) returned OK again".printf(
++            (int) (first_us / 1000), lost, polls);
++        if (first_us < 0)
++            result = "CANCEL never seen in 500 ms (%d polls)".printf(polls);
++        try {
++            FileUtils.set_contents(Environment.get_variable("SHOTWELL_BENCH_REPORT") + ".probe", result + "\n");
++        } catch (Error e) {
++            warning("bench probe: %s", e.message);
++        }
++    }
++
+     public GPhoto.Camera gcamera;
+     private GPhoto.Context context;
+     private GPhoto.CameraStorageInformation[] storage_information;
+@@ -677,6 +709,7 @@ public class DiscoveredCamera : Object {
+         string checksum = null;
+         Error? error = null;
+         yield run_op(() => {
++            bench_probe();
+             try {
+                 Bytes? raw = null;
+ 

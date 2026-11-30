@@ -1,0 +1,45 @@
+run                        items  busy   cancelled at_cancel exit | dump vs control | warnings vs control
+A-control-cancel           0      false  true      500      exit 0 | - | warn=same 
+A-control                  6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-s1-cancel                0      false  true      500      exit 0 | - | warn=same 
+A-s1                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-s3-cancel                0      false  true      500      exit 0 | - | warn=same 
+A-s3                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-s3p-probe                0      false  true      -1       exit 0 | - | warn=same first CANCEL after 0 ms; 0 of 1562 polls (after the first) returned OK again
+A-s3xp-probe               0      false  true      -1       exit 0 | - | warn=same CANCEL never seen in 500 ms (1581 polls)
+A-s4-cancel                0      false  true      500      exit 0 | - | warn=same 
+A-s4                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-s5-cancel                0      false  true      500      exit 0 | - | warn=same 
+A-s5                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-s5k-budget1-cancel       0      false  true      500      exit 0 | - | warn=same peak=3430 limit_env=1 look_ahead=32
+A-s5k-budget1              6000   false  false     -1       exit 0 | dump=same | warn=same peak=3430 limit_env=1 look_ahead=32
+A-s5k-budget1048576-cancel 0      false  true      500      exit 0 | - | warn=same peak=102900 limit_env=1048576 look_ahead=32
+A-s5k-budget1048576        6000   false  false     -1       exit 0 | dump=same | warn=same peak=109760 limit_env=1048576 look_ahead=32
+P-control-cancel           0      false  true      40       exit 0 | - | warn=same 
+P-control                  124    false  false     -1       exit 0 | dump=same | warn=same 
+P-s1-cancel                0      false  true      43       exit 0 | - | warn=same 
+P-s1                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-s3-cancel                0      false  true      41       exit 0 | - | warn=same 
+P-s3                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-s4-cancel                0      false  true      41       exit 0 | - | warn=same 
+P-s4                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-s5-cancel                0      false  true      63       exit 0 | - | warn=same 
+P-s5                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-s5k-budget1-cancel       0      false  true      60       exit 0 | - | warn=same peak=3852233 limit_env=1 look_ahead=32
+P-s5k-budget1              124    false  false     -1       exit 0 | dump=same | warn=same peak=3852233 limit_env=1 look_ahead=32
+P-s5k-budget1048576-cancel 0      false  true      60       exit 0 | - | warn=same peak=3852233 limit_env=1048576 look_ahead=32
+P-s5k-budget1048576        124    false  false     -1       exit 0 | dump=same | warn=same peak=3852233 limit_env=1048576 look_ahead=32
+R-control-cancel           0      false  true      500      exit 0 | - | warn=same 
+R-control                  6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-s1-cancel                0      false  true      500      exit 0 | - | warn=same 
+R-s1                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-s3-cancel                0      false  true      500      exit 0 | - | warn=same 
+R-s3                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-s4-cancel                0      false  true      500      exit 0 | - | warn=same 
+R-s4                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-s5-cancel                0      false  true      500      exit 0 | - | warn=same 
+R-s5                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-s5k-budget1-cancel       0      false  true      500      exit 0 | - | warn=same peak=43386 limit_env=1 look_ahead=32
+R-s5k-budget1              6000   false  false     -1       exit 0 | dump=same | warn=same peak=43386 limit_env=1 look_ahead=32
+R-s5k-budget1048576-cancel 0      false  true      500      exit 0 | - | warn=same peak=213981 limit_env=1048576 look_ahead=32
+R-s5k-budget1048576        6000   false  false     -1       exit 0 | dump=same | warn=same peak=294262 limit_env=1048576 look_ahead=32
