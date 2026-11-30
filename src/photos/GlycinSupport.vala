@@ -38,6 +38,26 @@ public abstract class GlycinReader : PhotoFileReader {
     }
     
     public override Gdk.Pixbuf scaled_read(Dimensions full, Dimensions scaled) throws Error {
+        // Fork only: a JPEG is decoded by libjpeg at the smallest DCT scale that still has the
+        // pixels of the thumbnail, so the full-size image is never built. Any file libjpeg cannot
+        // turn into RGB goes to glycin as before.
+        if (get_file_format() == PhotoFileFormat.JFIF) {
+#if BENCHMARK
+            var bench_scope = new BenchCounters.Scope.glycin_decode(get_file()); bench_scope.start();
+#endif
+            int width, height, rowstride;
+            Bytes? bytes = JpegScaled.decode(get_filepath(), scaled.width, scaled.height,
+                out width, out height, out rowstride);
+            if (bytes != null) {
+                var decoded = new Gdk.Pixbuf.from_bytes(bytes, Gdk.Colorspace.RGB, false, 8, width,
+                    height, rowstride);
+                if (width == scaled.width && height == scaled.height)
+                    return decoded;
+                
+                return decoded.scale_simple(scaled.width, scaled.height, Gdk.InterpType.HYPER);
+            }
+        }
+        
         var result = unscaled_read();
 
         return result.scale_simple(scaled.width, scaled.height, Gdk.InterpType.HYPER);

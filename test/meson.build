@@ -21,9 +21,9 @@ jfif_support_test = executable('jfif-support-test',
                                 'jfif/PhotoMetadata-stub.vala',
                                 'jfif/PhotoFileFormat-jfifstub.vala',
                                 'jfif/util_image-stub.vala'],
-                               dependencies : [gio, gee, gtk, gexiv2, math, glycin],
+                               dependencies : [gio, gee, gtk, gexiv2, math, glycin, libjpeg],
                                include_directories : [vapi_incdir, xxhash_incdir],
-                               vala_args : ['--pkg', 'xxh3'],
+                               vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
                                c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
                              )
 
@@ -45,9 +45,9 @@ raw_developer_test = executable('raw-developer-test',
                                  'jfif/ProgressMonitor-stub.vala',
                                  'jfif/PhotoFileFormat-jfifstub.vala',
                                  'jfif/util_image-stub.vala'],
-                                dependencies : [gio, gee, gtk, libraw, math, glycin],
+                                dependencies : [gio, gee, gtk, libraw, math, glycin, libjpeg],
                                 include_directories : [vapi_incdir, xxhash_incdir],
-                                vala_args : ['--pkg', 'xxh3'],
+                                vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
                                 c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
                               )
 sorted_list_test = executable('sorted-list-test',

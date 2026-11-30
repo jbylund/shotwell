@@ -54,7 +54,7 @@ face_sources = (['faces/FacesBranch.vala',
 shotwell_deps = [gio, gee, sqlite, gtk, sqlite, posix, gphoto2,
                  gstreamer_pbu, gudev, gexiv2, gmodule,
                  libraw, sw_plugin, version, pangocairo,
-                 portal, math, soup, glycin]
+                 portal, math, soup, glycin, libjpeg]
 
 subdir('metadata')
 subdir('publishing')
@@ -296,6 +296,7 @@ executable(
         '--pkg', 'libraw',
         '--pkg', 'version',
         '--pkg', 'xxh3',
+        '--pkg', 'jpeg-scaled',
         '--gresources',
         join_paths(meson.project_source_root(), 'data',
         'org.gnome.Shotwell.gresource.xml')
