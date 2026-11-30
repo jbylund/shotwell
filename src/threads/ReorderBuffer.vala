@@ -95,6 +95,54 @@ public class ReorderBuffer<G> {
         }
     }
 
+    // Like take(), but gives up when the monotonic clock (get_monotonic_time()) reaches
+    // deadline_us: timed_out is then true and the result null. For a consumer that has something
+    // else to do when the next number is slow, such as handing on what it already has.
+    public G? take_until(int64 deadline_us, out bool timed_out) throws Error {
+        timed_out = false;
+        
+        mutex.lock();
+        for (;;) {
+            if (failed) {
+                Error error = make_error();
+                mutex.unlock();
+                
+                throw error;
+            }
+            
+            if (total >= 0 && next >= total) {
+                mutex.unlock();
+                
+                return null;
+            }
+            
+            if (slots.size > 0 && slots[0] != null) {
+                Slot<G> slot = slots.remove_at(0);
+                next++;
+                advanced.broadcast();
+                
+                if (slot.skipped)
+                    continue;
+                
+                G? result = slot.item;
+                mutex.unlock();
+                
+                return result;
+            }
+            
+            if (!arrived.wait_until(mutex, deadline_us)) {
+                // the clock may have been reached while the number arrived: look once more
+                if (slots.size > 0 && slots[0] != null)
+                    continue;
+                
+                timed_out = true;
+                mutex.unlock();
+                
+                return null;
+            }
+        }
+    }
+    
     // The numbers handed out are 0 to count - 1, and no more will come.
     public void close(int64 count) {
         mutex.lock();

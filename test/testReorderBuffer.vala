@@ -78,6 +78,61 @@ void take_waits_for_the_next_number() throws Error {
     assert(buffer.take().sequence == 1);
 }
 
+void take_until_gives_up_at_the_deadline_and_takes_what_arrives_before_it() throws Error {
+    var buffer = new ReorderBuffer<Result>();
+    bool timed_out;
+    
+    // nothing there: it waits until the deadline
+    int64 start_us = get_monotonic_time();
+    Result? none = buffer.take_until(start_us + 150 * 1000, out timed_out);
+    int64 waited_us = get_monotonic_time() - start_us;
+    assert(none == null);
+    assert(timed_out);
+    assert(waited_us >= 140 * 1000);
+    assert(waited_us < 2 * 1000 * 1000);
+    
+    // already there: no wait, even with a deadline that has passed
+    buffer.put(0, new Result(0));
+    Result? first = buffer.take_until(start_us, out timed_out);
+    assert(first != null && first.sequence == 0);
+    assert(!timed_out);
+    
+    // arrives before the deadline
+    var thread = new Thread<bool>("producer", () => {
+        Thread.usleep(100 * 1000);
+        try {
+            buffer.put(1, new Result(1));
+        } catch (Error err) {
+            return false;
+        }
+        
+        return true;
+    });
+    Result? second = buffer.take_until(get_monotonic_time() + 3 * 1000 * 1000, out timed_out);
+    assert(thread.join());
+    assert(second != null && second.sequence == 1);
+    assert(!timed_out);
+    
+    // after the last number: null, and not a time out
+    buffer.close(2);
+    Result? end = buffer.take_until(get_monotonic_time() + 1000 * 1000, out timed_out);
+    assert(end == null);
+    assert(!timed_out);
+}
+
+void take_until_throws_the_error_of_abort() throws Error {
+    var buffer = new ReorderBuffer<Result>();
+    buffer.abort(new IOError.CANCELLED("stop"));
+    
+    try {
+        bool timed_out;
+        buffer.take_until(get_monotonic_time() + 1000 * 1000, out timed_out);
+        assert_not_reached();
+    } catch (Error err) {
+        assert(err.matches(IOError.quark(), IOError.CANCELLED));
+    }
+}
+
 void close_wakes_a_consumer_that_waits_for_nothing() throws Error {
     var buffer = new ReorderBuffer<Result>();
     buffer.put(0, new Result(0));
@@ -283,6 +338,8 @@ int main(string[] args) {
     Test.add_func("/out-of-order", () => { try { results_that_arrive_out_of_order_come_out_in_order(); } catch (Error e) { assert_not_reached(); } });
     Test.add_func("/skip", () => { try { a_skipped_number_is_passed_over(); } catch (Error e) { assert_not_reached(); } });
     Test.add_func("/take-waits", () => { try { take_waits_for_the_next_number(); } catch (Error e) { assert_not_reached(); } });
+    Test.add_func("/take-until", () => { try { take_until_gives_up_at_the_deadline_and_takes_what_arrives_before_it(); } catch (Error e) { assert_not_reached(); } });
+    Test.add_func("/take-until-abort", () => { try { take_until_throws_the_error_of_abort(); } catch (Error e) { assert_not_reached(); } });
     Test.add_func("/close-wakes", () => { try { close_wakes_a_consumer_that_waits_for_nothing(); } catch (Error e) { assert_not_reached(); } });
     Test.add_func("/window", () => { try { a_window_holds_back_the_numbers_that_are_too_far_ahead(); } catch (Error e) { assert_not_reached(); } });
     Test.add_func("/refused", () => { try { a_number_that_arrives_twice_or_late_is_refused(); } catch (Error e) { assert_not_reached(); } });
