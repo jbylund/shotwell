@@ -36,6 +36,7 @@ XXH3_STACK=(
   joe/xxh3/01-schema
   joe/xxh3/02-lookups
   joe/xxh3/03-backfill
+  joe/xxh3/04-parallel-hash
 )
 
 # Order matters only where branches touch the same code; stack tips pull in
@@ -48,6 +49,10 @@ MANIFEST=(
   # import
   origin/joe/import-perf/08-pair-thumbnails-in-worker
   origin/joe/jpeg-turbo-thumbnails
+  origin/joe/jpeg-turbo-raw-preview
+  # the import pipeline components (C4 is part of C2's branch); the hash stage that uses them is the
+  # last branch of XXH3_STACK
+  origin/joe/import-pipeline/c2-block-reader
   origin/joe/gitlab/import-hierarchical-keywords
   # camera
   origin/joe/camera-pipeline/08-listing-look-ahead
