@@ -565,3 +565,39 @@ the same cost the JPEG import had before fork PR 54. `raw_scaled_read` does not 
   the limit again. It is the prerequisite for the single-read pipeline, not a speed-up by itself.
 - Thread count: 1 thread gives the old behaviour with the new code; 4 is about as good as 8
   (6.1 GB/s for 4 threads in section 13.2). A slow source (an SD card) wants 1 or 2.
+
+### 13.6 The preview of a RAW file at a reduced scale (2026-11-30)
+
+`raw_scaled_read` (section 13.5) was the embedded JPEG preview decoded at full size by glycin,
+copied, and then scaled down. It now goes to libjpeg at the smallest DCT scale that keeps the pixels
+of the thumbnail, from the bytes in memory (fork PR 58, on PR 54's shim). The same 400 RAW files,
+into an empty library, 2 runs each:
+
+| | before | after |
+|---|---|---|
+| wall, cold cache | 8.85 s (45 files/s) | 3.57 s (112 files/s) |
+| wall, warm cache | 8.29 s (48 files/s) | 2.90 s (137 files/s) |
+| `raw_scaled_read` per file | 446 ms | 25 ms |
+| Shotwell CPU | 128 s | 60 s |
+| peak memory | 2.8 GB | 0.6 GB |
+
+The database rows are identical; the thumbnails have the same dimensions and differ by 2.0 / 1.4 /
+1.4 out of 255 per channel on average at 512 / 360 / 128 px (worst picture 7.6, looked at by eye:
+the same).
+
+**The feeder is the limit again**, as section 13.5 said it would be: the feeder job runs 3.1 s of
+the 3.6 s (cold). So the hash threads count now: with the new decode, cold, 2 runs each, 1 thread
+4.6 / 4.5 s (87 files/s), 2 threads 3.8 s, 4 threads 3.5 s (114 files/s), 8 threads 3.4 s (117
+files/s), 16 threads the same. Four to eight threads is the plateau; the dispatcher and the
+collecting thread (the parts that are in order) are what is left of the feeder at 2.6 s.
+
+**Estimate for the whole library** (about 108,000 JPEGs at about 680/s and about 39,500 RAW files at
+about 114/s, the two rates measured on samples, added as the import is limited by total CPU): about
+2.7 minutes for the JPEGs and about 5.8 for the RAW files, so **about 8.5 minutes** against the 17
+of section 13.2. Not run; the samples were 3,000 JPEGs and 400 RAW files, a cold cache for the RAW
+ones, and nothing in the library monitor.
+
+What is left in the RAW import, from the counters of section 13.5 (per file, wall time of the job,
+before this change, so it is not the profile of the new build): 5.1 exiv2 opens (89 ms), the copy
+into the library (62 ms), the three thumbnail encodes in the glycin loader (29 ms), the metadata
+write into the developed JPEG (16 ms). A profile of the new build has not been made.
