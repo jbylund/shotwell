@@ -26,6 +26,25 @@ public class ByteBudget {
         mutex.unlock();
     }
 
+    // Like acquire(), but stops waiting when the cancellable is cancelled: it returns false and
+    // nothing is held. The wait looks at the cancellable every 100 ms.
+    public bool acquire_or_cancel(int64 bytes, Cancellable cancellable) {
+        mutex.lock();
+        while (held > 0 && held + bytes > limit) {
+            if (cancellable.is_cancelled()) {
+                mutex.unlock();
+                
+                return false;
+            }
+            
+            cond.wait_until(mutex, get_monotonic_time() + 100 * 1000);
+        }
+        held += bytes;
+        mutex.unlock();
+        
+        return true;
+    }
+    
     public void release(int64 bytes) {
         mutex.lock();
         held -= bytes;
