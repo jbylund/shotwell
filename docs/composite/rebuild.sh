@@ -3,7 +3,7 @@
 # branch listed in MANIFEST, merged in order.
 #
 #   docs/composite/rebuild.sh            # rebuild joe/composite in ../shotwell-composite
-#   docs/composite/rebuild.sh --push     # ... and force-push it to origin
+#   docs/composite/rebuild.sh --push     # ... and force-push it to origin (mainline gets a plain push)
 #   BENCH=0 docs/composite/rebuild.sh    # leave the bench harness stack out
 #
 # The branch is thrown away and rebuilt each time, so nothing is committed on
@@ -24,6 +24,11 @@ WORKTREE="${WORKTREE:-$REPO/../shotwell-composite}"
 BASE="${BASE:-upstream/master}"
 XXH3_WORKTREE="${XXH3_WORKTREE:-$REPO/../shotwell-xxh3}"
 XXH3_TIP_BRANCH="${XXH3_TIP_BRANCH:-joe/composite-xxh3}"
+# mainline on the fork is upstream master plus one fork-only commit (joe/ci-deb: the workflow
+# that builds a deb for each pull request). Upstream is merged into it, never rebased, so
+# pushing mainline never needs a force.
+CI_BRANCH="${CI_BRANCH:-joe/ci-deb}"
+CI_WORKTREE="${CI_WORKTREE:-$REPO/../shotwell-ci}"
 # Steps of the XXH3 migration (docs/xxhash-migration-plan.md), each on top of the previous one.
 XXH3_STACK=(
   joe/xxh3/00a-content-hash
@@ -36,6 +41,8 @@ XXH3_STACK=(
 # Order matters only where branches touch the same code; stack tips pull in
 # their whole chain.
 MANIFEST=(
+  # the CI commit that mainline carries (the deb workflow and its scripts)
+  "$CI_BRANCH"
   # docs, test harness and this script (fork only, never for upstream)
   origin/joe/composite-tooling
   # import
@@ -69,6 +76,13 @@ git config rerere.enabled true
 git config rerere.autoUpdate true
 git fetch upstream
 git fetch origin
+
+if [[ -d "$CI_WORKTREE" ]]; then
+  git -C "$CI_WORKTREE" merge --no-edit "$BASE"
+else
+  git worktree add "$CI_WORKTREE" "$CI_BRANCH"
+  git -C "$CI_WORKTREE" merge --no-edit "$BASE"
+fi
 
 if [[ -d "$WORKTREE" ]]; then
   git -C "$WORKTREE" merge --abort 2>/dev/null || true
@@ -116,6 +130,7 @@ if old_xxh3_base="$(git config --get composite.xxh3-base)"; then
 fi
 
 if [[ "${1:-}" == "--push" ]]; then
+  git push origin "$CI_BRANCH" "$CI_BRANCH:mainline"
   git push --force-with-lease origin "$BRANCH"
   if [[ -n "$xxh3_tip" ]]; then
     git push --force-with-lease origin "$XXH3_TIP_BRANCH" "${XXH3_STACK[@]}"
