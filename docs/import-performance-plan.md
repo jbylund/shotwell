@@ -230,6 +230,8 @@ scan ─▶ READ (IO pool, per source device) ─▶ hash while reading ─▶ d
 - **Fallback if the buffer APIs are a problem:** write first, then analyze from the destination file while it is still in the page cache. The source is still read once, but the IO and CPU stages are joined more closely.
 - When files are imported in place (no copy), the read stage does the hash and analysis, and there is no write stage.
 
+**Status (2026-11-30):** C1 exists (`open_buffer` is in `vapi/libraw.vapi`, and `PhotoMetadata.read_from_buffer` is the exiv2 side). `ByteBudget` (`src/threads/ByteBudget.vala`, from the camera pipeline work) is the byte-budget part of C4 but cannot be cancelled. C2 to C6 are not built; the import still reads each file 2.3 times (section 13.3). Measurements of the current pipeline, and what they change in this plan, are in section 13.
+
 ## 6. Phase 3 — scheduling and main thread
 
 - Use separate pools: an IO pool for each device (source, destination) and a CPU pool of N threads. Replace the shared N‑1 limit.
@@ -361,3 +363,141 @@ There is only **one copy**. `prepare()` asks `LibraryFiles.generate_unique_file`
 - **D3 — avoid reading the card twice:** for mass-storage cameras (the `disk:` port), consider importing through the folder-import path (`FileImportJob` on the mount point). The preview pass would then read only the metadata and preview areas, with exiv2. Check what behaviour this loses, for example camera-specific file naming, and the protection against deleting files from the camera.
 
 Each D item is its own MR, with the same rules as section 8.1. D1 is the fix for #4934, so it can be proposed upstream as soon as it is ready.
+
+## 13. Measurements since the first draft (2026-11-30)
+
+Everything here was run in the benchmark container (section 3) with the composite of the fork
+(the performance branches, the XXH3 stack, and the changes of section 13.1), on a 32 thread
+machine (Ryzen 9 9950X, 16 cores with SMT), NVMe, 126 GB of memory, the library monitor **on**. The
+scripts are in `docs/import-measurements/`. "Measured" and "estimated" are kept apart; an estimate
+has not been run.
+
+### 13.1 The JPEG import, 31 s to 4.2 s
+
+Corpus: 3,000 JPEGs (2,878 imported, the rest are duplicates by hash), about 16.5 MP, 1.9 MB each,
+into an empty library. The numbers are wall time of the import.
+
+| Change | Wall | Photos/s |
+|---|---|---|
+| Starting point (find_match fix only, see below) | 31 s | 91 |
+| Decode JPEG thumbnails with libjpeg at a reduced DCT scale | 6.1 s | 474 |
+| Hand the hierarchical keywords from the worker to the main thread | 5.6 s | 516 |
+| Make the thumbnails from the largest one, no 720 px image (HYPER) | 4.24 s | 679 |
+| Same with BILINEAR for the two smaller sizes (not merged) | 4.16 s | 692 |
+
+- **The monitor.** `FileInfoMap.find_match()` scanned every file the monitor knows for each file
+  created in the library folder. With 117,000 files in the library folder the same import took
+  125.7 s instead of 31.5 s, 108 s of it in `find_match()` (36 ms per call, nearly every call a
+  full scan). The harness missed it because it runs with `--no-runtime-monitoring`, and its
+  "main thread busy" figure only counts the import callbacks. Fixed by an id and a size/mtime
+  index (fork PR 53). A side by side run of the old scan and the new lookup on the same state
+  found a real difference (stale ids in `id_map`) before it was merged.
+- **Decode.** glycin ignores the requested scale for JPEG, so every thumbnail decoded 16 MP. A
+  perf profile of the process tree: kernel 42% (page faults and zeroing for the full size buffers),
+  the pixbuf scale loop 26%, the glycin decode 18%. libjpeg-turbo at the smallest scale that still
+  has the pixels of the thumbnail (1/8 for a 512 px thumbnail of a 5184 px photo) never builds the
+  full image (fork PR 54). Thumbnails differ from the old ones by 1.3 to 2.1 out of 255 per
+  channel on average (95th percentile 3.8) and have the same dimensions. Fork only: it decodes
+  outside glycin's sandbox.
+- **The 720 px image.** `generate_for_photo()` made an image of twice BIG that nothing stores, and
+  scaled the three sizes from it. Now 512 px comes straight from the reader, and each smaller
+  size from the one before it. The sizes are still worked out through the 720 px fit, so they do
+  not change (the first version, which computed them from the original, changed 450 of 2,878
+  photos by 1 px). Fork PR 54.
+- **The metadata re-read.** On the main thread, `postprocess_imported_media()` opened every
+  imported file again with exiv2 for `has_hierarchical_keywords()`: 26% of the CPU of the main
+  thread (a DWARF profile of that thread alone; exiv2 has no frame pointers, so the plain call
+  graph stops at its boundary). The worker already has the metadata and hands the flat keywords
+  over in `PhotoImportParams`, so the hierarchical ones go the same way (fork PR 55). The tags are
+  identical on photos with hierarchical and flat keywords. Main thread busy: 71% to 30%.
+- **Where the CPU goes now** (JPEG, 4.3 s run, share of all CPU): libjpeg decode 42%, pixbuf
+  scaling 18%, the glycin loader (three JPEG encodes per photo) 14%, kernel on the workers 15%
+  (copying 5.6 GB into the library, and perf's own overhead), exiv2 2.5%, main thread 2%. The
+  machine is about 90% busy in the import window with no lulls (0.25 s samples); the idle seconds
+  around a benchmark run are the container start, weston and the cleanup.
+- **BILINEAR instead of HYPER** saved 11 to 13% of the wall time while the 720 px image existed,
+  and 4% (4.33 s to 4.16 s) after it was gone, because it now only affects the 360 and 128 px
+  sizes (about 1 out of 255 difference). Not merged.
+- **Microbenchmarks understate costs under load.** The scale step cost about 6 ms per photo
+  alone on one core and about 16 ms in the run; the likely cause is SMT and cache contention (not
+  verified). Measure a change in the full import.
+
+### 13.2 The RAW import is feeder bound
+
+Corpus: 400 files of a real library chosen with a fixed seed (200 NEF, 150 CR2, 50 ORF; 8.19 GB,
+about 20 MB each), default developer, copy into the library. Cold = the source evicted from the
+page cache (0 cached bytes, checked with `fincore`).
+
+| | Wall | Files/s | GB/s | Shotwell CPU |
+|---|---|---|---|---|
+| cold, 2 runs | 9.1 to 9.9 s | 40 to 44 | 0.83 to 0.90 | 95 to 102 s |
+| warm, 2 runs | 8.2 to 8.3 s | 48 to 49 | 0.99 | 106 to 109 s |
+
+- **The feeder job runs for 92 to 93% of the wall time** (9.2 s of 9.9 s cold). The workers are
+  about two thirds busy and the CPU use dips to 20 to 35% in places: they wait for the feeder.
+  `worker_prepare_files_job` is a single thread (`feeder_workers = new Workers(1, false)`).
+- **What the feeder does** (perf, cold run, the busiest thread): 5.1 s of CPU in 9.2 s, so it also
+  waits. Of that CPU 72% is kernel (`_copy_to_iter` 27%, `kernel_init_pages` 26%, the zeroing of
+  newly allocated page cache pages) and 16% libc, and the XXH3 itself (`content_hasher_update`) is
+  **6%**. Hashing is nearly free; moving the bytes through one thread's `read()` calls is not.
+- **Reading is not what limits it.** The same 200 files, cold, one thread, 64 KB reads: 3.4 GB/s.
+  1 MB reads 3.6 GB/s; with `FADV_SEQUENTIAL` 4.0 GB/s; 2 threads 4.8; 4 threads 6.1; 8 threads
+  6.6; 16 threads 6.75 GB/s (the limit of the disk). Warm, one thread: 29 GB/s. In the import the
+  feeder gets 1.28 GB/s cold and 2.3 GB/s warm for the read and the hash together: it competes
+  with 31 busy workers for cores, memory bandwidth and page allocation.
+- **The workers**: 102 s of Shotwell CPU for 400 files is about 255 ms per RAW file, against
+  about 35 ms per JPEG. At about 25 busy threads that is about 100 RAW files/s, so once the feeder
+  is fixed the workers are the next limit.
+- **Peak memory** was 2.5 to 3 GB for 400 files, not tested at scale.
+- **Estimates for the whole library** (about 1.09 TB: 108,040 JPEG 242 GB, 19,721 NEF 369 GB,
+  15,002 CR2 358 GB, 4,820 ORF 70 GB, about 47 GB of video, zip and other; RAW is 73% of the
+  bytes). Feeder bound as it is: 39.5k RAW at about 45/s is about 15 minutes, plus the JPEGs, about
+  **17 minutes**. With the feeder fixed, the workers (about 14,000 CPU seconds) are the limit:
+  about **9 to 10 minutes**. The disk alone is 1 TB at 6.7 GB/s, about 2.6 minutes. None of this
+  was run.
+
+### 13.3 Reads per file (Phase 2 goal: 1)
+
+`proc_self_io` of the RAW runs: `rchar` is **2.30x** the source bytes (18.9 GB for 8.19 GB), the
+reads from disk (`read_bytes`) are **1.00x** cold and 0 warm. The second read is served from the
+page cache here because 8 GB fits; with a library much larger than memory the copy could read from
+disk again (hypothesis H2, **not tested** above the page cache). The 2.3x is:
+
+| Read | Count per file | Cost |
+|---|---|---|
+| Hash (feeder) | 1 whole file | 8.8 ms warm |
+| Library copy (worker) | 1 whole file | 61 ms |
+| exiv2 opens of the file | 5.1 | 13 ms each, 13% of the worker time |
+| libraw open / thumb, exiv2 preview, exiv2 write | 2 / 1 / 1 | under 14 ms each |
+
+The five exiv2 opens (about 1 to 2 MB each, about 0.3x) are, from the code and not traced:
+`BatchImport.vala` (feeder), `RawSniffer`, `is_raw_developer_available`, and two in the RAW
+development. A metadata read only touches the front of the file (page cache residency after an
+exiv2 read of a cold file, upper bounds that include readahead, 10 files per type): NEF 1.0 MB of
+17.9 MB, CR2 1.05 MB of 25.2 MB, ORF 1.9 MB of 14.4 MB, JPEG 80 KB of 1.4 MB. A preview extraction
+touches 2.3 MB on average for NEF (one file reached 17 MB), 5.1 MB for CR2, 1.9 MB for ORF. So the
+whole-file reads are the hash and the copy only; the metadata does not need more.
+
+### 13.4 What this changes in the plan
+
+- **The Phase 2 design stands**, and it is better than hashing while copying and deleting the
+  duplicate afterwards: holding the file in memory until the hash and the duplicate check have
+  passed means no duplicate is ever written and no file is read twice. It needs a streaming path
+  for files larger than the byte budget (the library has MTS files of 2 GB and zips of 6.8 GB); the
+  plan does not say what to do with them.
+- **Size the read stage by device.** One or two threads for an SD card as written; 4 to 8 for NVMe
+  (section 13.2).
+- **Parse the metadata once** is worth its own Phase 1 item: five opens per RAW file are 13% of the
+  worker time and 0.3x of the reads, and today only C5 (`PhotoAnalyzer`) fixes it.
+- **The efficiency criterion** (section 10, at least 0.85 against `T_read`): the cold RAW import
+  is at about 0.25 (an estimate that takes `T_read` as 2.4 s, the single thread cold read of the
+  sample; the harness's own `T_read` was not run).
+- **C2 and C4 come first**, as separate components, and the first use is the existing feeder: a
+  reader that reads in large blocks and hashes while it reads (C2), and the primitives that bound
+  how far the reading runs ahead of the workers (C4: `ByteBudget`, a bounded queue, a reorder
+  buffer). That removes the serial feeder as the limit for RAW without waiting for C6. A byte
+  budget is needed because the feeder will then run ahead of the workers, and a file hashed long
+  before it is copied may be gone from the page cache by then (the second read from disk).
+- **The monitor needs its own check.** The harness runs with `--no-runtime-monitoring`, so
+  anything the library monitor costs is invisible to it (section 13.1). `docs/import-measurements/
+  scenario.sh` runs with it on and a library folder that already holds many files.

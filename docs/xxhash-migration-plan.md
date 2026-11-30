@@ -156,6 +156,8 @@ Each step works on its own and loses no data. An older Shotwell cannot open a da
 4. The backfill (step 3).
 5. Parallel hashing only if the XXH3 numbers still show the feeder as the limit on a many-core machine.
 
+   **2026-11-30:** they do, for RAW. The feeder job runs for 92 to 93% of the wall time of an import of 400 RAW files (about 45 files/s), although XXH3 is only 6% of its CPU: the cost is the single thread reading 20 MB per file. See `import-performance-plan.md` section 13.2. Hash and read in parallel with a byte budget, as in section 5 shape 1 or the reader of that plan's C2 and C4.
+
 Files: the hash benchmark is `docs/camera-repro/hashbench.c`; the experiments were local builds in `bench/e2e-perf`.
 
 ## 9. What was built and measured (2026-11-29)
