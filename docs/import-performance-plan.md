@@ -1,0 +1,363 @@
+# Import performance plan
+
+Status: proposal. All findings come from reading the code and have not been measured. Phase 0 exists to measure them.
+
+## 1. Goal
+
+When importing raw photos, keep the bottleneck resource busy all the time, and decode each raw file at most once.
+
+Disk IO and decoding run at the same time in a pipeline, so the slowest of the two sets the pace:
+
+```
+T_import ≈ max( T_read_source,  T_write_dest,  Σ decode_cpu / N_cpus )
+           + one file's time through the pipeline
+           + batched DB commit time
+```
+
+If the source and the destination are on the same device, the read and write terms are added together, because they share bandwidth.
+
+"Decode at most once" covers the full raw decode, i.e. the full-resolution development step. With the default developer (`CAMERA`, which falls back to `EMBEDDED`), import should need **zero** full raw decodes. Thumbnails and the developed image both come from the JPEG preview that is embedded in the raw file. One full raw decode is needed only when the developer resolves to `SHOTWELL`. That happens when the user picks it, or when the largest embedded preview is smaller than `MIN_EMBEDDED_SIZE` (1024 px, [Photo.vala:210](../src/Photo.vala#L210)).
+
+### Scope
+
+**Raw formats.** One benchmark import contains all of these formats together:
+
+| Format | Brand | Why include it |
+|---|---|---|
+| `.orf` | Olympus / OM System | Primary body: OM-1. LibRaw must be recent enough to support the OM-1; Ubuntu 26.04 has LibRaw 0.21.5. |
+| `.nef` | Nikon | Primary body: D600 (24 MP). |
+| `.cr2` | Canon (bodies up to about 2018) | Primary body: SL1 (100D, 18 MP) or SL2 (200D, 24 MP). Both write CR2. |
+| `.cr3` | Canon (2018 and later) | All current Canon bodies. It uses a different container (ISO-BMFF), so the metadata and preview path is different. |
+| `.arw` | Sony | The largest share of full-frame mirrorless users. |
+| `.raf` | Fujifilm | Large user base. Demosaicing X-Trans files is slow, so these files test the CPU-bound path. |
+| `.rw2` | Panasonic | Large user base among Micro Four Thirds and video users. |
+| `.dng` | Pentax, Leica, phones, converted files | Phone DNGs often have small embedded previews, so they test the `SHOTWELL` development path. |
+
+Also include RAW+JPEG pairs from the three primary bodies.
+
+**Source device: an SD card.**
+
+- The D600, SL1 and SL2 use UHS-I cards. The OM-1 supports UHS-II.
+- In practice, the reader often limits the speed more than the card does. Built-in laptop readers and USB 2 readers deliver about 20–40 MB/s. Good UHS-I readers deliver about 80–90 MB/s. UHS-II readers deliver about 250 MB/s.
+- One raw file is about 15–30 MB, so at 40 MB/s the source supplies only 1–3 files per second. **When the embedded preview is used, reading from the card is expected to be the bottleneck.**
+- The most important rule is therefore: read each source byte exactly once, sequentially, in large blocks.
+- Measure your own reader one time, with a cold cache: `dd if=<file on card> of=/dev/null bs=4M`. Use the result to set the throttle tiers in 3.5.
+
+**Library location** (the destination of the copy). This is the directory that Shotwell copies imported files into: *Preferences → Library location*, `~/Pictures` by default. Its speed is the `T_write_dest` term. On an internal SSD, the write term is very small. If the library is on a network host, the network becomes a second IO limit: gigabit Ethernet gives about 110 MB/s, and Wi‑Fi is often much less. The design gives the destination its own IO stage, so it works with both. The benchmark uses a local container volume.
+
+**Import paths.** The main path is *File → Import From Folder* (`FileImportJob`), which the user normally uses. Section 12 covers the second path: importing from the camera page in the sidebar (`ImportPage` and gPhoto, including SD cards that appear as a "mass storage camera"). It comes after the folder-import work.
+
+**Out of scope for now:** video and non-raw formats. Several of the fixes below help those cases too.
+
+## 2. Current pipeline
+
+For each raw file, imported with copy-to-library, default developer, no JPEG sibling:
+
+| # | Where | Thread | Work |
+|---|---|---|---|
+| 1 | `PrepareFilesJob.prepare_file` ([BatchImport.vala:1813](../src/BatchImport.vala#L1813)) | **one feeder thread for the whole batch** | `md5_file` reads the whole source file (**source read #1**). exiv2 parses the metadata and computes the hash of the embedded thumbnail. |
+| 2 | `PreparedFileImportJob.execute` ([BatchImport.vala:1965](../src/BatchImport.vala#L1965)) | N‑1 workers | `LibraryFiles.duplicate` copies the file (**source read #2** and one destination write). |
+| 3 | `Photo.prepare_for_import` → `PhotoFileInterrogator` ([Photo.vala:1159](../src/Photo.vala#L1159)) | worker | `RawSniffer` runs libraw `open_file` and `adjust_sizes_info_only`, and exiv2 parses the metadata again. `md5_file` reads the copied file (**destination read #1**). This read is unnecessary. `exif_only_md5` is always null ([BatchImport.vala:1839](../src/BatchImport.vala#L1839)), so the check that skips the hash ([Photo.vala:1191](../src/Photo.vala#L1191)) is never true. |
+| 4 | `ThumbnailCache.generate_for_photo` ([ThumbnailCache.vala:311](../src/ThumbnailCache.vala#L311)) | worker | libraw opens the file again and runs `unpack_thumb` (cheap). If that step fails, it does a full `unpack` and `process`. |
+| 5 | `on_import_files_completed` → `photo.set_raw_developer(d, false)` ([BatchImport.vala:1072](../src/BatchImport.vala#L1072)) | **GTK main thread** | `is_raw_developer_available` reads the metadata and the previews. `develop_photo(EMBEDDED)` ([Photo.vala:669](../src/Photo.vala#L669)) extracts the preview, writes a JPEG, and writes the metadata into that JPEG. |
+| 6 | `import_developed_backing_photo` ([Photo.vala:638](../src/Photo.vala#L638)) | **main thread** | Runs the interrogator on the new JPEG with `GET_ALL`. `JfifSniffer` → `GlycinSniffer.sniff` then does a **full JPEG decode** to get the dimensions only ([GlycinSupport.vala:152](../src/photos/GlycinSupport.vala#L152)), followed by an exiv2 parse and an md5 of the JPEG. |
+| 7 | `set_raw_developer` → `get_prefetched_copy()` ([Photo.vala:844](../src/Photo.vala#L844)) | **main thread** | **Full JPEG decode #2.** The result is discarded right away by `discard_prefetched()` ([Photo.vala:875](../src/Photo.vala#L875)). |
+| 5′ | Same as step 5, when the developer resolves to `SHOTWELL` | **main thread** | **Full-resolution libraw demosaic**, then a JPEG encode, then steps 6 and 7. |
+| 8 | RAW+JPEG pairs: `add_backing_photo_for_development(CAMERA, bpr)` with `notify=true` ([BatchImport.vala:1058](../src/BatchImport.vala#L1058)) | main thread | It looks like this calls `notify_altered`, which schedules `generate_thumbnails` on the main loop: another full JPEG decode, which overwrites thumbnails that already exist. Verify this. |
+
+Other observations:
+
+- Duplicate detection (`Photo.is_duplicate` and the related lookups in `process_prepared_files`) queries the database on the main thread, once per file.
+- About N‑1 workers copy at the same time. On an SD card these reads interleave, which can lower sequential throughput.
+- `import_workers` limits outstanding jobs to N‑1 ([BatchImport.vala:428](../src/BatchImport.vala#L428)), and that limit covers import jobs and thumbnail-writer jobs together.
+
+### Hypotheses for Phase 0 to confirm or reject
+
+- **H1:** Main-thread work (steps 5–8) limits throughput to about one core, and the UI stalls while it runs.
+- **H2:** For imports larger than the page cache, the source file is read twice from the SD card (steps 1 and 2). This doubles the IO-bound term.
+- **H3:** When a body's embedded preview is smaller than 1024 px, the `SHOTWELL` path (5′) costs much more than anything else, and all of it runs on the main thread. For each body, check the largest preview with `exiv2 -pp <file>`. Nikon and Canon DSLRs usually embed a large preview, but verify this.
+
+## 3. Phase 0 — benchmark harness and profiling
+
+This phase is the base for everything else. Do not change the pipeline until it is in place.
+
+### 3.1 Build environment: Ubuntu 26.04 container
+
+Ubuntu 26.04 provides almost all dependencies. These versions were checked with `apt-cache policy` in `ubuntu:26.04`:
+
+| Dependency | Required by `meson.build` | Ubuntu 26.04 |
+|---|---|---|
+| gtk4 | ≥ 4.22 | 4.22.4 ✅ |
+| glycin-2 | any | 2.1.5 ✅ |
+| libraw | ≥ 0.13.2 | 0.21.5 ✅ |
+| webkitgtk-6.0, libportal-gtk4, gee, valac, meson | — | ✅ |
+| **gexiv2-0.16** | ≥ 0.15.0 | **0.14.6 ❌** |
+
+Build gexiv2 from source in the image, pinned to a tag or commit. The upstream Flatpak manifest does the same: it builds gexiv2 from git `main` ([flatpak/org.gnome.Shotwell.json](../flatpak/org.gnome.Shotwell.json)).
+
+Deliverables:
+
+- `build-aux/bench/Dockerfile`, based on `ubuntu:26.04`. It installs the build dependencies, builds gexiv2, and installs weston, dbus, exiv2 (the CLI) and libraw-bin.
+- `build-aux/bench/build.sh`: builds Shotwell with `-Dbenchmark=true` (see 3.3) in a build directory inside the container.
+
+On macOS, Docker runs an arm64 Linux VM. Keep the corpus and the library on a container volume, not on a bind mount from macOS, because virtiofs makes IO measurements meaningless.
+
+### 3.2 Headless run
+
+- Run Shotwell (GTK4) under `weston --backend=headless`, or under `xvfb-run` if the X11 backend works. Wrap it in `dbus-run-session`.
+- Set `GSETTINGS_BACKEND=memory`. Use a fresh `--datadir` for each run, and pass `--no-runtime-monitoring`.
+- **Risk:** glycin decodes images in a bubblewrap sandbox, and that sandbox may fail in an unprivileged container. Raw decoding uses libraw directly, but JPEG sniffing and decoding go through glycin. Test this early. If it fails, find a container configuration that lets bubblewrap create namespaces, or a glycin option to run without the sandbox.
+
+### 3.3 Benchmark entry point
+
+Add a developer-only mode. Enable it with a meson option `benchmark` (default `false`), so that it is not visible to users. Use a CLI flag `--benchmark-import DIR`. The mode does these steps:
+
+1. Turn off the welcome dialog, and start the library window as normal.
+2. Queue one `BatchImport` with `FileImportJob(DIR, copy_to_library = true)`.
+3. When the import is complete, write one JSON object to stdout, then exit. Exit with status 0 only if every file imported correctly.
+
+The JSON contains:
+
+- the wall time, the file count, and the bytes imported;
+- the time for each stage, totalled across threads, together with the wall time when each stage was active;
+- the time spent in main-thread import callbacks;
+- these counters, held in atomic integers and compiled in only when `benchmark` is enabled:
+  - full raw decodes (`RawReader.unscaled_read`, and the non-thumbnail path of `scaled_read`)
+  - libraw opens
+  - embedded-thumbnail extractions
+  - full glycin decodes (`GlycinReader`, `GlycinSniffer`)
+  - JPEG encodes
+  - exiv2 parses and writes
+  - bytes read from the source directory
+  - bytes read from the library directory
+  - bytes written
+
+Code already wrapped in `#if MEASURE_IMPORT` can become part of this mode.
+
+### 3.4 Corpus
+
+- Collect sample files from raw.pixls.us for each format in the scope table, checking the licence of each file. Use your own files from the OM-1, D600 and SL1/SL2 as the primary samples. Include:
+  - at least one file whose embedded preview is smaller than 1024 px, so that the `SHOTWELL` path is tested (phone DNGs are likely candidates);
+  - RAW+JPEG pairs from the primary bodies.
+- `make-corpus.sh SEED N` makes N files by copying the samples in turn. Each copy must be **unique**, or duplicate detection skips it. To make it unique, change an EXIF tag, for example `exiv2 -M"set Exif.Photo.ImageUniqueID <n>"`. Also set a different `DateTimeOriginal` for each copy, so that the events are realistic.
+- **Size:** choose N one time, so that the *baseline* import takes about 60 s in the SD-throttled mode on the reference machine. At 40 MB/s, 60 s is about 2.4 GB, which is roughly 100–150 files. After that, do not change N, so that results stay comparable.
+- Do not keep the corpus in git. Write a manifest of the sample URLs with their checksums, and cache the generated corpus in CI. Your own camera files stay local, outside the manifest, unless you choose to publish them.
+
+### 3.5 Simulating an SD card
+
+CI cannot use a real card. Run the benchmark in these modes:
+
+| Mode | Read cap | What it measures |
+|---|---|---|
+| `unthrottled` | none | CPU and main-thread efficiency. The cost of decoding appears here. |
+| `sd-slow` (**the default for the ~60 s target**) | 40 MB/s | A typical built-in or USB 2 card reader. The most common real case. |
+| `sd-fast` | 90 MB/s | A good UHS-I reader. |
+| `sd-uhs2` | 250 MB/s | An OM-1 card in a UHS-II reader. At this speed, CPU work can become the bottleneck again. |
+
+When you know your reader's measured speed (see Scope), use it for `sd-slow`.
+
+To apply the cap, use `docker run --device-read-bps`, cgroup v2 `io.max`, or `dm-delay`/`dm-throttle` on a loop device. Find out which of these works with buffered reads in the CI environment. If none works, add a rate limiter that only the benchmark uses, at the single read stage from Phase 2.
+
+From time to time, also run the benchmark by hand with a real SD card. To get cold-cache numbers, run `echo 3 > /proc/sys/vm/drop_caches` before each run. This needs privileges. In CI, use the byte counters instead.
+
+### 3.6 Lower bound, measured in the same run
+
+The harness also measures:
+
+- `T_read`: the time for `cat corpus/* > /dev/null` at the same throttle level, with a cold cache when possible;
+- `T_decode`: the libraw decode time for each file in the `SHOTWELL` subset (use `dcraw_emu` from `libraw-bin`), divided by N_cpus.
+
+It reports `efficiency = max(T_read, T_write, T_decode) / T_import`. The target is ≥ 0.85.
+
+### 3.7 Profiling
+
+- Use the stage timers and counters first. They work everywhere, CI included.
+- For hotspots, use `perf record -g` plus flamegraphs, or `sysprof`, which understands the GLib main loop. Run these on a real Linux host or in a privileged container. `perf` does not work well under Docker Desktop.
+- Add sysprof marks at the stage boundaries, so that each thread's timeline shows its stages.
+
+### 3.8 CI job
+
+- Build the image, generate or restore the corpus, and run the benchmark in the `unthrottled` and `sd-slow` modes. Store the JSON as an artifact.
+- **Fail the job** on the deterministic counters, not on wall time:
+  - full raw decodes ≤ the count of files that need `SHOTWELL` development (after Phase 1; zero for the default developer)
+  - full glycin decodes during raw import = 0 (after Phase 1)
+  - source bytes read ≤ 1.05 × corpus bytes (after Phase 2)
+  - destination re-reads = 0 (after Phase 2)
+  - main-thread time per file ≤ a small budget, for example 5 ms (after Phase 3)
+- **Report, but do not fail on,** wall time and efficiency. Optionally, fail on a large drop against a stored baseline.
+
+## 4. Phase 1 — quick wins
+
+These changes are small and independent, so they can be measured one at a time. Section 8 maps each one to a merge request.
+
+1. **Stop the second hash of the copied file.** Change the check at [Photo.vala:1191](../src/Photo.vala#L1191) to depend on `full_md5` only. `thumbnail_md5` can be null legitimately (when the file has no EXIF thumbnail), and `exif_md5` is never set. As an alternative, pass a "precomputed" flag. Confirm that `RawSniffer` and `JfifSniffer` then use their fast paths.
+2. **Stop the prefetch decode during import.** Give `set_raw_developer` a parameter, or add a separate import-time path, so that it does not call `get_prefetched_copy()` or `discard_prefetched()`.
+3. **Get the size of the developed JPEG from its header.** In `import_developed_backing_photo`, sniff with `NO_MD5`, which uses `JfifSniffer.fast_sniff` (a SOF marker parse). Check whether `BackingPhotoRow` needs an md5. It appears not to.
+4. **Move development off the main thread.** Do the `EMBEDDED` or `SHOTWELL` development in `PreparedFileImportJob`, working on the `PhotoRow` and `BackingPhotoRow` before the `LibraryPhoto` exists. The main thread then only inserts the rows. This removes steps 5–7 from the main thread.
+5. **Stop the extra thumbnail generation for pairs.** Use `notify=false` when the camera JPEG is attached at import.
+6. **Do one decode for SHOTWELL development.** When development is necessary, make the thumbnails from the same developed pixbuf. Do not do a separate thumbnail read.
+7. **Get JPEG dimensions without a decode** in other places too. `GlycinSniffer.sniff` currently decodes a full frame. It applies to JPEG imports, not raw imports, but it is cheap to fix together with item 3.
+
+Expected effect: H1 and H3 go away. Throughput should then be limited by the worker pool or the source IO. Measure after each item.
+
+## 5. Phase 2 — single-read pipeline
+
+Read each source file once. Produce everything else from that one buffer.
+
+```
+scan ─▶ READ (IO pool, per source device) ─▶ hash while reading ─▶ duplicate check (in-memory index)
+                                                   │
+                          ┌────────────────────────┴────────────────────────┐
+                          ▼                                                 ▼
+             WRITE to library (IO pool, dest device)        ANALYZE (CPU pool, N threads)
+                                                            exiv2 from buffer, libraw open_buffer,
+                                                            dims/metadata/preview → PhotoRow,
+                                                            thumbnails, backing JPEG bytes
+                          │                                                 │
+                          └──────────────▶ WRITE thumbs + backing ◀─────────┘
+                                                   │
+                                                   ▼
+                                COMMIT (main thread, batched DB txn + collections)
+```
+
+- **Read stage:** 1–2 threads for an SD card, with large sequential reads (1–4 MB). The md5 is computed while the data is read, so it adds no IO. A byte-budget semaphore, for example 1 GB in flight, gives backpressure. [threads/Semaphore.vala](../src/threads/Semaphore.vala) already exists.
+- **Duplicate index:** at the start of the import, load the md5 values of all library, trash and offline photos into memory. Remove the per-file database queries from `process_prepared_files`. Keep the current behaviour for trashed and offline duplicates (untrash, mark online).
+- **RAW+JPEG pairs:** read and process both files of a pair as one unit.
+- **Bindings needed:**
+  - `GRaw`: bind `libraw_open_buffer`.
+  - gexiv2: `open_buf`, which already exists.
+  - glycin: load from bytes. Check that the API exists.
+- **Fallback if the buffer APIs are a problem:** write first, then analyze from the destination file while it is still in the page cache. The source is still read once, but the IO and CPU stages are joined more closely.
+- When files are imported in place (no copy), the read stage does the hash and analysis, and there is no write stage.
+
+## 6. Phase 3 — scheduling and main thread
+
+- Use separate pools: an IO pool for each device (source, destination) and a CPU pool of N threads. Replace the shared N‑1 limit.
+- The main thread does only batched commits: one DB transaction per batch, plus `import_many` and event generation, which is already batched in `flush_ready_sources`. It must not do decodes, file IO or per-file database queries.
+- **Ordering:** give each file a sequence number at scan time. A reorder buffer before commit keeps the display order the same as now (the order the user selected).
+- **Cancellation:** keep the current cleanup behaviour. Delete partial copies and remove inserted rows on abort (`ReadyForImport.abort`, `import_failed`).
+
+## 7. Phase 4 — optional
+
+- **Defer `SHOTWELL` development:** run it at low priority after the import, or when the photo is first viewed. The code supports on-demand development already ([Photo.vala:3438](../src/Photo.vala#L3438)). This makes the import itself IO-bound even for bodies with small previews. The cost is a slower first view. Make it configurable.
+
+## 8. Upstreaming strategy
+
+Upstream is GNOME GitLab (`GNOME/shotwell`). The aim is a series of small merge requests (MRs). Each MR must be reviewable on its own, be tested, and either change no behaviour or change it in one narrow way that is easy to check.
+
+### 8.1 Rules for every MR
+
+- **One concern per MR.** Do not mix a refactor and a behaviour change in the same MR.
+- **Measured.** The MR description gives the benchmark counters and times before and after the change (from the harness in Phase 0), even if the harness itself is not upstream.
+- **Tested in the repo's own style.** Tests in [test/meson.build](../test/meson.build) are small executables. They compile the real source files, through symlinks in `test/<area>/`, together with stub files for the rest of the application, and they are registered with `test()`. [test/jfif/](../test/jfif/) is the model to follow. New components must be written so that this works: their dependencies are explicit, and they do not need `AppWindow`, the database singletons or `LibraryPhoto.global`.
+- **Small test data.** Upstream will not want 25 MB raw files in git. Unit tests use small files: tiny DNGs, which we generate, plus the JPEGs that already exist in `test/`. Tests that need real camera raws stay in the benchmark harness. This is an open question for the maintainers.
+- **Start with an issue.** Before the first code MR, open an issue that contains the Phase 0 measurements and an outline of this plan, so that the maintainers can agree on the direction, in particular the parallel pipeline and the feature switch.
+
+### 8.2 MR sequence
+
+**Track A — measurement.** No behaviour change. It may stay out of tree if upstream declines it.
+
+| MR | Content | Tests |
+|---|---|---|
+| A1 | Counters and stage timers behind `-Dbenchmark=true` (default off), plus `--benchmark-import` | Build with the option on and off in CI |
+| A2 | `build-aux/bench/`: Dockerfile, corpus script, headless runner, throttle modes | The CI job in 3.8 |
+
+**Track B — fixes in the current pipeline.** Each MR is independent and has value on its own.
+
+| MR | Content (Phase 1 item) | Tests |
+|---|---|---|
+| B1 | Skip the second hash when the md5 is already known (item 1) | Unit test: a sniffer with `NO_MD5` does not read the whole file. Benchmark: destination bytes read drop by 1× |
+| B2 | JPEG dimensions from the header, in the backing-JPEG sniff and in `GlycinSniffer` (items 3, 7) | Extend `jfif-support-test`: the header dimensions equal the decoded dimensions for every test JPEG, including EXIF-rotated and progressive JPEGs |
+| B3 | No prefetch decode on the import path (item 2) | Benchmark counter: glycin decodes per raw file drop by 1 |
+| B4 | `notify=false` for RAW+JPEG pairs at import (item 5) | Benchmark counter. Manual check that the pair's thumbnails are still correct |
+| B5a | Refactor: extract the development logic into a pure function, roughly `develop(raw_path, developer) → (BackingPhotoRow, bytes)`, with no `Photo` instance. No behaviour change | New unit test on small DNG samples: the output is the same as the current path |
+| B5b | Call that function from the worker thread at import, not from the main thread (items 4, 6) | Benchmark: main-thread time per file. Equivalence test (8.3) |
+
+**Track C — new pipeline components.** Each MR adds one component with unit tests. A component is not used, or is used only behind a switch, until C6.
+
+| MR | Component | Tests |
+|---|---|---|
+| C1 | `GRaw.Processor.open_buffer` binding | Decoding from a buffer gives the same pixels as decoding from the file |
+| C2 | A reader that reads the file once in large blocks and computes the md5 while it reads | Its hash equals `md5_file`. Reads count once. Cancellation |
+| C3 | In-memory duplicate index | The results equal the `PhotoTable` duplicate queries on a test database (follow the `DatabaseTable` test) |
+| C4 | Pipeline primitives: bounded queue, byte-budget semaphore, reorder buffer | Pure logic tests: ordering, backpressure, cancellation, error propagation |
+| C5 | `PhotoAnalyzer`: buffer → `PhotoRow`, thumbnails and backing bytes | Golden-equivalence test against the current `prepare_for_import` output on test files: same dimensions, orientation, md5s, metadata fields |
+| C6 | A new `BatchImport` scheduler built from C1–C5, selected by a hidden setting or the environment variable `SHOTWELL_IMPORT_PIPELINE=v2`. The default stays v1 | The equivalence test in 8.3 |
+| C7 | Make v2 the default | Equivalence test, plus one release cycle of use |
+| C8 | Remove the v1 code | — |
+
+Phase 4 (deferred development) comes after C8, as a separate proposal.
+
+### 8.3 Equivalence test (the main aid for reviewers)
+
+The harness imports the same corpus into two fresh libraries, one with pipeline v1 and one with v2, and then compares them. Differences in IDs and timestamps are allowed. These must be identical:
+
+- the `PhotoTable` and `BackingPhotoTable` rows;
+- the library file tree, with the bytes of each file;
+- the thumbnails (compared with a small tolerance, or byte for byte if the encoding is deterministic);
+- the event and tag assignment;
+- the duplicate handling, for a second import of the same corpus and for a corpus that contains duplicates inside the batch.
+
+This test is what makes C6 and C7 safe to review. It shows that the new scheduler changes the order of work and the use of resources, but not the result.
+
+## 9. Behaviour to preserve
+
+- Duplicate detection semantics: the full md5, the thumbnail md5, and duplicates inside the same batch (`imported_full_md5_table`).
+- Pairing of RAW+JPEG files and the `CAMERA` developer choice.
+- Tombstone resurrection, and the import-roll and event assignment.
+- Thread safety: libraw is safe per instance. Check the exiv2/gexiv2 initialization under concurrent use, and the thread affinity of SQLite.
+- Memory: limit the bytes in flight. Raw buffers plus developed pixbufs (24 MP × 3 bytes ≈ 72 MB) add up quickly on N cores.
+- The serialized access to gPhoto cameras. The camera path must keep a read stage of 1 thread.
+
+## 10. Success criteria
+
+- Default developer, `sd-slow` mode: **efficiency ≥ 0.85** against `T_read`. Source bytes read about 1× the corpus. Zero full raw decodes.
+- `SHOTWELL` developer, `unthrottled` mode: **one full raw decode per file**, and CPU use close to N cores while decoding.
+- `sd-uhs2` mode: the import stays IO-bound, or CPU use is close to N cores.
+- The UI stays responsive during the import, with main-thread time per file inside the budget.
+- Every MR in section 8 is merged with its tests, and the equivalence test passes for v2.
+
+## 11. Open questions
+
+- What is the measured read speed of your SD reader? It sets the `sd-slow` cap.
+- How large are the embedded previews on the OM-1, D600 and SL1/SL2? Check with `exiv2 -pp`. If a preview is under 1024 px, that body takes the `SHOTWELL` path.
+- Will upstream accept the benchmark option (A1) and the harness (A2), or should they stay out of tree?
+- What test data does upstream accept for raw-specific unit tests?
+- Is the Canon body an SL1 or an SL2? Both write CR2, so the answer does not block anything.
+
+## 12. Camera import path (ImportPage and gPhoto)
+
+This is related to upstream issue [GNOME/shotwell#4934](https://gitlab.gnome.org/GNOME/shotwell/-/issues/4934), "Event Loop in Import Page is Quadratic in Time" (2021). Its report: with about 5000 photos on an SD card shown as a "mass storage camera", previews load more slowly the longer the loop runs. The time goes into `spin_event_loop`, and that time grows with each call.
+
+### 12.1 Current behaviour (from reading the code; not measured)
+
+1. **Preview pass, before the user clicks Import** (`ImportPage.load_previews_and_metadata`, [ImportPage.vala:1446](../src/camera/ImportPage.vala#L1446)). The pass runs on the **main thread** and handles one file at a time. For each file:
+   - `GPhoto.load_metadata` requests the EXIF data. If that fails, `get_fallback_metadata` parses the file on the card with exiv2.
+   - `GPhoto.load_preview` requests a preview. If that fails, it reads the metadata again, extracts the embedded preview, and decodes it to a pixbuf.
+   - For RAW+JPEG pairs, it also loads the metadata of the associated JPEG.
+   - `import_sources.add(...)`, then `spin_event_loop()` ([ui.vala:36](../src/util/ui.vala#L36)), which processes every pending event.
+
+   **Hypothesis (H4):** each add triggers view or collection work whose cost grows with the number of items already shown. That makes the pass O(n²).
+   **Hypothesis (H5):** for raws on a mass-storage card, the gPhoto EXIF and PREVIEW requests fail, so every file takes the fallback path. That means two or more exiv2 parses per file, read from the card.
+2. **Import** (`CameraImportJob.prepare`, [ImportPage.vala:555](../src/camera/ImportPage.vala#L555)). `GPhoto.save_image` copies each file from the camera into the library. It runs inside the single `PrepareFilesJob` feeder thread, so the copies are serial, and the hash of each file runs after its copy. After that, the import uses the same `BatchImport` pipeline as folder import, with `copy_to_library = false`. Phase 1, B6 and B7 therefore help this step. They do not change step 1.
+
+There is only **one copy**. `prepare()` asks `LibraryFiles.generate_unique_file` for the final path in the library, `save_image` writes the file directly to that path, and `prepare()` returns `copy_to_library = false`, so `BatchImport` does not copy the file again. The waste in this path is in the reads:
+
+- The card is probably read at least twice: once in the preview pass (the metadata and preview areas, or the whole file if the fallback reads it) and once by `save_image`.
+- After the copy, `PrepareFilesJob.prepare_file` reads the new library file again to compute its md5. That read usually comes from the page cache, but it runs one file after another, after each copy, on the same single feeder thread. At 250 MB/s this can add about 40% to the card time (2.4 GB hashed at about 600 MB/s is about 4 s, against 9.2 s of card time).
+- Before the import, duplicates are detected only by the preview md5 and EXIF data (`ImportPreview.is_already_imported`). A duplicate that this check misses is found only after it has been copied, by its full md5. The copy is then deleted (`on_import_job_failed`), so its copy time was wasted.
+
+### 12.2 Plan
+
+- **D0 — benchmark mode:** `--benchmark-camera-import DIR`. It opens DIR as a gPhoto mass-storage camera (port `disk:DIR`), runs the preview pass, selects all files, imports them, and exits. The JSON contains:
+  - the duration of the preview pass, and the time for each file against its index (the curve from #4934);
+  - the count of gPhoto requests and fallbacks;
+  - the existing import counters.
+
+  Use corpus sizes of about 100, 1000 and 5000 files to show how the time scales. The first task is to find out whether gPhoto's disk port works in the container without udev or gvfs.
+- **D1 — remove the quadratic cost:** add the previews to the view in batches, for example every 50–100 ms, instead of adding one and spinning the event loop after each file. Find the per-add cost with a profile, and fix it at its source if that is possible.
+- **D2 — move the preview pass to a worker thread:** run the gPhoto requests and the preview decodes in a worker. The main thread only adds batches of finished items. gPhoto access must stay serialized for each camera, so this is one worker for each camera, not a pool.
+- **Target for both paths:** each byte is read from the card once and written to the library once, and the md5 is computed while the data is copied (Phase 2), not by a second read afterwards.
+- **D3 — avoid reading the card twice:** for mass-storage cameras (the `disk:` port), consider importing through the folder-import path (`FileImportJob` on the mount point). The preview pass would then read only the metadata and preview areas, with exiv2. Check what behaviour this loses, for example camera-specific file naming, and the protection against deleting files from the camera.
+
+Each D item is its own MR, with the same rules as section 8.1. D1 is the fix for #4934, so it can be proposed upstream as soon as it is ready.

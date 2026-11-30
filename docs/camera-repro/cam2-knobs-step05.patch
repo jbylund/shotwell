@@ -1,0 +1,73 @@
+diff --git a/src/camera/DiscoveredCamera.vala b/src/camera/DiscoveredCamera.vala
+index 8e9dc738..6af11b03 100644
+--- a/src/camera/DiscoveredCamera.vala
++++ b/src/camera/DiscoveredCamera.vala
+@@ -230,7 +230,17 @@ public class DiscoveredCamera : Object {
+     // (or a card of large previews) does not fill the memory. When the limit is reached, the
+     // camera worker waits after a fetch until the pool has caught up.
+     private const int64 FETCH_BYTE_BUDGET = 64 * 1024 * 1024;
+-    private static ByteBudget fetch_budget = new ByteBudget(FETCH_BYTE_BUDGET);
++    private static ByteBudget fetch_budget = new ByteBudget(bench_budget_limit());
++
++    // BENCH-ONLY
++    private static int64 bench_budget_limit() {
++        string? v = Environment.get_variable("SHOTWELL_BENCH_BYTE_BUDGET");
++        return (v != null) ? int64.parse(v) : FETCH_BYTE_BUDGET;
++    }
++
++    public static int64 bench_budget_peak() {
++        return fetch_budget.peak;
++    }
+ 
+     public DiscoveredCamera(string name, string port, GPhoto.PortInfo port_info, GPhoto.CameraAbilities camera_abilities) throws GPhotoError {
+         this.port = port;
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index 2c016de6..0f16b80e 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -1017,6 +1017,13 @@ public class ImportPage : CheckerboardPage {
+         } catch (Error e) {
+             warning("bench report: %s", e.message);
+         }
++        try {
++            FileUtils.set_contents(path + ".budget", "peak=%s limit_env=%s look_ahead=%d\n".printf(
++                DiscoveredCamera.bench_budget_peak().to_string(),
++                Environment.get_variable("SHOTWELL_BENCH_BYTE_BUDGET") ?? "default", get_look_ahead()));
++        } catch (Error e) {
++            warning("bench budget: %s", e.message);
++        }
+         Posix._exit(0);   // not exit(): pool threads may still run exiv2 and exit() destroys its static tables
+     }
+ 
+@@ -1275,6 +1282,10 @@ public class ImportPage : CheckerboardPage {
+     private const int LOOK_AHEAD_MAX = 32;
+ 
+     private static int get_look_ahead() {
++        string? bench_la = Environment.get_variable("SHOTWELL_BENCH_LOOK_AHEAD");
++        if (bench_la != null)
++            return int.parse(bench_la);
++
+         return ((int) Workers.thread_per_cpu_minus_one() * 2).clamp(LOOK_AHEAD_MIN, LOOK_AHEAD_MAX);
+     }
+ 
+diff --git a/src/threads/ByteBudget.vala b/src/threads/ByteBudget.vala
+index 5de62ef8..64f70094 100644
+--- a/src/threads/ByteBudget.vala
++++ b/src/threads/ByteBudget.vala
+@@ -13,6 +13,7 @@ public class ByteBudget {
+     private Cond cond = Cond();
+     private int64 limit;
+     private int64 held = 0;
++    public int64 peak = 0;   // BENCH-ONLY
+ 
+     public ByteBudget(int64 limit) {
+         this.limit = limit;
+@@ -23,6 +24,8 @@ public class ByteBudget {
+         while (held > 0 && held + bytes > limit)
+             cond.wait(mutex);
+         held += bytes;
++        if (held > peak)
++            peak = held;
+         mutex.unlock();
+     }
+ 

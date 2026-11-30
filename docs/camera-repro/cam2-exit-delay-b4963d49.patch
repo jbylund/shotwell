@@ -1,0 +1,18 @@
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index 2a52144d..5b695ad9 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -1097,6 +1097,13 @@ public class ImportPage : CheckerboardPage {
+         } catch (Error e) {
+             warning("bench report: %s", e.message);
+         }
++        string? bench_delay = Environment.get_variable("SHOTWELL_BENCH_EXIT_DELAY_MS");
++        if (bench_delay != null) {
++            // let the jobs that are still in flight after a cancel finish and log what they log
++            Timeout.add_once(int.parse(bench_delay), () => { Posix._exit(0); });
++
++            return;
++        }
+         Posix._exit(0);   // not exit(): pool threads may still run exiv2 and exit() destroys its static tables
+     }
+ 
