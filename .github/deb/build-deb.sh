@@ -10,6 +10,7 @@
 #
 # Env: VERSION_SUFFIX (for example +composite.8449041e), ARCH (default: dpkg's).
 set -euo pipefail
+trap 'echo "build-deb.sh: line $LINENO failed: $BASH_COMMAND" >&2' ERR
 
 PREFIX=/opt/shotwell-fork
 SRC=${SRC:-/src}
