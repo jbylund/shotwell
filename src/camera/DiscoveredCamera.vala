@@ -220,6 +220,18 @@ public class DiscoveredCamera : Object {
     private Workers? workers = null;
     private Cancellable? cancellable = null;
 
+    // The camera worker is one thread, because a camera can only be used by one at a time. What is
+    // done with the bytes it fetches (parsing the EXIF data, decoding the preview) needs no camera,
+    // so it is done by these threads and does not hold up the next fetch.
+    private static Workers decode_workers = new Workers(Workers.thread_per_cpu_minus_one(), false);
+
+    // The camera worker can fetch faster than the pool can decode. The bytes that it has fetched and
+    // that are still waiting to be parsed or decoded are limited to this, so that a slow decode
+    // (or a card of large previews) does not fill the memory. When the limit is reached, the
+    // camera worker waits after a fetch until the pool has caught up.
+    private const int64 FETCH_BYTE_BUDGET = 64 * 1024 * 1024;
+    private static ByteBudget fetch_budget = new ByteBudget(FETCH_BYTE_BUDGET);
+
     public DiscoveredCamera(string name, string port, GPhoto.PortInfo port_info, GPhoto.CameraAbilities camera_abilities) throws GPhotoError {
         this.port = port;
         this.camera_name = name;
@@ -338,16 +350,34 @@ public class DiscoveredCamera : Object {
     private class CameraOpJob : BackgroundJob {
         private CameraOp op;
         private unowned SourceFunc source_func;
+        private GPhoto.Context? context;
 
-        public CameraOpJob(Object owner, Cancellable? cancellable, SourceFunc source_func,
-            CameraOp op) {
+        public CameraOpJob(Object owner, GPhoto.Context? context, Cancellable? cancellable,
+            SourceFunc source_func, CameraOp op) {
             base(owner, on_finished, cancellable, on_finished, null);
+            this.context = context;
             this.source_func = source_func;
             this.op = op;
         }
 
+        // Runs on the worker thread. The context is shared by all the ops of a camera and the
+        // camera worker runs one at a time, but several can be queued. So the cancel callback is
+        // set here, around the op, and not when the op is queued from the main thread, where it
+        // would change under the op that is running and be cleared by the end of the first one.
         public override void execute() {
+            Cancellable? cancellable = get_cancellable();
+            if (context == null || cancellable == null) {
+                op();
+
+                return;
+            }
+
+            // gphoto2 stores the delegate as an unowned void*, so it must outlive the op
+            GPhoto.ContextCancelFunc cancel_func = (ctx) => cancellable.is_cancelled() ?
+                GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK;
+            context.set_cancel_func(cancel_func);
             op();
+            context.set_cancel_func(null);
         }
 
         private static void on_finished(BackgroundJob job) {
@@ -355,33 +385,18 @@ public class DiscoveredCamera : Object {
         }
     }
 
-    // Strong reference to the installed cancel delegate; gphoto2 stores it as an unowned void*
-    private GPhoto.ContextCancelFunc? cancel_func = null;
-
     // Runs a blocking libgphoto2 call on the camera worker pool, then resumes the caller
     private async void run_op(CameraOp op, bool use_cancellable = true) {
         Cancellable? job_cancellable = use_cancellable ? this.cancellable : null;
-        if (job_cancellable != null) {
-            this.cancel_func = (ctx) => job_cancellable.is_cancelled() ?
-                GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK;
-            context.set_cancel_func(this.cancel_func);
-        }
-
-        workers.enqueue(new CameraOpJob(this, job_cancellable, run_op.callback, op));
+        workers.enqueue(new CameraOpJob(this, context, job_cancellable, run_op.callback, op));
         yield;
-
-        context.set_cancel_func(null);
-        this.cancel_func = null;
     }
 
-    private void throw_if_cancelled(Error? error) throws Error {
-        if (this.cancellable != null && this.cancellable.is_cancelled() && error == null) {
-            throw new IOError.CANCELLED("Camera operation cancelled by user");
-        }
-
-        if (error != null) {
-            throw error;
-        }
+    // Runs work on bytes that the camera worker has already fetched on the decode pool, then
+    // resumes the caller. It does not use the camera.
+    private async void run_decode(CameraOp op) {
+        decode_workers.enqueue(new CameraOpJob(this, null, this.cancellable, run_decode.callback, op));
+        yield;
     }
 
     public async GPhoto.Result init() {
@@ -449,6 +464,39 @@ public class DiscoveredCamera : Object {
         return append_path(basedir, folder);
     }
 
+    // How many requests for file information are queued on the camera worker ahead of the one that
+    // is being handled.
+    private const int INFO_LOOK_AHEAD = 32;
+
+    private class FileInfoLoad : Object {
+        public string filename;
+        public GPhoto.Result result = GPhoto.Result.OK;
+        public ulong size = 0;
+        public long mtime = 0;
+        public uint fields = 0;
+        public string? type = null;
+        public bool done = false;
+        public SourceFunc? waiter = null;
+
+        public FileInfoLoad(string filename) {
+            this.filename = filename;
+        }
+    }
+
+    private async void fetch_file_info(FileInfoLoad load, string fulldir) {
+        yield run_op(() => {
+            GPhoto.CameraFileInfo tmp;
+            load.result = gcamera.get_file_info(fulldir, load.filename, out tmp, this.context);
+            load.size = tmp.file.size;
+            load.mtime = tmp.file.mtime;
+            load.fields = tmp.file.fields;
+            load.type = (string) tmp.file.type;
+        });
+        load.done = true;
+        if (load.waiter != null)
+            Idle.add((owned) load.waiter);
+    }
+
     public async GPhoto.Result enumerate_files(int fsid, string dir, Gee.ArrayList<ImportSource> import_list) {
         string? fulldir = yield get_fulldir(fsid, dir);
         if (fulldir == null) {
@@ -479,30 +527,53 @@ public class DiscoveredCamera : Object {
         }
         files.sort();
 
-        for (int ctr = 0; ctr < files.count(); ctr++) {
+        // The camera worker handles one request at a time, and each one is handed back to the main
+        // thread before the next is asked for. So the requests for the next files are queued ahead.
+        int file_count = files.count();
+        var infos = new Gee.ArrayQueue<FileInfoLoad>();
+        int next_info = 0;
+        GPhoto.Result name_result = GPhoto.Result.OK;
+        while (true) {
             if (is_cancelled())
                 return GPhoto.Result.OK;
-            string filename;
-            result = files.get_name(ctr, out filename);
-            if (result != GPhoto.Result.OK) {
-                warning("Unable to get the name of file %d in %s: %s", ctr, fulldir,
-                    result.to_full_string());
-                
-                return result;
+
+            while (name_result == GPhoto.Result.OK && infos.size < INFO_LOOK_AHEAD && next_info < file_count) {
+                string queued_name;
+                name_result = files.get_name(next_info, out queued_name);
+                if (name_result != GPhoto.Result.OK) {
+                    warning("Unable to get the name of file %d in %s: %s", next_info, fulldir,
+                        name_result.to_full_string());
+
+                    break;
+                }
+                next_info++;
+
+                var queued = new FileInfoLoad(queued_name);
+                infos.offer(queued);
+                fetch_file_info.begin(queued, fulldir);
             }
 
-            ulong size = 0;
-            long mtime = 0;
-            uint fields = 0;
-            string type = null;
-            yield run_op(() => {
-                GPhoto.CameraFileInfo tmp;
-                result = gcamera.get_file_info(fulldir, filename, out tmp, this.context);
-                size = tmp.file.size;
-                mtime = tmp.file.mtime;
-                fields = tmp.file.fields;
-                type = (string) tmp.file.type;
-            });
+            if (infos.is_empty) {
+                // out of files, or the name of the next one could not be read
+                if (name_result != GPhoto.Result.OK)
+                    return name_result;
+
+                break;
+            }
+
+            var head = infos.peek();
+            if (!head.done) {
+                head.waiter = enumerate_files.callback;
+                yield;
+            }
+            infos.poll();
+
+            string filename = head.filename;
+            ulong size = head.size;
+            long mtime = head.mtime;
+            uint fields = head.fields;
+            string type = head.type;
+            result = head.result;
             if (result != GPhoto.Result.OK) {
                 warning("Skipping import of %s/%s: name too long", fulldir, filename);
                 continue;
@@ -634,76 +705,171 @@ public class DiscoveredCamera : Object {
         return result;
     }
 
-    public async PhotoMetadata load_metadata(string fulldir, string filename) throws Error {
-        PhotoMetadata metadata = null;
-        Error? error = null;
-        yield run_op(() => {
-            try {
-                Bytes? camera_raw = null;
-                try {
-                    camera_raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir,
-                        filename, GPhoto.CameraFileType.EXIF);
-                } catch (Error e) {
-                    metadata = GPhoto.get_fallback_metadata(gcamera, this.context, fulldir,
-                        filename);
-                    return;
-                }
-
-                if (camera_raw == null || camera_raw.length == 0) {
-                    metadata = null;
-                    return;
-                }
-
-                PhotoMetadata loaded = new PhotoMetadata();
-                loaded.read_from_app1_segment(camera_raw);
-                metadata = loaded;
-            } catch (Error e) {
-                error = e;
-            }
-        });
-        throw_if_cancelled(error);
-
-        return metadata;
+    // What the preview pass needs from the camera for one item. Each part has its own error, so
+    // that one part failing does not hide the others (and the caller can warn about each).
+    public class LoadedItem : Object {
+        public PhotoMetadata? metadata = null;
+        public Error? metadata_error = null;
+        public Gdk.Pixbuf? preview = null;
+        public string? preview_md5 = null;
+        public Error? preview_error = null;
+        public PhotoMetadata? associated_metadata = null;
+        public Error? associated_error = null;
     }
 
-    public async Gdk.Pixbuf load_preview(string fulldir, string filename, out string md5) throws Error {
-        Gdk.Pixbuf preview = null;
-        string checksum = null;
-        Error? error = null;
-        yield run_op(() => {
+    // Runs on the camera worker. Fetches the EXIF data of a file. Gives the raw bytes (to be parsed
+    // by parse_exif() on another thread), or, when the camera can not give them, the metadata
+    // that was read from the file itself.
+    private void fetch_exif(string fulldir, string filename, out Bytes? raw, out PhotoMetadata? metadata,
+        out Error? error) {
+        raw = null;
+        metadata = null;
+        error = null;
+        try {
             try {
-                Bytes? raw = null;
-
-                try {
-                    raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
-                        GPhoto.CameraFileType.PREVIEW);
-                } catch (Error e) {
-                    PhotoMetadata metadata = GPhoto.get_fallback_metadata(gcamera, this.context,
-                        fulldir, filename);
-                    if (metadata == null)
-                        return;
-                    if (metadata.get_preview_count() == 0)
-                        return;
-
-                    // Get the smallest preview from meta-data
-                    var fallback = metadata.get_preview(metadata.get_preview_count() - 1);
-                    raw = fallback.flatten();
-                }
-
-                checksum = Checksum.compute_for_bytes(ChecksumType.MD5, raw);
-
-                MemoryInputStream mins = new MemoryInputStream.from_bytes(raw);
-
-                preview = new Gdk.Pixbuf.from_stream_at_scale(mins, ImportPreview.MAX_SCALE,
-                    ImportPreview.MAX_SCALE, true, null);
+                raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
+                    GPhoto.CameraFileType.EXIF);
             } catch (Error e) {
-                error = e;
-            }
-        });
-        throw_if_cancelled(error);
-        md5 = checksum;
+                raw = null;
+                metadata = GPhoto.get_fallback_metadata(gcamera, this.context, fulldir, filename);
 
-        return preview;
+                return;
+            }
+
+            if (raw != null && raw.length == 0)
+                raw = null;
+        } catch (Error e) {
+            raw = null;
+            error = e;
+        }
+    }
+
+    // Runs on the camera worker. Fetches the bytes of the preview of a file, or nothing if there is
+    // none.
+    private void fetch_preview(string fulldir, string filename, out Bytes? raw, out Error? error) {
+        raw = null;
+        error = null;
+        try {
+            try {
+                raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
+                    GPhoto.CameraFileType.PREVIEW);
+            } catch (Error e) {
+                PhotoMetadata metadata = GPhoto.get_fallback_metadata(gcamera, this.context,
+                    fulldir, filename);
+                if (metadata == null)
+                    return;
+                if (metadata.get_preview_count() == 0)
+                    return;
+
+                // Get the smallest preview from meta-data
+                var fallback = metadata.get_preview(metadata.get_preview_count() - 1);
+                raw = fallback.flatten();
+            }
+        } catch (Error e) {
+            raw = null;
+            error = e;
+        }
+    }
+
+    private static PhotoMetadata? parse_exif(Bytes raw, ref Error? error) {
+        try {
+            PhotoMetadata loaded = new PhotoMetadata();
+            loaded.read_from_app1_segment(raw);
+
+            return loaded;
+        } catch (Error e) {
+            error = e;
+
+            return null;
+        }
+    }
+
+    // Hashes and decodes a preview.
+    private static Gdk.Pixbuf? decode_preview(Bytes raw, out string? checksum, ref Error? error) {
+        checksum = null;
+        try {
+            checksum = Checksum.compute_for_bytes(ChecksumType.MD5, raw);
+
+            MemoryInputStream mins = new MemoryInputStream.from_bytes(raw);
+
+            return new Gdk.Pixbuf.from_stream_at_scale(mins, ImportPreview.MAX_SCALE,
+                ImportPreview.MAX_SCALE, true, null);
+        } catch (Error e) {
+            error = e;
+
+            return null;
+        }
+    }
+
+    // Reads the metadata and the preview of one item (and the metadata of the JPEG that goes with
+    // it, if there is one) with one job on the camera worker and one on the decode threads. The
+    // camera worker is the scarce resource, and every job costs a hand-off to the main thread.
+    //
+    // preview_* is the file that has the preview: the associated JPEG of a RAW file, if there is
+    // one. Pass null as the metadata file of a video, which has no EXIF data to read.
+    public async LoadedItem load_item(string? fulldir, string? filename, string preview_fulldir,
+        string preview_filename, string? associated_fulldir, string? associated_filename) {
+        var item = new LoadedItem();
+        Bytes? exif_raw = null;
+        Bytes? preview_raw = null;
+        Bytes? associated_raw = null;
+        int64 reserved = 0;
+
+        yield run_op(() => {
+            if (fulldir != null) {
+                fetch_exif(fulldir, filename, out exif_raw, out item.metadata, out item.metadata_error);
+            }
+
+            fetch_preview(preview_fulldir, preview_filename, out preview_raw, out item.preview_error);
+
+            if (associated_fulldir != null) {
+                fetch_exif(associated_fulldir, associated_filename, out associated_raw,
+                    out item.associated_metadata, out item.associated_error);
+            }
+
+            // The bytes are given back to the budget below, when they have been parsed. It is
+            // asked for once, for all of them: waiting for the budget while holding some of it
+            // would never end if nothing else is in flight.
+            if (exif_raw != null)
+                reserved += exif_raw.length;
+            if (preview_raw != null)
+                reserved += preview_raw.length;
+            if (associated_raw != null)
+                reserved += associated_raw.length;
+            if (reserved > 0)
+                fetch_budget.acquire(reserved);
+        });
+
+        if (exif_raw != null || preview_raw != null || associated_raw != null) {
+            // parsed and decoded off the camera thread
+            Bytes? exif = exif_raw;
+            Bytes? preview = preview_raw;
+            Bytes? associated = associated_raw;
+            yield run_decode(() => {
+                if (exif != null)
+                    item.metadata = parse_exif(exif, ref item.metadata_error);
+                if (preview != null) {
+                    string? checksum;
+                    item.preview = decode_preview(preview, out checksum, ref item.preview_error);
+                    item.preview_md5 = checksum;
+                }
+                if (associated != null)
+                    item.associated_metadata = parse_exif(associated, ref item.associated_error);
+            });
+        }
+        fetch_budget.release(reserved);
+
+        // As for any other job: when the refresh was cancelled the result can not be trusted.
+        if (is_cancelled()) {
+            if (fulldir != null && item.metadata_error == null)
+                item.metadata_error = new IOError.CANCELLED("Camera operation cancelled by user");
+            if (item.preview_error == null)
+                item.preview_error = new IOError.CANCELLED("Camera operation cancelled by user");
+            if (associated_fulldir != null && item.associated_error == null)
+                item.associated_error = new IOError.CANCELLED("Camera operation cancelled by user");
+        }
+
+        return item;
     }
 
     public async GPhoto.Result shutdown() {
