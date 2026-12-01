@@ -45,7 +45,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
     private Gee.EqualDataFunc<G> equal_func;
     
     public TieredList(owned Gee.EqualDataFunc<G>? equal_func = null) {
-        this.with_width_bits(4, (owned) equal_func);
+        this.with_width_bits(7, (owned) equal_func);
     }
     
     // The tree holds up to 2^(3 * width_bits) items before it grows.  A small width is for tests
