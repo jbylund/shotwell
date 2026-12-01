@@ -7,7 +7,7 @@
 #
 #   equiv.py RUN_A RUN_B          (inside the shotwell-bench image, work volume at /work)
 #
-# Compared: the PhotoTable and BackingPhotoTable rows (without ids, import ids and creation
+# Compared: the tombstones, the PhotoTable and BackingPhotoTable rows (without ids, import ids and creation
 # times), the developments of each photo, the events and their members, the tags, the bytes of
 # every file in the library and the bytes of every thumbnail.
 #
@@ -223,6 +223,12 @@ def main():
                 members[0], ea[members]["primary"], eb[members]["primary"]))
 
     diff_maps("tag", norm_tags(A), norm_tags(B), report)
+
+    # the files the library has decided not to import again (duplicates found by the monitor, files the user trashed)
+    def tombstones(run):
+        return {run.rel(t["filepath"]): {k: v for k, v in t.items() if k not in ("id", "filepath", "time_created")}
+                for t in run.rows("TombstoneTable")}
+    diff_maps("tombstone", tombstones(A), tombstones(B), report)
 
     la, lb = tree(A.lib), tree(B.lib)
     diff_maps("library file", la, lb, report)
