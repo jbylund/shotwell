@@ -23,7 +23,7 @@ Written at the end of a session that worked through `import-v2-goal.md`. Branch 
 | RAW `raw600` | 111 | **137** (130 to 137) | 150 | 190 | the DNG development (about 40% of the worker CPU) and the copy: the workers are busy 89% of the time; 24 to 36 workers give 130 to 137 |
 | RAW+JPEG `rawjpeg600` | 88 | **483** (432 to 497) | 250 | 400 | the camera JPEG decode; the main thread no longer regenerates thumbnails (it did, for 55 of the 273 pairs, 4.5 s of the 5.3 s) |
 
-The floor tool of the goal (step 6) was not built; a copy-only test (`cp` with 4 and 16 jobs from an evicted cache: 263 to 1,097 RAW files/s, 392 to 413 pair files/s, 1,612 to 3,813 JPEG files/s) says the copy is not what limits any of them in this VM.
+The floor tool (step 6), `docs/import-measurements/floorbench.c full`: read each file once and hash it, copy it into a folder, decode its embedded preview at the DCT scale of the first thumbnail, and develop (libraw demosaic with the settings of `configure_for_rgb_display(false)`, a quality 90 JPEG) the files whose largest preview is under 1,024 px, which is the rule of `Photo.MIN_EMBEDDED_SIZE`, on N threads from an evicted cache. For `raw600`: **138 files/s at 18 threads, 176 at 27, 150 at 36** (one run each, the machine busy). The import's 137 is 78% of the best of these and equal to the 18 thread one, so the RAW target of 150 is the floor and the stretch of 190 is above it: **the stretch is replaced by the floor, about 176**. The floor of the pair and of the JPEG case was not extended; the JPEG one stays at 767 (`floorbench jpg`). A copy-only test (`cp` with 4 and 16 jobs from an evicted cache: 263 to 1,097 RAW files/s, 392 to 413 pair files/s, 1,612 to 3,813 JPEG files/s) says the copy is not what limits any of them in this VM.
 
 ### P8: the cost of a file against the size of the library (3,000 files, 357×233 JPEGs with other sizes, monitor on)
 
@@ -55,7 +55,7 @@ The cost per file grows by **16%** from 0 to 100,000 photos in v2 (the main thre
 
 ## What is not done
 
-The +300 gate; the floor tool; P8 and P12; the main thread of P10 (`import_ready()` is per photo, not a transaction of a batch; the main thread is 76% to 88% busy at 1,400 to 1,650 files/s for small files, and that is what bounds the small file case); P15 (the known-file filter by size and mtime: `ImportIndex` filters by contents, after the read); sharing of the monitor's auto-import with `ImportIndex`; a duplicate in the trash (no test); the camera and HEIC/WebP/AVIF decoding in the benchmark image; design section 5 and 9 to 12 (out of date).
+The +300 gate; the floor tool for the pair case; P8 and P12; the main thread of P10 (`import_ready()` is per photo, not a transaction of a batch; the main thread is 76% to 88% busy at 1,400 to 1,650 files/s for small files, and that is what bounds the small file case); P15 (the known-file filter by size and mtime: `ImportIndex` filters by contents, after the read); sharing of the monitor's auto-import with `ImportIndex`; a duplicate in the trash (no test); the camera and HEIC/WebP/AVIF decoding in the benchmark image; design section 5 and 9 to 12 (out of date).
 
 ## Commits of `joe/import-v2`
 

@@ -9,7 +9,10 @@
 #include <unistd.h>
 #include <stdatomic.h>
 #include <time.h>
-static char **files; static int nfiles; static atomic_int next_i; static int is_raw;
+#include <string.h>
+#include <strings.h>
+#include <stdio.h>
+static char **files; static int nfiles; static atomic_int next_i; static int is_raw, full_raw; static const char *outdir;
 static atomic_long bytes_read, decoded;
 static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
 static void *worker(void *arg){
@@ -23,10 +26,28 @@ static void *worker(void *arg){
     while((n=read(fd,buf,1<<20))>0){ XXH3_128bits_update(st,buf,n); total+=n; }
     XXH128_hash_t h = XXH3_128bits_digest(st); (void)h; XXH3_freeState(st); close(fd);
     atomic_fetch_add(&bytes_read,total);
+    if(full_raw){ // the copy into the library: written once from the bytes read again (a second pass over the page cache is the cost of not keeping them)
+      char dst[4096]; snprintf(dst,sizeof dst,"%s/%d.raw",outdir,i);
+      int in = open(files[i],O_RDONLY), out = open(dst,O_WRONLY|O_CREAT|O_TRUNC,0644);
+      if(in>=0&&out>=0){ ssize_t m; while((m=read(in,buf,1<<20))>0){ if(write(out,buf,m)!=m) break; } }
+      if(in>=0) close(in); if(out>=0) close(out);
+    }
     int w,hh,r; GBytes *px = NULL;
     if(!is_raw){ px = shotwell_jpeg_decode_scaled(files[i],512,341,&w,&hh,&r); }
     else {
       libraw_data_t *lr = libraw_init(0);
+      if(full_raw && libraw_open_file(lr,files[i])==0 && libraw_unpack_thumb(lr)==0 && lr->thumbnail.twidth < 1024 && lr->thumbnail.theight < 1024){
+        // the largest embedded preview is smaller than 1024 px (Photo.MIN_EMBEDDED_SIZE): the Shotwell developer makes the development, at
+        // import time: demosaic and a quality 90 JPEG, with the settings of GRaw.Processor.configure_for_rgb_display(false)
+        libraw_close(lr); lr = libraw_init(0);
+        lr->params.output_bps = 8; lr->params.user_qual = 2; lr->params.use_camera_wb = 1; lr->params.use_auto_wb = 1;
+        lr->params.no_auto_bright = 1; lr->params.output_color = 1; lr->params.bright = 1.0f; lr->params.gamm[0] = 1/2.4; lr->params.gamm[1] = 12.92;
+        if(libraw_open_file(lr,files[i])==0 && libraw_unpack(lr)==0 && libraw_dcraw_process(lr)==0){
+          int err=0; libraw_processed_image_t *m = libraw_dcraw_make_mem_image(lr,&err);
+          if(m){ GBytes *j = shotwell_jpeg_encode(m->data,m->width,m->height,m->width*3,90); if(j) g_bytes_unref(j); libraw_dcraw_clear_mem(m); }
+        }
+      }
+      libraw_close(lr); lr = libraw_init(0);
       if(libraw_open_file(lr,files[i])==0 && libraw_unpack_thumb(lr)==0){
         int err=0; libraw_processed_image_t *t = libraw_dcraw_make_mem_thumb(lr,&err);
         if(t){ px = shotwell_jpeg_decode_scaled_mem(t->data,t->data_size,512,341,&w,&hh,&r); libraw_dcraw_clear_mem(t); }
@@ -39,7 +60,7 @@ static void *worker(void *arg){
 }
 int main(int argc,char **argv){
   // floorbench KIND THREADS EVICT LISTFILE
-  is_raw = argv[1][0]=='r'; int threads = atoi(argv[2]); int evict = atoi(argv[3]);
+  is_raw = argv[1][0]=='r'; full_raw = argv[1][0]=='f'; if(full_raw){ is_raw = 1; outdir = getenv("FLOOR_COPY_DIR"); } int threads = atoi(argv[2]); int evict = atoi(argv[3]);
   FILE *f = fopen(argv[4],"r"); files = malloc(sizeof(char*)*200000); char line[4096];
   while(fgets(line,sizeof line,f)){ line[strcspn(line,"\n")]=0; files[nfiles++]=strdup(line); }
   if(evict){ for(int i=0;i<nfiles;i++){ int fd=open(files[i],O_RDONLY); if(fd>=0){ posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED); close(fd);} } }
@@ -47,5 +68,5 @@ int main(int argc,char **argv){
   for(int i=0;i<threads;i++) pthread_create(&th[i],NULL,worker,NULL);
   for(int i=0;i<threads;i++) pthread_join(th[i],NULL);
   double dt=now()-t0;
-  printf("%s, %2d threads, %s cache: %d files in %.2f s = %5.0f files/s, %.2f GB/s read, %ld decoded\n", is_raw?"RAW ":"JPEG", threads, evict?"cold":"warm", nfiles, dt, nfiles/dt, bytes_read/1e9/dt, (long)decoded);
+  printf("%s, %2d threads, %s cache: %d files in %.2f s = %5.0f files/s, %.2f GB/s read, %ld decoded\n", full_raw?"RAW+copy+DNG development":(is_raw?"RAW ":"JPEG"), threads, evict?"cold":"warm", nfiles, dt, nfiles/dt, bytes_read/1e9/dt, (long)decoded);
   return 0; }
