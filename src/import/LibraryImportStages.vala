@@ -81,6 +81,7 @@ public class ReadyForImport {
         row = analysis.row;
         keywords = analysis.keywords;
         hierarchical_keywords = analysis.hierarchical_keywords;
+        raw_development = analysis.raw_development;
         encoded = analysis.thumbnails;
         preview = analysis.get_preview();
     }
@@ -422,8 +423,10 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             return analysis;
         }
         
-        if (!request.is_video && request.associated == null && format == PhotoFileFormat.JFIF) {
-            PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id);
+        if (!request.is_video && request.associated == null
+            && (format == PhotoFileFormat.JFIF || format == PhotoFileFormat.RAW)) {
+            PhotoAnalysis photo = (format == PhotoFileFormat.RAW) ? RawAnalyzer.analyze(facts, import_id)
+                : PhotoAnalyzer.analyze(facts, import_id);
             if (photo.result != ImportResult.SUCCESS) {
                 analysis.result = photo.result;
                 
@@ -452,6 +455,12 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             analysis.photo.row.master.filepath = final_file.get_path();
             // the row has the modification time of the file in the library, whatever the copy gave it
             analysis.photo.row.master.timestamp = query_file_modified(final_file);
+            
+            // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the
+            // main thread (the default developer decides what is made)
+            if (analysis.photo.row.master.file_format == PhotoFileFormat.RAW)
+                analysis.photo.raw_development = Photo.prepare_raw_development_for_import(final_file, false,
+                    default_raw_developer, analysis.photo.metadata, facts.contents);
             
             return;
         }

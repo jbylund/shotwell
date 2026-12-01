@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 
 IGNORE_PHOTO = {"id", "import_id", "time_created", "event_id", "editable_id", "timestamp",
@@ -137,7 +138,31 @@ def thumbs(run):
             name = f.split(".")[0]
             key = os.path.relpath(d, tdir) + "/" + (photo_file(run, name) if name.startswith("thumb") else name)
             out[key] = sha(os.path.join(d, f))
+            PATHS[(run.path, key)] = os.path.join(d, f)
     return out
+
+
+PATHS = {}
+
+
+# THUMBNAIL_TOLERANCE=N: a thumbnail is the same if it has the size of the other and differs from it by at most
+# N of 255 on average (a JPEG that is made by another way of scaling is not the same bytes, and is the same picture)
+def close_thumbnails(A, B, tha, thb, report):
+    tolerance = float(os.environ["THUMBNAIL_TOLERANCE"])
+    subprocess.check_call(["gcc", "-O2", "-w", "-o", "/tmp/thumbdiff", os.path.join(os.path.dirname(__file__), "thumbdiff.c"),
+                           "-ljpeg", "-lm"])
+    worst = 0.0
+    for key in sorted(set(tha) | set(thb)):
+        if key not in tha or key not in thb:
+            report.append("thumbnail %s: only in %s" % (key, "A" if key in tha else "B"))
+        elif tha[key] != thb[key]:
+            out = subprocess.run(["/tmp/thumbdiff", PATHS[(A.path, key)], PATHS[(B.path, key)]],
+                                 capture_output=True, text=True).stdout.split()
+            if len(out) != 6 or float(out[4]) > tolerance:
+                report.append("thumbnail %s: %s" % (key, " ".join(out) or "unreadable"))
+            else:
+                worst = max(worst, float(out[4]))
+    print("thumbnails: the same picture to %.2f of 255 at most" % worst, file=sys.stderr)
 
 
 def check_timestamps(run, label, report):
@@ -191,7 +216,10 @@ def main():
     la, lb = tree(A.lib), tree(B.lib)
     diff_maps("library file", la, lb, report)
     tha, thb = thumbs(A), thumbs(B)
-    diff_maps("thumbnail", tha, thb, report)
+    if os.environ.get("THUMBNAIL_TOLERANCE"):
+        close_thumbnails(A, B, tha, thb, report)
+    else:
+        diff_maps("thumbnail", tha, thb, report)
 
     check_timestamps(A, "A", report)
     check_timestamps(B, "B", report)

@@ -1187,6 +1187,9 @@ public class BatchImport : Object {
     
     // What was written for a file that is not imported after all
     private void discard_written(ImportRequest request, ImportAnalysis analysis) {
+        if (analysis.photo != null && analysis.photo.raw_development != null)
+            analysis.photo.raw_development.delete_if_unused();
+        
         if (analysis.ready != null) {
             analysis.ready.abort();
         } else if (analysis.final_file != null && !analysis.final_file.equal(request.file)) {

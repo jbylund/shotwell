@@ -19,6 +19,9 @@ public class PhotoAnalysis {
     // The thumbnails of the photo, LARGE then BIG then MEDIUM (ThumbnailCache.Size); null when the photo is
     // not one that PhotoAnalyzer reads itself (see `reads_bytes`)
     public EncodedThumbnail[]? thumbnails = null;
+    // The development of a RAW file that the writer made (null for any other photo, and when the developer is
+    // the camera's)
+    public PreparedRawDevelopment? raw_development = null;
     // False for a photo whose format, or whose thumbnails, PhotoAnalyzer does not make from the bytes: the
     // writer then makes the row and the thumbnails from the file it has written, as the old import did
     public bool reads_bytes = false;
@@ -54,6 +57,63 @@ public class PhotoAnalyzer {
         }
     }
 
+    // Fills the row, the keywords and the metadata of the analysis of a photo of any format from what the bytes
+    // tell. `dim` is the size of the image in the file: the dimensions of the metadata are not to be trusted,
+    // they can lie or not be present.
+    public static void describe(PhotoAnalysis analysis, FileFacts facts, ImportID import_id,
+        PhotoMetadata? metadata, Dimensions dim, PhotoFileFormat format) {
+        Orientation orientation = Orientation.TOP_LEFT;
+        DateTime? exposure_time = null;
+        string title = "";
+        GpsCoords gps_coords = GpsCoords();
+        string comment = "";
+        Rating rating = Rating.UNRATED;
+        string? thumbnail_xxh3 = null;
+
+        if (metadata != null) {
+            MetadataDateTime? date_time = metadata.get_exposure_date_time();
+            if (date_time != null)
+                exposure_time = date_time.get_timestamp();
+
+            orientation = metadata.get_orientation();
+            title = metadata.get_title();
+            gps_coords = metadata.get_gps_coords();
+            comment = metadata.get_comment();
+            analysis.keywords = metadata.get_keywords();
+            if (metadata.has_hierarchical_keywords())
+                analysis.hierarchical_keywords = metadata.get_hierarchical_keywords();
+            rating = metadata.get_rating();
+            thumbnail_xxh3 = metadata.thumbnail_hashes(false).xxh3;
+        }
+
+        DateTime timestamp = coarsify_date_time(new DateTime.from_unix_local(facts.mtime));
+        PhotoRow row = analysis.row;
+        row.photo_id = PhotoID();
+        row.master.dim = dim;
+        row.master.filesize = facts.size;
+        row.master.timestamp = timestamp;
+        row.exposure_time = exposure_time;
+        row.orientation = orientation;
+        row.master.original_orientation = orientation;
+        row.import_id = import_id;
+        row.event_id = EventID();
+        row.transformations = null;
+        row.md5 = null;
+        row.thumbnail_md5 = null;
+        row.exif_md5 = null;
+        row.xxh3 = facts.hashes.xxh3;
+        row.thumbnail_xxh3 = thumbnail_xxh3;
+        row.time_created = 0;
+        row.flags = 0;
+        row.master.file_format = format;
+        row.title = title;
+        row.gps_coords = gps_coords;
+        row.comment = comment;
+        row.rating = rating;
+
+        analysis.metadata = metadata;
+    }
+
     // Never throws: a file that is not a photo is a PhotoAnalysis with the result the old import gave it.
     //
     // NOTE: This method is thread-safe.
@@ -79,32 +139,11 @@ public class PhotoAnalyzer {
             metadata = null;
         }
 
-        Orientation orientation = Orientation.TOP_LEFT;
-        DateTime? exposure_time = null;
-        string title = "";
-        GpsCoords gps_coords = GpsCoords();
-        string comment = "";
-        Rating rating = Rating.UNRATED;
-        string? thumbnail_xxh3 = null;
-
-        if (metadata != null) {
-            MetadataDateTime? date_time = metadata.get_exposure_date_time();
-            if (date_time != null)
-                exposure_time = date_time.get_timestamp();
-
-            orientation = metadata.get_orientation();
-            title = metadata.get_title();
-            gps_coords = metadata.get_gps_coords();
-            comment = metadata.get_comment();
-            analysis.keywords = metadata.get_keywords();
-            if (metadata.has_hierarchical_keywords())
-                analysis.hierarchical_keywords = metadata.get_hierarchical_keywords();
-            rating = metadata.get_rating();
-            thumbnail_xxh3 = metadata.thumbnail_hashes(false).xxh3;
-        }
+        describe(analysis, facts, import_id, metadata, Dimensions(width, height), PhotoFileFormat.JFIF);
 
         try {
-            JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) orientation);
+            JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes,
+                (int) analysis.row.orientation);
             analysis.thumbnails = jpeg.thumbnails;
             analysis.reads_bytes = true;
         } catch (Error err) {
@@ -113,35 +152,6 @@ public class PhotoAnalyzer {
             debug("Not reading %s from its bytes: %s", facts.path, err.message);
             analysis.reads_bytes = false;
         }
-
-        // photo information is stored in the database as it is in the file: don't trust the dimensions of the
-        // metadata, they can lie or not be present
-        DateTime timestamp = coarsify_date_time(new DateTime.from_unix_local(facts.mtime));
-        PhotoRow row = analysis.row;
-        row.photo_id = PhotoID();
-        row.master.dim = Dimensions(width, height);
-        row.master.filesize = facts.size;
-        row.master.timestamp = timestamp;
-        row.exposure_time = exposure_time;
-        row.orientation = orientation;
-        row.master.original_orientation = orientation;
-        row.import_id = import_id;
-        row.event_id = EventID();
-        row.transformations = null;
-        row.md5 = null;
-        row.thumbnail_md5 = null;
-        row.exif_md5 = null;
-        row.xxh3 = facts.hashes.xxh3;
-        row.thumbnail_xxh3 = thumbnail_xxh3;
-        row.time_created = 0;
-        row.flags = 0;
-        row.master.file_format = PhotoFileFormat.JFIF;
-        row.title = title;
-        row.gps_coords = gps_coords;
-        row.comment = comment;
-        row.rating = rating;
-
-        analysis.metadata = metadata;
 
         return analysis;
     }

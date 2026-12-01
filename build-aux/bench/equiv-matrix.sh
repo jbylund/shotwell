@@ -12,6 +12,8 @@
 # new one with BUILD.
 #
 # A CASE is SET or SET:NAME=VALUE,NAME=VALUE (variables of the run); without any, the cases below are run.
+# THUMBNAIL_TOLERANCE=N in the environment: thumbnails that are not the same bytes are the same if they differ by at most
+# N of 255 on average (for the sets of RAW files, whose thumbnails come from the embedded JPEG another way).
 # Prints one line for each case and exits with 1 if any of them differs.
 set -uo pipefail
 
@@ -66,7 +68,7 @@ sys.exit(0 if same else 1)
 PY
 )"
     report_code=$?
-    result="$(docker run --rm -v "$work_volume:/work" -v "$here:/bench:ro" "$image" python3 -I /bench/equiv.py "$old" "$new" 2>&1)"
+    result="$(docker run --rm -e THUMBNAIL_TOLERANCE="${THUMBNAIL_TOLERANCE:-}" -v "$work_volume:/work" -v "$here:/bench:ro" "$image" python3 -I /bench/equiv.py "$old" "$new" 2>&1)"
     code=$?
     [ $report_code -ne 0 ] && code=1
     echo "$entry: $( [ $code -eq 0 ] && echo SAME || echo DIFFERENT ) | $report | $(echo "$result" | tail -1)"
