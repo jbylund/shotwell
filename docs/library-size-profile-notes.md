@@ -89,3 +89,21 @@ Each of the 1,017 samples of the main thread in the import window is put in one 
 So the sorted list is 13.6% of the main thread, and about two thirds of all the reference counting (71 of 107 samples) is under it; the reference counting outside it is 3.5%. At 500,000 photos (830 samples): sorted list 15.2%, reference counting under it 9.9%, outside it 8.6% (a small sample, so plus or minus 3 points). The main thread is the limit (2.24 s of callbacks for an import of 2.3 s), so what the sorted list costs is about what it costs in files per second.
 
 `TieredList` (`joe/sorted-list/tiered-vector`, draft PR #62; not used by `SortedList` yet) moves items as raw pointers and inserts at random in 2.1 microseconds at 1,000,000 items against 76 for `Gee.ArrayList`, so it removes the rewrite (the reference counting under the sorted list, 7.0%) and the memory moves; it does not remove the comparisons (log n per item) or the reference counting outside the sorted list. **Estimate, not measured:** 7% to 13% of the main thread, so about 8% to 15% more files per second at 1,000,000 photos, and almost nothing at 100,000.
+
+## The sorted list on a tiered list (2026-12-01)
+
+Builds: `v2sb` is the control (`joe/import-v2`, the sidebar change, the sorted list on `Gee.ArrayList`). `v2tl` has `TieredList` as the store of `SortedList` (`joe/import-v2-tiered`; leaves of 16 items at first, three tiers; `add_sorted_batch` places the sorted batch with `insert_many`). `v2hy` keeps the array up to 32,768 items and switches to a tiered list above (`joe/import-v2-hybrid`). `v2tl7` is `v2tl` with leaves of 128 items from the start (`joe/import-v2-tiered7`). Seeded libraries, 3,000 small JPEGs, monitor on, medians of 3 interleaved runs, files per second:
+
+| Photos | Control | Tiered (16) | Hybrid | Tiered (128) |
+|---:|---:|---:|---:|---:|
+| 0 | 1,733 to 1,749 | 1,650 to 1,664 | 1,716 | 1,609 |
+| 100,000 | 1,598 | 1,594 | 1,588 | not run |
+| 500,000 | 1,422 | 1,521 | not run | not run |
+| 1,000,000 | 1,325 to 1,340 | 1,445 to 1,470 | 1,420 | 1,541 |
+
+(Where two values are given they are from two sets of runs.) From 0 to 1,000,000 photos the control loses 23% and the tiered list with 128-item leaves loses 4% from its own start; against the control's 0 photo rate it is 11% lower.
+
+- At 1,000,000 photos the tiered list gains 10% to 15%; the flush of an import (`flush_ready_sources`) is flat at 0.9 s against 0.73 s growing to 1.15 s.
+- At 0 photos the tiered list is 5% to 7% slower than the array. The noise is about 2% (the hybrid is the control's code at 0 photos and reads 2% low). The profile at 0 photos puts the list code at about 1.4% of the samples and does not show where the rest is (`free` and `malloc` are higher, `event_generate_event` and `photo_analysis_finalize` too; sampling noise at 600 samples). **Larger leaves did not fix it**: the flush at 0 photos is 0.73 s (array), 0.81 s (16-item leaves), 0.88 s (128-item leaves).
+- The hybrid is no better than the tiered list at 1,000,000 photos (1,420 against 1,445 to 1,470) and no better than it at 0 beyond noise, so it is not worth its extra code.
+- Not tried yet: fewer tiers. `TIERS` is a constant; seq uses one level of buckets, which is `TIERS = 2` here, and its `get` follows one pointer where three tiers follow two. Worktrees with `TIERS = 2` (leaf 512) and `TIERS = 1` (one circular array) are prepared (`joe/import-v2-tiers2`, `joe/import-v2-tiers1`, not built).

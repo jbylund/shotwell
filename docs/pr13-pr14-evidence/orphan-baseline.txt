@@ -1,0 +1,18 @@
+== d-master CAMERA
+{'photos': 99, 'backing_rows': 81, 'library_files': 198, 'orphan_files': 18, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-master EMBEDDED
+{'photos': 99, 'backing_rows': 81, 'library_files': 198, 'orphan_files': 18, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-master SHOTWELL
+{'photos': 99, 'backing_rows': 135, 'library_files': 234, 'orphan_files': 0, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-13 CAMERA
+{'photos': 99, 'backing_rows': 81, 'library_files': 198, 'orphan_files': 18, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-13 EMBEDDED
+{'photos': 99, 'backing_rows': 81, 'library_files': 198, 'orphan_files': 18, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-13 SHOTWELL
+{'photos': 99, 'backing_rows': 135, 'library_files': 234, 'orphan_files': 0, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-14 CAMERA
+{'photos': 99, 'backing_rows': 81, 'library_files': 198, 'orphan_files': 18, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-14 EMBEDDED
+{'photos': 99, 'backing_rows': 81, 'library_files': 198, 'orphan_files': 18, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}
+== d-14 SHOTWELL
+{'photos': 99, 'backing_rows': 135, 'library_files': 234, 'orphan_files': 0, 'missing_files': 0, 'dangling': 0, 'backing_rows_no_photo': 0}

@@ -1,0 +1,10 @@
+e-14fix CAMERA 1 exit 0 /work/run.B2ujqh
+e-14fix CAMERA 2 exit 0 /work/run.OiKXzl
+e-14fix CAMERA 3 exit 0 /work/run.C8T47r
+e-14fix CAMERA 4 exit 0 /work/run.fLgNte
+e-14fix CAMERA 5 exit 0 /work/run.5M1Bq2
+e-14fix CAMERA 6 exit 0 /work/run.w8DK5x
+e-14fix CAMERA 7 exit 0 /work/run.ba3hgg
+e-14fix CAMERA 8 exit 0 /work/run.lS7Sam
+e-14fix EMBEDDED 1 exit 0 /work/run.rqXUWb
+e-14fix SHOTWELL 1 exit 0 /work/run.KgR00b

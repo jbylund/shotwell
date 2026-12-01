@@ -1,0 +1,10 @@
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.04
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=3.83
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.11
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.02
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.15
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.24
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.11
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.12
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.15
+test000000 kind=test library_before=0 library_after=3000 files=3000 exit=0 process_wall_s=4.14
