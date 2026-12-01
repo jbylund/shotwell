@@ -39,6 +39,7 @@ SCENARIOS = {
     "move_and_grow": [["move_and_grow"]],
     "swap": [["swap"]],
     "grow_many": [["grow_many"]],
+    "grow_raw_many": [["grow_raw_many"]],
     "everything": [["move", "rename", "touch", "grow", "same_stamp", "metadata", "delete", "new",
                     "duplicate", "swap"]],
 }
@@ -49,6 +50,15 @@ def jpegs(library):
     for root, _, names in os.walk(library):
         for name in names:
             if name.lower().endswith((".jpg", ".jpeg")):
+                found.append(os.path.join(root, name))
+    return sorted(found)
+
+
+def raws(library):
+    found = []
+    for root, _, names in os.walk(library):
+        for name in names:
+            if name.lower().endswith((".cr2", ".cr3", ".nef", ".arw", ".orf", ".rw2", ".dng", ".raf", ".pef", ".srw")):
                 found.append(os.path.join(root, name))
     return sorted(found)
 
@@ -86,6 +96,11 @@ def apply_op(op, library, extra, state):
     elif op == "grow_many":
         # twenty photos change size: twenty reimports (a cycle of the monitor does at most 20)
         for src in state["files"][10:30]:
+            with open(src, "ab") as fh:
+                fh.write(b"\0" * 17)
+    elif op == "grow_raw_many":
+        # twenty RAW files change size (zero bytes after the end of the data): twenty reimports of a master that is RAW
+        for src in raws(library)[5:25]:
             with open(src, "ab") as fh:
                 fh.write(b"\0" * 17)
     elif op == "same_stamp":

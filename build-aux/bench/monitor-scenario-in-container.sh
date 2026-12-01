@@ -65,7 +65,7 @@ n_files="${N_FILES:-60}"
 # 1. the library
 dbus-run-session -- "$import_app" --datadir="$data_dir" --no-startup-progress --no-runtime-monitoring \
     --benchmark-import="$photos" > "$run_dir/import.json" 2> "$run_dir/import.stderr.log" \
-    || { echo "the import that makes the library failed" >&2; tail -5 "$run_dir/import.stderr.log" >&2; exit 3; }
+    || echo "the import that makes the library reported failures (files that cannot be imported are left out): $(grep -c . "$run_dir/import.stderr.log") lines in import.stderr.log" >&2
 sync
 
 # the CPU time of a process and its threads, in clock ticks
