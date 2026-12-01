@@ -123,7 +123,7 @@ public class JfifSniffer : GlycinSniffer {
         is_corrupted = false;
         var detected = new DetectedPhotoInformation();
 
-        var fins = file.read(null);
+        var fins = open_input();
         var dins = new DataInputStream(fins);
         dins.set_byte_order(DataStreamByteOrder.BIG_ENDIAN);
         var seekable = (Seekable) dins;
@@ -139,7 +139,7 @@ public class JfifSniffer : GlycinSniffer {
         // this sniffer first for every file, RAW files included
         detected.metadata = new PhotoMetadata();
         try {
-            detected.metadata.read_from_file(file);
+            read_metadata_of_input(detected.metadata);
         } catch (Error err) {
             // no metadata detected
             detected.metadata = null;

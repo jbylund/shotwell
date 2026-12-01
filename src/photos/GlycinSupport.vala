@@ -199,7 +199,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
         detected = new DetectedPhotoInformation();
         is_corrupted = false;
         
-        var loader = new Gly.Loader(file);
+        var loader = (contents != null) ? new Gly.Loader.for_bytes(contents) : new Gly.Loader(file);
         loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
         loader.set_apply_transformations(false);
         var image = loader.load();
@@ -225,6 +225,10 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             
             detected.channels = memory_format.has_alpha() ? 4 : 3;
             detected.image_dim = Dimensions((int)frame.get_width(), (int)frame.get_height());
+            if (keep_decoded)
+                detected.decoded = new Gdk.Pixbuf.from_bytes(frame.get_buf_bytes(), Gdk.Colorspace.RGB,
+                    memory_format.has_alpha(), 8, (int) frame.get_width(), (int) frame.get_height(),
+                    (int) frame.get_stride());
         }
             
         ContentHasher? hasher = null;
@@ -233,7 +237,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
         
         detected.metadata = new PhotoMetadata();
         try {
-            detected.metadata.read_from_file(file);
+            read_metadata_of_input(detected.metadata);
         } catch (Error err) {
             // no metadata detected
             detected.metadata = null;

@@ -6,6 +6,7 @@ public class PhotoMetadata {
     public static int read_count = 0;
     public PhotoMetadata() { }
     public void read_from_file(File file) throws Error { read_count++; }
+    public void read_from_buffer(uint8[] buffer, int length = 0) throws Error { read_count++; }
     public void write_to_file(File file) throws Error { }
     public ContentHashes thumbnail_hashes(bool with_md5) { return new ContentHashes(null, null); }
 }

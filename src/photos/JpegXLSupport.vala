@@ -55,8 +55,8 @@ public class JpegXLSniffer : GlycinSniffer {
         base (file, options);
     }
 
-    private static bool is_jpegxl_file(File file) throws Error {
-        FileInputStream instream = file.read(null);
+    private bool is_jpegxl_file() throws Error {
+        InputStream instream = open_input();
 
         // Read out first four bytes
         uint8[] file_lead_sequence = new uint8[BMFF_MAGIC_SEQUENCE.length];
@@ -72,7 +72,7 @@ public class JpegXLSniffer : GlycinSniffer {
         // Rely on GdkSniffer to detect corruption
         is_corrupted = false;
         
-        if (!is_jpegxl_file(file))
+        if (!is_jpegxl_file())
             return null;
         
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);
