@@ -1,6 +1,6 @@
 # Handoff: import against the size of the library (state of 2026-12-01)
 
-For whoever continues this. The log with every table is `library-size-profile-notes.md`; how to build a test library is `../.agents.d/populating-libraries.md`; profiling is `../.agents.d/profiling.md`. This file says where things are and what to do next.
+For whoever continues this. The log with every table is `library-size-profile-notes.md` (import against library size); start-up time against library size has its own running notes, `startup-time-notes.md`; how to build a test library is `../.agents.d/populating-libraries.md`; profiling is `../.agents.d/profiling.md`. This file says where things are and what to do next.
 
 ## The goal
 
