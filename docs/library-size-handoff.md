@@ -12,7 +12,7 @@ The import of the new pipeline (`joe/import-v2`, draft fork PR 64) should be as 
 |---|---|---|
 | Sidebar: one `Gtk.TreeRowReference` per entry, the model updates all of them on each insert | main-thread callbacks 5.26 s to 1.89 s at 500,000 photos; 786 to 1,435 files/s | **done**: `joe/sidebar-iters`, draft PR 66 (standalone, from upstream master) and the same commit on `joe/import-v2`. Not yet checked in a window (selection, drag and drop, rename, reorder) |
 | Sorted list rewritten from the first insertion point at each flush (reference counted) | 12% of the main thread at 1,000,000 photos; flush 0.73 s growing to 1.18 s | **built, not merged**: `TieredList` as the store of `SortedList`. +10% to +15% files/s at 1,000,000 photos, flat flush (0.9 s); but 5% to 7% slower at 0 photos |
-| SQLite inserts and updates (B-tree and `UNIQUE` index on the filename of 1,000,000 rows), syscalls | about +25 samples of the main thread, 0 to 1,000,000 photos | **not looked at** |
+| SQLite inserts and updates (B-tree and `UNIQUE` index on the filename of 1,000,000 rows) | +7 samples of the main thread (6.1% to 9.1%), of which key compares +9 (about 2%); the kernel calls (+22) are not shown to be SQLite | **not looked at**; a hash index is not justified by this |
 | Comparator calls of the sorted list search (log n, each reads the exposure time) | about +14 samples | not looked at; inherent unless the key is cached |
 | Allocator trimming on the large heap (`heap_trim`, `madvise`) | about +6 samples | not looked at |
 | Start-up of the application (window, sidebar, pages built from the library) | 8.6 s at 500,000 photos, 18.3 s at 1,000,000 (headless) | **not an import cost; not looked at**; its own profile is worth doing |
