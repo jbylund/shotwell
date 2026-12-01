@@ -528,6 +528,52 @@ void test_foreach_offsets() {
     }
 }
 
+// Items that are not objects: a string is copied when it goes in and freed when it is dropped, an
+// int is the value itself.  The list moves the pointers as Gee.ArrayList does.
+void test_other_types() {
+    Rand rand = new Rand.with_seed(66);
+    TieredList<string> strings = new TieredList<string>.with_width_bits(2);
+    Gee.ArrayList<string> string_mirror = new Gee.ArrayList<string>();
+    TieredList<int> ints = new TieredList<int>.with_width_bits(2);
+    Gee.ArrayList<int> int_mirror = new Gee.ArrayList<int>();
+    
+    for (int op = 0; op < 4000; op++) {
+        if (string_mirror.size == 0 || rand.int_range(0, 100) < (string_mirror.size < 150 ? 60 : 40)) {
+            int index = rand.int_range(0, string_mirror.size + 1);
+            string text = "item %d".printf(op);
+            strings.insert(index, text);
+            string_mirror.insert(index, text);
+            ints.insert(index, op);
+            int_mirror.insert(index, op);
+        } else {
+            int index = rand.int_range(0, string_mirror.size);
+            assert(strings.remove_at(index) == string_mirror.remove_at(index));
+            assert(ints.remove_at(index) == int_mirror.remove_at(index));
+        }
+        
+        if (op % 11 == 0) {
+            assert(strings.size == string_mirror.size && ints.size == int_mirror.size);
+            for (int ctr = 0; ctr < string_mirror.size; ctr++) {
+                assert(strings.get(ctr) == string_mirror[ctr]);
+                assert(ints.get(ctr) == int_mirror[ctr]);
+            }
+        }
+    }
+    
+    // batches too
+    Gee.ArrayList<string> more = new Gee.ArrayList<string>();
+    for (int ctr = 0; ctr < 90; ctr++)
+        more.add("more %d".printf(ctr));
+    strings.insert_all_at(strings.size / 3, more);
+    string_mirror.insert_all(string_mirror.size / 3, more);
+    strings.remove_range(5, 40);
+    for (int ctr = 0; ctr < 40; ctr++)
+        string_mirror.remove_at(5);
+    assert(strings.size == string_mirror.size);
+    for (int ctr = 0; ctr < string_mirror.size; ctr++)
+        assert(strings.get(ctr) == string_mirror[ctr]);
+}
+
 void bench() {
     Rand rand = new Rand.with_seed(7);
     print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
@@ -732,6 +778,7 @@ void main(string[] args) {
     Test.add_func("/tiered-list/gee-interface", test_gee_interface);
     Test.add_func("/tiered-list/list-iterator", test_list_iterator);
     Test.add_func("/tiered-list/foreach-offsets", test_foreach_offsets);
+    Test.add_func("/tiered-list/other-types", test_other_types);
     Test.add_func("/tiered-list/runs", test_runs);
     Test.add_func("/tiered-list/scattered", test_scattered);
     Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);

@@ -17,10 +17,16 @@
 // full, so the cost of that is spread over the inserts that fill it.  Nodes that have been
 // emptied are not freed until the list is cleared.
 //
+// The items are whatever Gee.ArrayList would hold for G: a reference for an object, a copy for a
+// string, the value itself for an int.  The list never looks inside one, it takes a copy when an
+// item goes in, moves the pointer while it is in the list, and drops it when it comes out.
+//
 // The items are owned references.  They are moved between slots as raw pointers, without taking
 // and dropping a reference, so every slot holds either nothing or exactly one reference.
 public class TieredList<G> : Gee.AbstractList<G> {
     private const int TIERS = 3;
+    // 2^30 items: the capacity is a shift of 1 by three times this
+    private const int MAX_WIDTH_BITS = 10;
 
     private class Node<G> {
         // Position 0 of the node is in this slot of its circular array
@@ -44,7 +50,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
     
     // The tree holds up to 2^(3 * width_bits) items before it grows.  A small width is for tests
     public TieredList.with_width_bits(int width_bits, owned Gee.EqualDataFunc<G>? equal_func = null) {
-        assert(width_bits >= 1 && width_bits * TIERS <= 30);
+        assert(width_bits >= 1 && width_bits <= MAX_WIDTH_BITS);
         this.width_bits = width_bits;
         this.root = new Node<G>();
         this.equal_func = (owned) equal_func;
@@ -716,8 +722,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
     
     // Builds the tree (with at least needed items of room) from these items, which it owns
     private void load(void *[] items, int needed) {
-        while ((1 << (width_bits * TIERS)) < needed)
+        while (width_bits < MAX_WIDTH_BITS && (1 << (width_bits * TIERS)) < needed)
             width_bits++;
+        // not more than the widest tree holds
+        assert((1 << (width_bits * TIERS)) >= needed);
         
         root = new Node<G>();
         put_range(root, TIERS - 1, 0, items.length, items, 0);
