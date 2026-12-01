@@ -1,0 +1,39 @@
+# Import against the size of the library: curve and profile (2026-12-01)
+
+Seeded libraries (`.agents.d/populating-libraries.md`), 3,000 test photos with scattered dates, monitor on, `p8.sh` with `SEED=1`, 3 runs, medians. Raw files: `import-measurements/library-size-2026-12-01/`.
+
+## The curve (files/s, wall of the import)
+
+| Photos | Upstream 50284cf0 | Old import | v2 | v2 / upstream |
+|---:|---:|---:|---:|---:|
+| 0 | 355 | 1,377 | 1,710 | 4.8 |
+| 10,000 | 326 | 1,225 | 1,430 | 4.4 |
+| 30,000 | 264 | 1,019 | 1,270 | 4.8 |
+| 60,000 | 214 | 821 | 975 | 4.6 |
+| 100,000 | 181 | 618 | 767 | 4.2 |
+
+All three lose about half of their speed by 100,000 photos (v2 -55%, old import -55%, upstream -49%). The ranges are wide (v2 at 100,000: 428 to 833). The old table (old import 1,058 to 1,169, rising) was wrong and is replaced by this one; the "16%" of v2 was measured on a library of one date (60,000 of 103,000 photos on 1990-01-01) and one event of 10,000 photos, which the sorted collections hardly have to sort.
+
+## The profile of v2 at 0, 100,000 and 500,000 photos (main thread, DWARF, debug symbols of GLib, GTK, SQLite)
+
+| Photos | Import wall | Main thread callbacks | Process CPU (user) | `gtk_tree_row_ref_inserted` (self, of the main thread) |
+|---:|---:|---:|---:|---:|
+| 0 | 1.77 s | 1.40 s | 16.0 s | 2% |
+| 100,000 | 2.25 s | 2.62 s | 16.4 s | 14% |
+| 500,000 | 3.75 s | 3.90 s | 18.0 s | 31% |
+
+- The CPU of all threads grows 12% from 0 to 500,000; the wall grows 2.1 times. The workers wait for the main thread: **the loss is the main thread**, which at 100,000 photos and more is the limit.
+- The monitor is not a cause for v2: 3,000 files at 500,000 photos take 22.1 s of process wall with it off and 22.3 s with it on.
+- Named, at 500,000 photos (children): `gtk_tree_store_insert_before` 17% (of which `gtk_tree_row_ref_inserted` is nearly all: GTK walks every row reference of the model on each insertion, so the cost of a new sidebar row grows with the number of rows), `sidebar_tree_associate_children` 10%, `data_collection_real_add_many` 6.5%, `folders_branch_on_media_contents_altered` 5.4%, `view_collection_monitor_source_collection` 4%.
+
+## What this measurement cannot say yet
+
+- **The test files make about 1,000 new events per 3,000 photos** (9,000 test photos made 2,951 events); each is a row in the sidebar. A camera import of 3,000 photos makes tens. So the sidebar share is exaggerated for a normal import, and the seeded curve is too pessimistic for it, as the filled one was too optimistic. A fair curve needs test photos with dates clustered into events of tens of photos and a seed with the same event structure (the seed has 30 photos per event; the real filled library had 19 on average with one of 10,000).
+- One profile per size, one build; the 500,000 seed has no thumbnail files.
+
+## Plan (not started; each step is measured on the fair curve first)
+
+1. Clustered test files and a seed with realistic events; redo the curve. Decide from it what is left.
+2. Sidebar: add the rows of an import batch once per batch, and do not keep one `Gtk.TreeRowReference` per entry (or defer the update until the batch is committed). UI code; probably also a mainline patch.
+3. Folders branch: one update per batch.
+4. Sorted collections and views: what is left after steps 1 to 3.
