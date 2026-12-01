@@ -9,11 +9,11 @@ public delegate int64 Comparator(void *a, void *b);
 public delegate int64 SortKey(void *item);
 
 public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Collection<G> {
-    private Gee.ArrayList<G> list;
+    private TieredList<G> list;
     private unowned Comparator? cmp;
     
     public SortedList(Comparator? cmp = null) {
-        this.list = new Gee.ArrayList<G>();
+        this.list = new TieredList<G>();
         this.cmp = cmp;
     }
     
@@ -408,10 +408,6 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
     }
 #endif
     
-    // Inserting an item into the list moves every item after it with one memory move, which costs
-    // about this many times less per item than what the list does to take a reference on an item
-    // when it is rewritten (measured with Gee 0.20, arm64: 0.15 ns against 30 ns).
-    private const int64 REWRITE_COST_PER_MOVE = 128;
     
     // With this many times more new items than items in the list, merge sort both.  Measured with
     // 100 to 1,000 items in the list: searching is not slower below 5 times, and 3% to 10% slower
@@ -482,43 +478,11 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
             low = pos;
         }
         
-        // inserting from the back, an item moves what is after it in the list and the items
-        // that were inserted before it
-        int64 insert_moves = 0;
+        Gee.ArrayList<G> sorted_items = new Gee.ArrayList<G>();
         for (int ctr = 0; ctr < add_count; ctr++)
-            insert_moves += (list_count - positions[ctr]) + (add_count - 1 - ctr);
+            sorted_items.add(batch[ctr]);
         
-        // everything before the first insertion point stays where it is
-        int first = positions[0];
-        int merged_count = (list_count - first) + add_count;
-        
-        if (insert_moves <= (int64) merged_count * REWRITE_COST_PER_MOVE) {
-            for (int ctr = add_count - 1; ctr >= 0; ctr--)
-                list.insert(positions[ctr], batch[ctr]);
-        } else {
-            G[] merged = new G[merged_count];
-            
-            int out_index = 0;
-            int from = first;
-            for (int ctr = 0; ctr < add_count; ctr++) {
-                while (from < positions[ctr])
-                    merged[out_index++] = item_at(from++);
-                
-                merged[out_index++] = batch[ctr];
-            }
-            
-            while (from < list_count)
-                merged[out_index++] = item_at(from++);
-            
-            assert(out_index == merged_count);
-            
-            for (int ctr = 0; ctr < merged_count; ctr++) {
-                if (first + ctr < list_count)
-                    list.set(first + ctr, merged[ctr]);
-                else
-                    list.add(merged[ctr]);
-            }
-        }
+        list.insert_many(positions, sorted_items);
         
         return true;
     }
