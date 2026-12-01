@@ -5101,7 +5101,9 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     
     public static LibraryPhotoSourceCollection global = null;
     
-    private bool block_thumbnail_generation = false;
+    // While set, a change of the photo does not make new thumbnails: the import sets it for the changes that it
+    // makes to a photo whose thumbnails it has made from the image the photo shows
+    public bool block_thumbnail_generation = false;
     private OneShotScheduler thumbnail_scheduler = null;
     private Gee.Collection<string>? import_keywords;
     private Gee.Set<string>? import_hierarchical_keywords;

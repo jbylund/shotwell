@@ -993,6 +993,10 @@ public class BatchImport : Object {
             }
             
             Photo photo = source as Photo;
+            // the worker made the thumbnails from the image the photo shows; setting its developer and its
+            // orientation to what that image says must not make them again
+            LibraryPhoto library_photo = source as LibraryPhoto;
+            library_photo.block_thumbnail_generation = true;
             
             if (analysis.final_associated_file != null) {
                 // Associate RAW+JPEG in database. A JPEG that the worker has read is added as it is; any other is
@@ -1041,6 +1045,7 @@ public class BatchImport : Object {
                 regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(
                     photo_analysis.thumbnails_developer, thumbnails_backing);
             }
+            library_photo.block_thumbnail_generation = false;
         }
         
         if (result != ImportResult.SUCCESS) {
