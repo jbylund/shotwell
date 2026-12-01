@@ -1034,6 +1034,10 @@ public class BatchImport : Object {
         if (ready.batch_result.result != ImportResult.SUCCESS) {
             debug("on_import_file_completed: %s", ready.batch_result.result.to_string());
             
+            // nothing was registered: what was copied for it is not wanted
+            BatchImportResult failure = ready.batch_result;
+            ready.abort();
+            ready.batch_result = failure;
             report_failure(ready.batch_result);
             file_import_complete();
         } else {
@@ -1041,6 +1045,12 @@ public class BatchImport : Object {
                 ready.get_thumbnails(), ready.prepared_file.job, ready.batch_result, ready.preview);
             completed.encoded = ready.encoded;
             completed.regenerate_thumbnails = regenerate_thumbnails;
+            // what was copied into the library for this photo, to be deleted if it is not imported after all
+            if (ready.prepared_file.copy_to_library) {
+                completed.copies.add(ready.final_file);
+                if (ready.final_associated_file != null)
+                    completed.copies.add(ready.final_associated_file);
+            }
             ready_thumbnails.add(completed);
         }
     }
@@ -1297,6 +1307,7 @@ public class BatchImport : Object {
                 LibraryPhoto.import_failed(completed.source as LibraryPhoto);
             else if (completed.source is Video)
                 Video.import_failed(completed.source as Video);
+            completed.delete_copies();
 
             report_failure(completed.batch_result);
             file_import_complete();
@@ -1328,6 +1339,12 @@ public class BatchImport : Object {
             LibraryPhoto.import_failed(completed.source as LibraryPhoto);
         else if (completed.source is Video)
             Video.import_failed(completed.source as Video);
+        completed.delete_copies();
+        
+        // the photo was not imported: it is not a success
+        completed.batch_result = new BatchImportResult(completed.original_job, completed.batch_result.file,
+            completed.batch_result.src_identifier, completed.batch_result.dest_identifier, null,
+            ImportResult.USER_ABORT);
 
         report_failure(completed.batch_result);
         file_import_complete();
@@ -1778,6 +1795,22 @@ private class CompletedImportObject {
     
     // The thumbnails are not made from the image the photo shows; regenerate them once written
     public bool regenerate_thumbnails = false;
+    
+    // The files that were copied into the library for the photo
+    public Gee.ArrayList<File> copies = new Gee.ArrayList<File>();
+    
+    // Deletes them: the photo is not imported, and nothing else refers to them
+    public void delete_copies() {
+        foreach (File copy in copies) {
+            try {
+                copy.delete(null);
+            } catch (Error err) {
+                warning("Unable to delete the copy of a file that was not imported %s: %s", copy.get_path(),
+                    err.message);
+            }
+        }
+        copies.clear();
+    }
     
     // The thumbnails as JPEG files, to be written as they are; then `thumbnails` is null
     public EncodedThumbnail[]? encoded = null;

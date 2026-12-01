@@ -112,7 +112,15 @@ public class ReadyForImport {
     }
     
     public BatchImportResult abort() {
-        // if file copied, delete it
+        // if file copied, delete it (and its camera JPEG)
+        if (final_associated_file != null && prepared_file.copy_to_library) {
+            try {
+                final_associated_file.delete(null);
+            } catch (Error err) {
+                warning("Unable to delete copy of imported file (aborted import) %s: %s",
+                    final_associated_file.get_path(), err.message);
+            }
+        }
         if (final_file != null && final_file != prepared_file.file) {
             debug("Deleting aborted import copy %s", final_file.get_path());
             try {
@@ -255,6 +263,15 @@ public class PreparedFileImport {
             } catch (Error err) {
                 // don't let this file error cause a failure
                 warning("Unable to delete copy of imported file %s: %s", final_file.get_path(),
+                    err.message);
+            }
+        }
+        
+        if (result != ImportResult.SUCCESS && final_associated_file != null && prepared_file.copy_to_library) {
+            try {
+                final_associated_file.delete(null);
+            } catch (Error err) {
+                warning("Unable to delete copy of imported file %s: %s", final_associated_file.get_path(),
                     err.message);
             }
         }
