@@ -1,0 +1,265 @@
+/* SPDX-FileCopyrightText: 2026 Shotwell contributors
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+// TieredList against Gee.ArrayList: the same operations in the same places must give the same
+// list, and every reference taken must be dropped.
+
+public class Item : Object {
+    public int id;
+    
+    public static int live = 0;
+    
+    public Item(int id) {
+        this.id = id;
+        live++;
+    }
+    
+    ~Item() {
+        live--;
+    }
+}
+
+int next_id = 0;
+
+Item new_item() {
+    return new Item(next_id++);
+}
+
+void check_same(TieredList<Item> list, Gee.ArrayList<Item> mirror, string what) {
+    if (list.size != mirror.size)
+        error("%s: size %d, expected %d", what, list.size, mirror.size);
+    
+    for (int ctr = 0; ctr < mirror.size; ctr++) {
+        if (list.get(ctr) != mirror[ctr])
+            error("%s: item %d is id %d, expected id %d", what, ctr, list.get(ctr).id, mirror[ctr].id);
+    }
+}
+
+enum Where { RANDOM, FRONT, BACK, NEAR_FRONT, NEAR_BACK, MIDDLE }
+
+int pick(Rand rand, Where where, int upper) {
+    // an index in 0 .. upper
+    switch (where) {
+        case Where.FRONT:
+            return 0;
+        case Where.BACK:
+            return upper;
+        case Where.NEAR_FRONT: {
+            int step = rand.int_range(0, 4);
+            return step < upper ? step : upper;
+        }
+        case Where.NEAR_BACK: {
+            int back = rand.int_range(0, 4);
+            return upper - back > 0 ? upper - back : 0;
+        }
+        case Where.MIDDLE:
+            return upper / 2;
+        default:
+            return rand.int_range(0, upper + 1);
+    }
+}
+
+// width_bits 1 (leaves of 2 items, 8 in all) up to 3 (512 in all), so that the tree is full,
+// grows and wraps around many times
+void run_mixed(int width_bits, int operations, Where where, int insert_percent, int target_size) {
+    Rand rand = new Rand.with_seed(width_bits * 1000 + operations + where);
+    TieredList<Item> list = new TieredList<Item>.with_width_bits(width_bits);
+    Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+    
+    for (int op = 0; op < operations; op++) {
+        // above target_size removes get likelier, below it inserts
+        int percent = mirror.size < target_size ? insert_percent : 100 - insert_percent;
+        if (mirror.size == 0 || rand.int_range(0, 100) < percent) {
+            int index = pick(rand, where, mirror.size);
+            Item item = new_item();
+            list.insert(index, item);
+            mirror.insert(index, item);
+        } else {
+            int index = pick(rand, where, mirror.size - 1);
+            Item removed = list.remove_at(index);
+            Item expected = mirror.remove_at(index);
+            if (removed != expected)
+                error("remove_at(%d): id %d, expected id %d", index, removed.id, expected.id);
+        }
+        
+        if (op % 7 == 0 || mirror.size < 20)
+            check_same(list, mirror, "mixed");
+    }
+    
+    check_same(list, mirror, "mixed end");
+}
+
+void test_mixed() {
+    foreach (Where where in new Where[] { Where.RANDOM, Where.FRONT, Where.BACK, Where.NEAR_FRONT,
+        Where.NEAR_BACK, Where.MIDDLE }) {
+        for (int bits = 1; bits <= 3; bits++) {
+            int cap = 1 << (bits * 3);
+            // stays well under the capacity, hovers around it, and keeps growing
+            run_mixed(bits, 3000, where, 50, cap / 2);
+            run_mixed(bits, 3000, where, 55, cap);
+            run_mixed(bits, 3000, where, 80, cap * 4);
+        }
+    }
+}
+
+void test_fill_and_empty() {
+    foreach (Where where in new Where[] { Where.RANDOM, Where.FRONT, Where.BACK }) {
+        Rand rand = new Rand.with_seed(99);
+        TieredList<Item> list = new TieredList<Item>.with_width_bits(2);
+        Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+        
+        for (int ctr = 0; ctr < 700; ctr++) {
+            int index = pick(rand, where, mirror.size);
+            Item item = new_item();
+            list.insert(index, item);
+            mirror.insert(index, item);
+        }
+        check_same(list, mirror, "filled");
+        
+        while (mirror.size > 0) {
+            int index = pick(rand, where, mirror.size - 1);
+            assert(list.remove_at(index) == mirror.remove_at(index));
+            if (mirror.size % 5 == 0)
+                check_same(list, mirror, "emptying");
+        }
+        
+        assert(list.is_empty);
+        // and it works again
+        Item item = new_item();
+        list.add(item);
+        assert(list.get(0) == item);
+    }
+}
+
+void test_nulls_and_clear() {
+    TieredList<Item?> list = new TieredList<Item?>.with_width_bits(2);
+    for (int ctr = 0; ctr < 100; ctr++)
+        list.add(ctr % 3 == 0 ? null : new_item());
+    for (int ctr = 0; ctr < 100; ctr++)
+        assert((list.get(ctr) == null) == (ctr % 3 == 0));
+    
+    list.clear();
+    assert(list.size == 0);
+    list.add(new_item());
+    assert(list.size == 1);
+}
+
+// Items are freed when the list drops them, with every reference counted once
+void test_reference_counts() {
+    int before = Item.live;
+    TieredList<Item> list = new TieredList<Item>.with_width_bits(2);
+    Rand rand = new Rand.with_seed(5);
+    
+    for (int ctr = 0; ctr < 300; ctr++)
+        list.insert(rand.int_range(0, list.size + 1), new_item());
+    assert(Item.live == before + 300);
+    
+    // an item taken out is alive while the caller holds it, and gone after
+    for (int ctr = 0; ctr < 100; ctr++) {
+        Item removed = list.remove_at(rand.int_range(0, list.size));
+        assert(removed.ref_count == 1);
+        assert(Item.live == before + 300 - ctr);
+        removed = null;
+    }
+    assert(Item.live == before + 200);
+    
+    for (int ctr = 0; ctr < list.size; ctr++) {
+        Item item = list.get(ctr);
+        // the list's reference and the one just taken
+        assert(item.ref_count == 2);
+    }
+    
+    // growing moves the items without keeping or losing any reference
+    for (int ctr = 0; ctr < 600; ctr++)
+        list.add(new_item());
+    assert(Item.live == before + 800);
+    for (int ctr = 0; ctr < list.size; ctr++)
+        assert(list.get(ctr).ref_count == 2);
+    
+    list.clear();
+    assert(Item.live == before);
+    
+    list.add(new_item());
+    list = null;
+    assert(Item.live == before);
+}
+
+void bench() {
+    Rand rand = new Rand.with_seed(7);
+    print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
+    foreach (int n in new int[] { 10000, 100000, 1000000, 4000000 }) {
+        Gee.ArrayList<Item> gee = new Gee.ArrayList<Item>();
+        TieredList<Item> tiered = new TieredList<Item>();
+        for (int ctr = 0; ctr < n; ctr++) {
+            Item item = new Item(ctr);
+            gee.add(item);
+            tiered.add(item);
+        }
+        
+        string[] names = { "get", "insert random", "insert front", "insert back", "remove random",
+            "remove front" };
+        for (int which = 0; which < names.length; which++) {
+            // fewer operations where one is slow
+            int ops = (which == 0) ? 200000 : (n >= 1000000 ? 200 : 2000);
+            int[] indexes = new int[ops];
+            for (int ctr = 0; ctr < ops; ctr++)
+                indexes[ctr] = rand.int_range(0, n - 1);
+            Item sink = null;
+            
+            double[] per_op = new double[2];
+            for (int kind = 0; kind < 2; kind++) {
+                int64 start = get_monotonic_time();
+                for (int ctr = 0; ctr < ops; ctr++) {
+                    int index = indexes[ctr];
+                    Item item = new Item(0);
+                    switch (which) {
+                        case 0:
+                            sink = (kind == 0) ? gee.get(index) : tiered.get(index);
+                            break;
+                        case 1:
+                            if (kind == 0) gee.insert(index, item); else tiered.insert(index, item);
+                            break;
+                        case 2:
+                            if (kind == 0) gee.insert(0, item); else tiered.insert(0, item);
+                            break;
+                        case 3:
+                            if (kind == 0) gee.add(item); else tiered.add(item);
+                            break;
+                        case 4:
+                            sink = (kind == 0) ? gee.remove_at(index % gee.size) : tiered.remove_at(index % tiered.size);
+                            break;
+                        default:
+                            sink = (kind == 0) ? gee.remove_at(0) : tiered.remove_at(0);
+                            break;
+                    }
+                }
+                per_op[kind] = (get_monotonic_time() - start) / (double) ops;
+                // put the list back to its size for the next operation
+                if (which == 1 || which == 2 || which == 3) {
+                    for (int ctr = 0; ctr < ops; ctr++) {
+                        if (kind == 0) gee.remove_at(gee.size - 1); else tiered.remove_at(tiered.size - 1);
+                    }
+                } else if (which == 4 || which == 5) {
+                    for (int ctr = 0; ctr < ops; ctr++) {
+                        if (kind == 0) gee.add(new Item(0)); else tiered.add(new Item(0));
+                    }
+                }
+            }
+            
+            print("%10d %-14s %12.3f %12.3f\n", n, names[which], per_op[0], per_op[1]);
+            sink = null;
+        }
+    }
+}
+
+void main(string[] args) {
+    Test.init(ref args);
+    Test.add_func("/tiered-list/mixed", test_mixed);
+    Test.add_func("/tiered-list/fill-and-empty", test_fill_and_empty);
+    Test.add_func("/tiered-list/nulls-and-clear", test_nulls_and_clear);
+    Test.add_func("/tiered-list/reference-counts", test_reference_counts);
+    if (Environment.get_variable("TIERED_LIST_BENCH") != null)
+        Test.add_func("/tiered-list/bench", bench);
+    Test.run();
+}

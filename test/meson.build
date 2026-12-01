@@ -36,8 +36,13 @@ sorted_list_test = executable('sorted-list-test',
   ['SortedList-Test.vala', 'SortedList.vala'],
   dependencies: [gee])
 
+tiered_list_test = executable('tiered-list-test',
+  ['TieredList-Test.vala', 'TieredList.vala'],
+  dependencies: [gee])
+
 test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
 test('regexp-replace', regexp_replace_test)
 test('asyncable-background-job', asyncable_background_job_test)
 test('sorted-list', sorted_list_test)
+test('tiered-list', tiered_list_test)
