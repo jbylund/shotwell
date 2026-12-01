@@ -94,6 +94,8 @@ for launch in $(seq 0 $((launches - 1))); do
         [ $t -ge "${MIN_S:-8}" ] && [ $quiet -ge "${QUIET_S:-5}" ] && break
     done
     echo "launch $launch: quiet after $t s" >&2
+    # the bytes the application has read since it started, which is what a scan and a reimport cost the disk
+    awk '/^rchar/ {printf "launch '"$launch"': rchar %.1f MB\n", $2 / 1048576}' "/proc/$pid/io" >&2 || true
     kill -TERM "$pid" || true
     for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     if kill -0 "$pid" 2>/dev/null; then echo "launch $launch: did not close on TERM, killed" >&2; kill -KILL "$pid"; fi

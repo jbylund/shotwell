@@ -38,6 +38,7 @@ SCENARIOS = {
     "duplicate": [["duplicate"]],
     "move_and_grow": [["move_and_grow"]],
     "swap": [["swap"]],
+    "grow_many": [["grow_many"]],
     "everything": [["move", "rename", "touch", "grow", "same_stamp", "metadata", "delete", "new",
                     "duplicate", "swap"]],
 }
@@ -82,6 +83,11 @@ def apply_op(op, library, extra, state):
         src = pick(state["files"], op)
         with open(src, "ab") as fh:
             fh.write(b"\0" * 17)
+    elif op == "grow_many":
+        # twenty photos change size: twenty reimports (a cycle of the monitor does at most 20)
+        for src in state["files"][10:30]:
+            with open(src, "ab") as fh:
+                fh.write(b"\0" * 17)
     elif op == "same_stamp":
         # other contents, same size and modification time: the monitor cannot see it by the stamp
         src = pick(state["files"], op)

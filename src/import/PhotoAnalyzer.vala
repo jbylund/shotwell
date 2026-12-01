@@ -198,18 +198,20 @@ public class PhotoAnalyzer {
         analysis.thumbnails_developer = RawDeveloper.CAMERA;
     }
     
-    // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the import always gave for it.
-    // `camera_jpeg` is the JPEG that the camera made with a RAW file (a RAW+JPEG pair), read by the caller;
-    // `shows_camera_jpeg` is whether the photo shows it (the developer is not Shotwell's).
+    // What the bytes of a photo tell, without its thumbnails: the sniffer says the format and the size and what is
+    // wrong with a file that is not a photo, and describe() makes the row. Never throws: a file that cannot be
+    // imported is a PhotoAnalysis with the reason the import always gave for it (and `detected` is null).
+    // The import and the reimport of a changed file use this, so that what a file is has one definition.
     //
     // NOTE: This method is thread-safe.
-    public static PhotoAnalysis analyze(FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null,
-        bool shows_camera_jpeg = true) {
+    public static PhotoAnalysis identify(FileFacts facts, ImportID import_id, bool keep_decoded,
+        out DetectedPhotoInformation? detected) {
         PhotoAnalysis analysis = new PhotoAnalysis();
+        detected = null;
         
         PhotoFileInterrogator interrogator = new PhotoFileInterrogator(File.new_for_path(facts.path),
             PhotoFileSniffer.Options.NO_MD5, facts.contents);
-        interrogator.keep_decoded = true;
+        interrogator.keep_decoded = keep_decoded;
         try {
             interrogator.interrogate();
         } catch (Error err) {
@@ -225,9 +227,10 @@ public class PhotoAnalyzer {
             return analysis;
         }
         
-        DetectedPhotoInformation? detected = interrogator.get_detected_photo_information();
+        detected = interrogator.get_detected_photo_information();
         if (detected == null || detected.file_format == PhotoFileFormat.UNKNOWN) {
             analysis.result = ImportResult.UNSUPPORTED_FORMAT;
+            detected = null;
             
             return analysis;
         }
@@ -236,12 +239,53 @@ public class PhotoAnalyzer {
         if (detected.colorspace != Gdk.Colorspace.RGB || detected.channels < 3 || detected.bits_per_channel != 8) {
             message("Not importing %s: Unsupported color format", facts.path);
             analysis.result = ImportResult.UNSUPPORTED_FORMAT;
+            detected = null;
             
             return analysis;
         }
         
+        describe(analysis, facts, import_id, detected.metadata, detected.image_dim, detected.file_format);
+        
+        return analysis;
+    }
+    
+    // Reads the file at `path` once and says what it is now, for a photo of the library whose file has changed
+    // (PhotoMonitor): the same facts as the import has of a file. Null, with a warning, if it is no longer a photo
+    // that can be imported. Reads at most MAX_REIMPORT_BYTES of files at a time, and throws if the file cannot be read.
+    //
+    // NOTE: This method is thread-safe.
+    public static PhotoAnalysis? identify_for_reimport(File file, out DetectedPhotoInformation? detected) throws Error {
+        detected = null;
+        FileFacts facts = BufferedFileReader.read(0, file.get_path(), false, reimport_budget);
+        PhotoAnalysis analysis = identify(facts, ImportID(), false, out detected);
+        facts.release();
+        if (analysis.result != ImportResult.SUCCESS) {
+            warning("Not re-importing %s: %s", file.get_path(), analysis.result.to_string());
+            
+            return null;
+        }
+        
+        analysis.row.master.filepath = file.get_path();
+        
+        return analysis;
+    }
+    
+    private const int64 MAX_REIMPORT_BYTES = 512 * 1024 * 1024;
+    private static ByteBudget reimport_budget = new ByteBudget(MAX_REIMPORT_BYTES);
+    
+    // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the import always gave for it.
+    // `camera_jpeg` is the JPEG that the camera made with a RAW file (a RAW+JPEG pair), read by the caller;
+    // `shows_camera_jpeg` is whether the photo shows it (the developer is not Shotwell's).
+    //
+    // NOTE: This method is thread-safe.
+    public static PhotoAnalysis analyze(FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null,
+        bool shows_camera_jpeg = true) {
+        DetectedPhotoInformation? detected;
+        PhotoAnalysis analysis = identify(facts, import_id, true, out detected);
+        if (analysis.result != ImportResult.SUCCESS)
+            return analysis;
+        
         PhotoFileFormat format = detected.file_format;
-        describe(analysis, facts, import_id, detected.metadata, detected.image_dim, format);
         
         if (camera_jpeg != null && format == PhotoFileFormat.RAW)
             add_camera_jpeg(analysis, camera_jpeg, shows_camera_jpeg);

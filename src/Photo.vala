@@ -1330,22 +1330,13 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         
         File file = get_master_reader().get_file();
         
-        DetectedPhotoInformation detected;
-        BackingPhotoRow? backing = query_backing_photo_row(file, PhotoFileSniffer.Options.GET_ALL, 
-            out detected);
-        if (backing == null) {
-            warning("Unable to retrieve photo state from %s for reimport", file.get_path());
+        // what the file is now: the same facts as the import has of a file, from one read
+        DetectedPhotoInformation? detected;
+        PhotoAnalysis? analysis = PhotoAnalyzer.identify_for_reimport(file, out detected);
+        if (analysis == null)
             return false;
-        }
         
-        // verify basic mechanics of photo: RGB 8-bit encoding
-        if (detected.colorspace != Gdk.Colorspace.RGB 
-            || detected.channels < 3 
-            || detected.bits_per_channel != 8) {
-            warning("Not re-importing %s: Unsupported color format", file.get_path());
-            
-            return false;
-        }
+        BackingPhotoRow backing = analysis.row.master;
         
         // start with existing row and update appropriate fields
         PhotoRow updated_row = new PhotoRow();
@@ -1357,7 +1348,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         string[] list = new string[0];
         
         // a row without an XXH3 has not been hashed with it, so its content is not known to differ
-        if (updated_row.xxh3 != detected.xxh3)
+        if (updated_row.xxh3 != analysis.row.xxh3)
             list += "metadata:md5";
         
         if (updated_row.master.original_orientation != backing.original_orientation) {
@@ -1389,11 +1380,11 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
         
         updated_row.master = backing;
-        updated_row.md5 = detected.md5;
-        updated_row.exif_md5 = detected.exif_md5;
-        updated_row.thumbnail_md5 = detected.thumbnail_md5;
-        updated_row.xxh3 = detected.xxh3;
-        updated_row.thumbnail_xxh3 = detected.thumbnail_xxh3;
+        updated_row.md5 = analysis.row.md5;
+        updated_row.exif_md5 = analysis.row.exif_md5;
+        updated_row.thumbnail_md5 = analysis.row.thumbnail_md5;
+        updated_row.xxh3 = analysis.row.xxh3;
+        updated_row.thumbnail_xxh3 = analysis.row.thumbnail_xxh3;
         
         PhotoMetadata? metadata = null;
         if (detected.metadata != null) {
