@@ -22,6 +22,8 @@ public class FileFacts {
     // the whole file; null once released
     public Bytes? contents;
     public BudgetHold? hold;
+    // what the source of the file gave with it (ImportItem.source_data); the stages know what it is
+    public Object? source_data = null;
     
     public FileFacts(int64 sequence, string path, int64 size, int64 mtime, ContentHashes hashes,
         Bytes contents, BudgetHold? hold = null) {

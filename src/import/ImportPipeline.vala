@@ -183,6 +183,7 @@ public class ImportPipeline<A> : Object {
                     continue;
                 }
                 
+                facts.source_data = item.source_data;
                 try {
                     work_queue.put(new LoadedFile(item, facts));
                 } catch (Error err) {

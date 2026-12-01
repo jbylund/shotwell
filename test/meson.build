@@ -141,3 +141,9 @@ import_v2_driver = executable('import-v2-driver',
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
   dependencies: [gee, gio, posix, sqlite, libjpeg, threads_lib_dep])
+
+import_index_test = executable('import-index-test',
+  ['testImportIndex.vala', 'ImportIndex.vala'],
+  dependencies: [gee, gio, threads_lib_dep])
+
+test('import-index', import_index_test)

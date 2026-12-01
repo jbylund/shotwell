@@ -63,6 +63,19 @@ public class LegacyHashes {
         return result;
     }
     
+    // True if a row that has no XXH3 could be any file at all, which is when the MD5 has to be made with the
+    // XXH3 of the files of an import
+    public static bool may_match_any() {
+        bool result = true;
+        
+        mutex.lock();
+        if (sizes != null)
+            result = sizes.size > 0;
+        mutex.unlock();
+        
+        return result;
+    }
+    
     // True if any photo has no XXH3, which is when a thumbnail hash has an MD5 to be compared with
     public static bool has_legacy_photos() {
         bool result;

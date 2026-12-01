@@ -82,6 +82,7 @@ executable(
         'import/ThumbnailMaker.vala',
         'import/JpegAnalyzer.vala',
         'import/PhotoAnalyzer.vala',
+        'import/ImportIndex.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',
