@@ -125,6 +125,30 @@ public class TieredList<G> : Gee.AbstractList<G> {
         return old;
     }
 
+    // The leaf that holds position index, the position of the item in it, and how many items from
+    // there on (up to the end of the list) follow it in the leaf one after the other.  That is
+    // up to the end of the leaf, and no further than the end of any node on the way, where the
+    // next position is at the start of the next node (and not next in the leaf, unless the
+    // offset is a multiple of the width).
+    private unowned Node<G> leaf_at(int index, out int in_leaf, out int run) {
+        unowned Node<G> node = root;
+        int room = int.MAX;
+        for (int height = TIERS - 1; height > 0; height--) {
+            int child_bits = width_bits * height;
+            int slot = (index + node.offset) & ((1 << (child_bits + width_bits)) - 1);
+            node = node.children[slot >> child_bits];
+            index = slot & ((1 << child_bits) - 1);
+            int left = (1 << child_bits) - index;
+            if (left < room)
+                room = left;
+        }
+        
+        in_leaf = index;
+        run = room;
+        
+        return node;
+    }
+    
     public override G get(int index) {
         assert(index >= 0 && index < count);
 
@@ -319,10 +343,25 @@ public class TieredList<G> : Gee.AbstractList<G> {
         return true;
     }
     
+    // Goes through the leaves, not through the tree for each item.  The list must not change
+    // while it does.
     public override bool foreach(Gee.ForallFunc<G> f) {
-        for (int ctr = 0; ctr < count; ctr++) {
-            if (!f(get(ctr)))
-                return false;
+        int mask = (1 << width_bits) - 1;
+        int position = 0;
+        while (position < count) {
+            int in_leaf;
+            int run;
+            unowned Node<G> leaf = leaf_at(position, out in_leaf, out run);
+            if (run > count - position)
+                run = count - position;
+            
+            int offset = leaf.offset;
+            for (int ctr = 0; ctr < run; ctr++) {
+                if (!f(leaf.items[(in_leaf + ctr + offset) & mask]))
+                    return false;
+            }
+            
+            position += run;
         }
         
         return true;

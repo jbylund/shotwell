@@ -503,6 +503,31 @@ void test_batch_reference_counts() {
     assert(Item.live == before);
 }
 
+// foreach() goes through the leaves, and where a leaf ends depends on the offsets of the nodes
+// above it, which are not multiples of the width once items have been put in at the front
+void test_foreach_offsets() {
+    for (int bits = 1; bits <= 3; bits++) {
+        int cap = 1 << (bits * 3);
+        for (int count = 0; count <= cap; count++) {
+            TieredList<Item> list = new TieredList<Item>.with_width_bits(bits);
+            for (int ctr = 0; ctr < count; ctr++)
+                list.insert(ctr / 2, new_item());
+            
+            int position = 0;
+            list.foreach((item) => {
+                assert(item == list.get(position++));
+                return true;
+            });
+            assert(position == count);
+            
+            // and it stops when asked
+            int seen = 0;
+            assert(list.foreach((item) => { return ++seen < 3; }) == (count < 3));
+            assert(seen == int.min(count, 3));
+        }
+    }
+}
+
 void bench() {
     Rand rand = new Rand.with_seed(7);
     print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
@@ -706,6 +731,7 @@ void main(string[] args) {
     Test.add_func("/tiered-list/reference-counts", test_reference_counts);
     Test.add_func("/tiered-list/gee-interface", test_gee_interface);
     Test.add_func("/tiered-list/list-iterator", test_list_iterator);
+    Test.add_func("/tiered-list/foreach-offsets", test_foreach_offsets);
     Test.add_func("/tiered-list/runs", test_runs);
     Test.add_func("/tiered-list/scattered", test_scattered);
     Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);
