@@ -111,6 +111,25 @@ void add_resort_tests() {
         tail.add_all(items.slice(1400, 1500));
         assert_same_order(tail, expected);
     });
+
+    // the list changes how it stores its items when it grows past a few tens of thousands
+    Test.add_func("/sorted_list/add_all_across_the_storage_change", () => {
+        Gee.ArrayList<Item> items = make_items(60000, 3000);
+        Gee.ArrayList<Item> expected = reference_order(items, item_comparator);
+
+        SortedList<Item> batches = new SortedList<Item>(item_comparator);
+        for (int start = 0; start < items.size; start += 500)
+            batches.add_all(items.slice(start, int.min(start + 500, items.size)));
+        assert_same_order(batches, expected);
+
+        // single adds and removals on a list that has changed its storage
+        Item extra = new Item(1500, 1000000);
+        batches.add(extra);
+        assert(batches.size == 60001);
+        assert(batches.remove(extra));
+        assert(batches.size == 60000);
+        assert_same_order(batches, reference_order(items, item_comparator));
+    });
 }
 
 // Sorting moves items around as plain pointers; the sort must leave the references to every
