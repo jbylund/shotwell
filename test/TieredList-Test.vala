@@ -185,6 +185,164 @@ void test_reference_counts() {
     assert(Item.live == before);
 }
 
+// What the Gee interfaces do, against Gee.ArrayList
+void test_gee_interface() {
+    Rand rand = new Rand.with_seed(31);
+    TieredList<Item> list = new TieredList<Item>.with_width_bits(2);
+    Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+    
+    for (int round = 0; round < 60; round++) {
+        // grow, past the first capacity of 64
+        for (int ctr = 0; ctr < 10; ctr++) {
+            Item item = new_item();
+            int index = rand.int_range(0, mirror.size + 1);
+            list.insert(index, item);
+            mirror.insert(index, item);
+        }
+        
+        // set
+        Item replacement = new_item();
+        int at = rand.int_range(0, mirror.size);
+        list.set(at, replacement);
+        mirror.set(at, replacement);
+        
+        // index_of and contains, for items in and not in the list
+        Item probe = mirror[rand.int_range(0, mirror.size)];
+        assert(list.index_of(probe) == mirror.index_of(probe));
+        assert(list.contains(probe));
+        assert(!list.contains(new_item()));
+        assert(list.index_of(new_item()) == -1);
+        
+        // iterator and foreach
+        int position = 0;
+        foreach (Item item in list)
+            assert(item == mirror[position++]);
+        assert(position == mirror.size);
+        position = 0;
+        list.foreach((item) => {
+            assert(item == mirror[position++]);
+            return true;
+        });
+        position = 0;
+        list.foreach((item) => {
+            position++;
+            return position < 5;
+        });
+        assert(position == 5 || mirror.size < 5);
+        
+        // to_array, slice, read_only_view
+        Item[] array = list.to_array();
+        assert(array.length == mirror.size);
+        for (int ctr = 0; ctr < array.length; ctr++)
+            assert(array[ctr] == mirror[ctr]);
+        
+        int start = rand.int_range(0, mirror.size + 1);
+        int stop = rand.int_range(start, mirror.size + 1);
+        Gee.List<Item> slice = list.slice(start, stop);
+        Gee.List<Item> expected = mirror.slice(start, stop);
+        assert(slice.size == expected.size);
+        for (int ctr = 0; ctr < slice.size; ctr++)
+            assert(slice[ctr] == expected[ctr]);
+        
+        Gee.List<Item> view = list.read_only_view;
+        assert(view.size == mirror.size);
+        assert(view.read_only);
+        for (int ctr = 0; ctr < mirror.size; ctr += 7)
+            assert(view[ctr] == mirror[ctr]);
+        
+        // remove(item), remove_all, retain_all, add_all
+        Item gone = mirror[rand.int_range(0, mirror.size)];
+        assert(list.remove(gone));
+        assert(mirror.remove(gone));
+        assert(!list.remove(gone));
+        
+        Gee.ArrayList<Item> several = new Gee.ArrayList<Item>();
+        for (int ctr = 0; ctr < 3; ctr++)
+            several.add(mirror[rand.int_range(0, mirror.size)]);
+        assert(list.remove_all(several));
+        mirror.remove_all(several);
+        
+        Gee.ArrayList<Item> more = new Gee.ArrayList<Item>();
+        for (int ctr = 0; ctr < 4; ctr++)
+            more.add(new_item());
+        assert(list.add_all(more));
+        mirror.add_all(more);
+        
+        check_same(list, mirror, "gee interface");
+    }
+    
+    // retain_all keeps the items that are in both
+    Gee.ArrayList<Item> keep = new Gee.ArrayList<Item>();
+    for (int ctr = 0; ctr < mirror.size; ctr += 3)
+        keep.add(mirror[ctr]);
+    assert(list.retain_all(keep));
+    mirror.retain_all(keep);
+    check_same(list, mirror, "retain_all");
+}
+
+// A ListIterator: the same steps on a Gee.ArrayList and a TieredList must end the same
+void test_list_iterator() {
+    Rand rand = new Rand.with_seed(77);
+    TieredList<Item> list = new TieredList<Item>.with_width_bits(2);
+    Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+    for (int ctr = 0; ctr < 100; ctr++) {
+        Item item = new_item();
+        list.add(item);
+        mirror.add(item);
+    }
+    
+    Gee.ListIterator<Item> a = list.list_iterator();
+    Gee.ListIterator<Item> b = mirror.list_iterator();
+    for (int step = 0; step < 400; step++) {
+        int action = rand.int_range(0, 6);
+        switch (action) {
+            case 0:
+            case 1:
+                assert(a.has_next() == b.has_next());
+                if (a.has_next()) {
+                    assert(a.next() && b.next());
+                    assert(a.get() == b.get());
+                    assert(a.index() == b.index());
+                }
+                break;
+            case 2:
+                if (a.valid && b.valid) {
+                    a.remove();
+                    b.remove();
+                }
+                break;
+            case 3:
+                if (a.valid && b.valid) {
+                    Item item = new_item();
+                    a.set(item);
+                    b.set(item);
+                }
+                break;
+            case 4: {
+                Item item = new_item();
+                if (a.valid && b.valid) {
+                    a.add(item);
+                    b.add(item);
+                }
+                break;
+            }
+            default:
+                if (a is Gee.BidirIterator<Item> && b is Gee.BidirIterator<Item>) {
+                    Gee.BidirIterator<Item> pa = (Gee.BidirIterator<Item>) a;
+                    Gee.BidirIterator<Item> pb = (Gee.BidirIterator<Item>) b;
+                    assert(pa.has_previous() == pb.has_previous());
+                    if (pa.has_previous()) {
+                        assert(pa.previous() && pb.previous());
+                        assert(pa.get() == pb.get());
+                    }
+                }
+                break;
+        }
+        
+        check_same(list, mirror, "list iterator");
+    }
+}
+
 void bench() {
     Rand rand = new Rand.with_seed(7);
     print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
@@ -259,6 +417,8 @@ void main(string[] args) {
     Test.add_func("/tiered-list/fill-and-empty", test_fill_and_empty);
     Test.add_func("/tiered-list/nulls-and-clear", test_nulls_and_clear);
     Test.add_func("/tiered-list/reference-counts", test_reference_counts);
+    Test.add_func("/tiered-list/gee-interface", test_gee_interface);
+    Test.add_func("/tiered-list/list-iterator", test_list_iterator);
     if (Environment.get_variable("TIERED_LIST_BENCH") != null)
         Test.add_func("/tiered-list/bench", bench);
     Test.run();

@@ -19,7 +19,7 @@
 //
 // The items are owned references.  They are moved between slots as raw pointers, without taking
 // and dropping a reference, so every slot holds either nothing or exactly one reference.
-public class TieredList<G> : Object {
+public class TieredList<G> : Gee.AbstractList<G> {
     private const int TIERS = 3;
 
     private class Node<G> {
@@ -36,26 +36,30 @@ public class TieredList<G> : Object {
     private int count = 0;
     // for turning an item into an owned raw pointer and back
     private G[] scratch = new G[1];
-
-    public TieredList() {
-        this.with_width_bits(4);
+    private Gee.EqualDataFunc<G> equal_func;
+    
+    public TieredList(owned Gee.EqualDataFunc<G>? equal_func = null) {
+        this.with_width_bits(4, (owned) equal_func);
     }
-
+    
     // The tree holds up to 2^(3 * width_bits) items before it grows.  A small width is for tests
-    public TieredList.with_width_bits(int width_bits) {
+    public TieredList.with_width_bits(int width_bits, owned Gee.EqualDataFunc<G>? equal_func = null) {
         assert(width_bits >= 1 && width_bits * TIERS <= 30);
         this.width_bits = width_bits;
         this.root = new Node<G>();
+        this.equal_func = (owned) equal_func;
+        if (this.equal_func == null)
+            this.equal_func = Gee.Functions.get_equal_func_for(typeof(G));
     }
-
-    public int size {
+    
+    public override int size {
         get { return count; }
     }
-
-    public bool is_empty {
-        get { return count == 0; }
+    
+    public override bool read_only {
+        get { return false; }
     }
-
+    
     private inline int capacity {
         get { return 1 << (width_bits * TIERS); }
     }
@@ -72,9 +76,9 @@ public class TieredList<G> : Object {
         return pointer;
     }
 
-    private G? release(void *pointer) {
+    private G release(void *pointer) {
         raw(scratch)[0] = pointer;
-        G? item = scratch[0];
+        G item = scratch[0];
         scratch[0] = null;
 
         return item;
@@ -121,7 +125,7 @@ public class TieredList<G> : Object {
         return old;
     }
 
-    public new G? get(int index) {
+    public override G get(int index) {
         assert(index >= 0 && index < count);
 
         unowned Node<G> node = root;
@@ -262,27 +266,202 @@ public class TieredList<G> : Object {
         return removed;
     }
 
-    public void insert(int index, G? item) {
+    public override void insert(int index, G item) {
         assert(index >= 0 && index <= count);
-
+        
         insert_raw(index, acquire(item));
     }
-
-    public void add(G? item) {
+    
+    public override bool add(G item) {
         insert(count, item);
+        
+        return true;
     }
-
-    public G? remove_at(int index) {
+    
+    public override G remove_at(int index) {
         assert(index >= 0 && index < count);
-
+        
         return release(remove_raw(index));
     }
-
-    public void clear() {
+    
+    public override void set(int index, G item) {
+        assert(index >= 0 && index < count);
+        
+        // the old item is dropped with the reference that comes back
+        release(swap_at(root, TIERS - 1, index, acquire(item)));
+    }
+    
+    public override void clear() {
         root = new Node<G>();
         count = 0;
     }
-
+    
+    public override int index_of(G item) {
+        for (int ctr = 0; ctr < count; ctr++) {
+            if (equal_func(get(ctr), item))
+                return ctr;
+        }
+        
+        return -1;
+    }
+    
+    public override bool contains(G item) {
+        return index_of(item) >= 0;
+    }
+    
+    public override bool remove(G item) {
+        int index = index_of(item);
+        if (index < 0)
+            return false;
+        
+        remove_at(index);
+        
+        return true;
+    }
+    
+    public override bool foreach(Gee.ForallFunc<G> f) {
+        for (int ctr = 0; ctr < count; ctr++) {
+            if (!f(get(ctr)))
+                return false;
+        }
+        
+        return true;
+    }
+    
+    public override Gee.Iterator<G> iterator() {
+        return new Iter<G>(this);
+    }
+    
+    public override Gee.ListIterator<G> list_iterator() {
+        return new Iter<G>(this);
+    }
+    
+    public override Gee.List<G>? slice(int start, int stop) {
+        assert(start >= 0 && start <= stop && stop <= count);
+        
+        TieredList<G> result = new TieredList<G>();
+        for (int ctr = start; ctr < stop; ctr++)
+            result.add(get(ctr));
+        
+        return result;
+    }
+    
+    // Goes through the list by index, the way the iterator of Gee.ArrayList does
+    private class Iter<G> : Object, Gee.Traversable<G>, Gee.Iterator<G>, Gee.BidirIterator<G>,
+        Gee.ListIterator<G> {
+        private TieredList<G> list;
+        private int position = -1;
+        private bool removed = false;
+        
+        public Iter(TieredList<G> list) {
+            this.list = list;
+        }
+        
+        public bool next() {
+            if (position + 1 >= list.count)
+                return false;
+            
+            position++;
+            removed = false;
+            
+            return true;
+        }
+        
+        public bool has_next() {
+            return position + 1 < list.count;
+        }
+        
+        public bool first() {
+            if (list.count == 0)
+                return false;
+            
+            position = 0;
+            removed = false;
+            
+            return true;
+        }
+        
+        public bool has_previous() {
+            return position > 0 || (position == 0 && removed);
+        }
+        
+        public bool previous() {
+            if (!has_previous())
+                return false;
+            
+            if (removed)
+                removed = false;
+            else
+                position--;
+            
+            return true;
+        }
+        
+        public bool last() {
+            if (list.count == 0)
+                return false;
+            
+            position = list.count - 1;
+            removed = false;
+            
+            return true;
+        }
+        
+        public new G get() {
+            assert(valid);
+            
+            return list.get(position);
+        }
+        
+        public new void set(G item) {
+            assert(valid);
+            
+            list.set(position, item);
+        }
+        
+        public void remove() {
+            assert(valid);
+            
+            list.remove_at(position);
+            position--;
+            removed = true;
+        }
+        
+        public void add(G item) {
+            assert(position >= -1 && position < list.count);
+            
+            position++;
+            list.insert(position, item);
+            removed = false;
+        }
+        
+        public int index() {
+            assert(valid);
+            
+            return position;
+        }
+        
+        public bool valid {
+            get { return position >= 0 && position < list.count && !removed; }
+        }
+        
+        public bool read_only {
+            get { return false; }
+        }
+        
+        public bool foreach(Gee.ForallFunc<G> f) {
+            if (valid && !f(get()))
+                return false;
+            
+            while (next()) {
+                if (!f(get()))
+                    return false;
+            }
+            
+            return true;
+        }
+    }
+    
     // Builds the tree again with twice the width: eight times the capacity
     private void grow() {
         Node<G> old_root = root;
