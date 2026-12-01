@@ -2,427 +2,15 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-public enum ImportResult {
-    SUCCESS,
-    FILE_ERROR,
-    DECODE_ERROR,
-    DATABASE_ERROR,
-    USER_ABORT,
-    NOT_A_FILE,
-    PHOTO_EXISTS,
-    UNSUPPORTED_FORMAT,
-    NOT_AN_IMAGE,
-    DISK_FAILURE,
-    DISK_FULL,
-    CAMERA_ERROR,
-    FILE_WRITE_ERROR,
-    PIXBUF_CORRUPT_IMAGE;
-    
-    public string to_string() {
-        switch (this) {
-            case SUCCESS:
-                return _("Success");
-            
-            case FILE_ERROR:
-                return _("File error");
-            
-            case DECODE_ERROR:
-                return _("Unable to decode file");
-            
-            case DATABASE_ERROR:
-                return _("Database error");
-            
-            case USER_ABORT:
-                return _("User aborted import");
-            
-            case NOT_A_FILE:
-                return _("Not a file");
-            
-            case PHOTO_EXISTS:
-                return _("File already exists in database");
-            
-            case UNSUPPORTED_FORMAT:
-                return _("Unsupported file format");
 
-            case NOT_AN_IMAGE:
-                return _("Not an image file");
-            
-            case DISK_FAILURE:
-                return _("Disk failure");
-            
-            case DISK_FULL:
-                return _("Disk full");
-            
-            case CAMERA_ERROR:
-                return _("Camera error");
-            
-            case FILE_WRITE_ERROR:
-                return _("File write error");
-
-            case PIXBUF_CORRUPT_IMAGE:
-                return _("Corrupt image file");
-            
-            default:
-                return _("Imported failed (%d)").printf((int) this);
-        }
-    }
-    
-    public bool is_abort() {
-        switch (this) {
-            case ImportResult.DISK_FULL:
-            case ImportResult.DISK_FAILURE:
-            case ImportResult.USER_ABORT:
-                return true;
-            
-            default:
-                return false;
-        }
-    }
-    
-    public bool is_nonuser_abort() {
-        switch (this) {
-            case ImportResult.DISK_FULL:
-            case ImportResult.DISK_FAILURE:
-                return true;
-            
-            default:
-                return false;
-        }
-    }
-    
-    public static ImportResult convert_error(Error err, ImportResult default_result) {
-        if (err is FileError) {
-            FileError ferr = (FileError) err;
-            
-            if (ferr is FileError.NOSPC)
-                return ImportResult.DISK_FULL;
-            else if (ferr is FileError.IO)
-                return ImportResult.DISK_FAILURE;
-            else if (ferr is FileError.ISDIR)
-                return ImportResult.NOT_A_FILE;
-            else if (ferr is FileError.ACCES)
-                return ImportResult.FILE_WRITE_ERROR;
-            else if (ferr is FileError.PERM)
-                return ImportResult.FILE_WRITE_ERROR;
-            else
-                return ImportResult.FILE_ERROR;
-        } else if (err is IOError) {
-            IOError ioerr = (IOError) err;
-            
-            if (ioerr is IOError.NO_SPACE)
-                return ImportResult.DISK_FULL;
-            else if (ioerr is IOError.FAILED)
-                return ImportResult.DISK_FAILURE;
-            else if (ioerr is IOError.IS_DIRECTORY)
-                return ImportResult.NOT_A_FILE;
-            else if (ioerr is IOError.CANCELLED)
-                return ImportResult.USER_ABORT;
-            else if (ioerr is IOError.READ_ONLY)
-                return ImportResult.FILE_WRITE_ERROR;
-            else if (ioerr is IOError.PERMISSION_DENIED)
-                return ImportResult.FILE_WRITE_ERROR;
-            else
-                return ImportResult.FILE_ERROR;
-        } else if (err is GPhotoError) {
-            return ImportResult.CAMERA_ERROR;
-        } else if (err is Gdk.PixbufError) {
-            Gdk.PixbufError pixbuferr = (Gdk.PixbufError) err;
-
-            if (pixbuferr is Gdk.PixbufError.CORRUPT_IMAGE)
-                return ImportResult.PIXBUF_CORRUPT_IMAGE;
-            else if (pixbuferr is Gdk.PixbufError.INSUFFICIENT_MEMORY)
-                return default_result;
-            else if (pixbuferr is Gdk.PixbufError.BAD_OPTION)
-                return default_result;
-            else if (pixbuferr is Gdk.PixbufError.UNKNOWN_TYPE)
-                return ImportResult.UNSUPPORTED_FORMAT;
-            else if (pixbuferr is Gdk.PixbufError.UNSUPPORTED_OPERATION)
-                return default_result;
-            else if (pixbuferr is Gdk.PixbufError.FAILED)
-                return default_result;
-            else
-                return default_result;
-        }
-        
-        return default_result;
-    }
-}
-
-// A BatchImportJob describes a unit of work the BatchImport object should perform.  It returns
-// a file to be imported.  If the file is a directory, it is automatically recursed by BatchImport
-// to find all files that need to be imported into the library.
-//
-// NOTE: All methods may be called from the context of a background thread or the main GTK thread.
-// Implementations should be able to handle either situation.  The prepare method will always be
-// called by the same thread context.
-public abstract class BatchImportJob {
-    public abstract string get_dest_identifier();
-    
-    public abstract string get_source_identifier();
-    
-    public abstract bool is_directory();
-    
-    public abstract string get_basename();
-    
-    public abstract string get_path();
-    
-    public virtual DuplicatedFile? get_duplicated_file() {
-        return null;
-    }
-
-    public virtual File? get_associated_file() {
-        return null;
-    }
-    
-    // Attaches a sibling job (for RAW+JPEG)
-    public abstract void set_associated(BatchImportJob associated);
-    
-    // Returns the file size of the BatchImportJob or returns a file/directory which can be queried
-    // by BatchImportJob to determine it.  Returns true if the size is return, false if the File is
-    // specified.
-    // 
-    // filesize should only be returned if BatchImportJob represents a single file.
-    public abstract bool determine_file_size(out uint64 filesize, out File file_or_dir);
-    
-    // NOTE: prepare( ) is called from a background thread in the worker pool.  If the caller
-    // supplied a Cancellable, the job may use it to abort long-running work (e.g. a camera
-    // download) and should throw IOError.CANCELLED when it is cancelled.
-    public abstract bool prepare(out File file_to_import, out bool copy_to_library,
-        Cancellable? cancellable = null) throws Error;
-    
-    // Completes the import for the new library photo once it's been imported.
-    // If the job is directory based, this method will be called for each photo
-    // discovered in the directory. This method is only called for photographs
-    // that have been successfully imported.
-    //
-    // Returns true if any action was taken, false otherwise.
-    //
-    // NOTE: complete( )is called from the foreground thread
-    public virtual bool complete(MediaSource source, BatchImportRoll import_roll) throws Error {
-        return false;
-    }
-    
-    // returns a non-null DateTime value if this has a valid exposure time override, returns zero
-    // otherwise
-    public virtual DateTime? get_exposure_time_override() {
-        return null;
-    }
-
-    public virtual bool recurse() {
-        return true;
-    }
-}
-
-public class FileImportJob : BatchImportJob {
-    private File file_or_dir;
-    private bool copy_to_library;
-    private FileImportJob? associated = null;
-    private bool _recurse;
-    
-    public FileImportJob(File file_or_dir, bool copy_to_library, bool recurse) {
-        this.file_or_dir = file_or_dir;
-        this.copy_to_library = copy_to_library;
-        this._recurse = recurse;
-    }
-    
-    public override string get_dest_identifier() {
-        return file_or_dir.get_path();
-    }
-    
-    public override string get_source_identifier() {
-        return file_or_dir.get_path();
-    }
-    
-    public override bool is_directory() {
-        return query_is_directory(file_or_dir);
-    }
-    
-    public override string get_basename() {
-        return file_or_dir.get_basename();
-    }
-    
-    public override string get_path() {
-        return is_directory() ? file_or_dir.get_path() : file_or_dir.get_parent().get_path();
-    }
-    
-    public override void set_associated(BatchImportJob associated) {
-        this.associated = associated as FileImportJob;
-    }
-    
-    public override bool determine_file_size(out uint64 filesize, out File file) {
-        filesize = 0;
-        file = file_or_dir;
-        
-        return false;
-    }
-    
-    public override bool prepare(out File file_to_import, out bool copy,
-        Cancellable? cancellable = null) {
-        file_to_import = file_or_dir;
-        copy = copy_to_library;
-        
-        return true;
-    }
-    
-    public File get_file() {
-        return file_or_dir;
-    }
-
-    public override bool recurse() {
-        return this._recurse;
-    }
-}
-
-// A BatchImportRoll represents important state for a group of imported media.  If this is shared
-// among multiple BatchImport objects, the imported media will appear to have been imported all at
-// once.
-public class BatchImportRoll {
-    public ImportID import_id;
-    public ViewCollection generated_events = new ViewCollection("BatchImportRoll generated events");
-    
-    public BatchImportRoll() {
-        this.import_id = ImportID.generate();
-    }
-}
-
-// A BatchImportResult associates a particular job with a File that an import was performed on
-// and the import result.  A BatchImportJob can specify multiple files, so there is not necessarily
-// a one-to-one relationship between it and this object.
-//
-// Note that job may be null (in the case of a pre-failed job that must be reported) and file may
-// be null (for similar reasons).
-public class BatchImportResult {
-    public BatchImportJob job;
-    public File? file;
-    public string src_identifier;   // Source path
-    public string dest_identifier;  // Destination path
-    public ImportResult result;
-    public string? errmsg = null;
-    public DuplicatedFile? duplicate_of;
-    
-    public BatchImportResult(BatchImportJob job, File? file, string src_identifier, 
-        string dest_identifier, DuplicatedFile? duplicate_of, ImportResult result) {
-        this.job = job;
-        this.file = file;
-        this.src_identifier = src_identifier;
-        this.dest_identifier = dest_identifier;
-        this.duplicate_of = duplicate_of;
-        this.result = result;
-    }
-    
-    public BatchImportResult.from_error(BatchImportJob job, File? file, string src_identifier,
-        string dest_identifier, Error err, ImportResult default_result) {
-        this.job = job;
-        this.file = file;
-        this.src_identifier = src_identifier;
-        this.dest_identifier = dest_identifier;
-        this.result = ImportResult.convert_error(err, default_result);
-        this.errmsg = err.message;
-    }
-}
-
-public class ImportManifest {
-    public Gee.List<MediaSource> imported = new Gee.ArrayList<MediaSource>();
-    public Gee.List<BatchImportResult> success = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> camera_failed = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> failed = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> write_failed = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> skipped_photos = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> skipped_files = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> aborted = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> already_imported = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> corrupt_files = new Gee.ArrayList<BatchImportResult>();
-    public Gee.List<BatchImportResult> all = new Gee.ArrayList<BatchImportResult>();
-    public GLib.Timer timer;
-    
-    public ImportManifest(Gee.List<BatchImportJob>? prefailed = null,
-        Gee.List<BatchImportJob>? pre_already_imported = null) {
-        this.timer = new Timer();
-        if (prefailed != null) {
-            foreach (BatchImportJob job in prefailed) {
-                BatchImportResult batch_result = new BatchImportResult(job, null, 
-                    job.get_source_identifier(), job.get_dest_identifier(), null,
-                    ImportResult.FILE_ERROR);
-                    
-                add_result(batch_result);
-            }
-        }
-        
-        if (pre_already_imported != null) {
-            foreach (BatchImportJob job in pre_already_imported) {
-                BatchImportResult batch_result = new BatchImportResult(job,
-                    File.new_for_path(job.get_basename()),
-                    job.get_source_identifier(), job.get_dest_identifier(),
-                    job.get_duplicated_file(), ImportResult.PHOTO_EXISTS);
-                
-                add_result(batch_result);
-            }
-        }
-    }
-    
-    public void add_result(BatchImportResult batch_result) {
-        bool reported = true;
-        switch (batch_result.result) {
-            case ImportResult.SUCCESS:
-                success.add(batch_result);
-            break;
-
-            case ImportResult.USER_ABORT:
-                if (batch_result.file != null && !query_is_directory(batch_result.file))
-                    aborted.add(batch_result);
-                else
-                    reported = false;
-            break;
-
-            case ImportResult.UNSUPPORTED_FORMAT:
-                skipped_photos.add(batch_result);
-            break;
-
-            case ImportResult.NOT_A_FILE:
-            case ImportResult.NOT_AN_IMAGE:
-                skipped_files.add(batch_result);
-            break;
-            
-            case ImportResult.PHOTO_EXISTS:
-                already_imported.add(batch_result);
-            break;
-            
-            case ImportResult.CAMERA_ERROR:
-                camera_failed.add(batch_result);
-            break;
-            
-            case ImportResult.FILE_WRITE_ERROR:
-                write_failed.add(batch_result);
-            break;
-            
-            case ImportResult.PIXBUF_CORRUPT_IMAGE:
-                corrupt_files.add(batch_result);
-            break;
-            
-            default:
-                failed.add(batch_result);
-            break;
-        }
-        
-        if (reported)
-            all.add(batch_result);
-    }
-}
 
 // BatchImport performs the work of taking a file (supplied by BatchImportJob's) and properly importing
 // it into the system, including database additions and thumbnail creation.  It can be monitored by
 // multiple observers, but only one ImportReporter can be registered.
-//
-// TODO: With background threads. the better way to implement this is via a FSM (finite state 
-// machine) that exists in states and responds to various events thrown off by the background
-// jobs.  However, getting this code to a point that it works with threads is task enough, so it
-// will have to wait (especially since we'll want to write a generic FSM engine).
 public class BatchImport : Object {
     private const int WORK_SNIFFER_THROBBER_MSEC = 125;
     
-    // PrepareFilesJob hands the first prepared file to the import workers at once, and the
-    // rest in clusters of at most this many files or this much time. Every cluster blocks
-    // PrepareFilesJob until the main thread has taken it, so do not send them too often.
+    // The bytes of files that the pipeline holds in memory at most (SHOTWELL_HASH_AHEAD_MB changes it)
     private const int64 DEFAULT_HASH_AHEAD_MB = 2048;
     
     private static int64 get_hash_ahead_bytes() {
@@ -432,12 +20,9 @@ public class BatchImport : Object {
         return ((mb > 0) ? mb : DEFAULT_HASH_AHEAD_MB) * 1024 * 1024;
     }
     
-    public const int REPORT_EVERY_N_PREPARED_FILES = 100;
-    public const int REPORT_PREPARED_FILES_EVERY_N_MSEC = 500;
-    
     private const int READY_SOURCES_COUNT_OVERFLOW = 10;
     
-    // the outcomes of the v2 pipeline that wait for the main loop, and the time it takes for them at a time
+    // the outcomes of the pipeline that wait for the main loop, and the time it takes for them at a time
     private const int MAX_PENDING_OUTCOMES = 256;
     private const int OUTCOME_TICK_BUDGET_MSEC = 10;
     
@@ -576,16 +161,6 @@ public class BatchImport : Object {
         this.mark_duplicates_online = mark_duplicates_online;
     }
     
-    private void log_status(string where) {
-#if TRACE_IMPORT
-        debug("%s: to_perform=%d completed=%d ready_files=%d ready_thumbnails=%d display_queue=%d ready_sources=%d",
-            where, file_imports_to_perform, file_imports_completed, ready_files.size,
-            ready_thumbnails.size, display_imported_queue.size, ready_sources.size);
-        debug("%s workers: feeder=%d import=%d", where, feeder_workers.get_pending_job_count(),
-            import_workers.get_pending_job_count());
-#endif
-    }
-    
     private bool report_failure(BatchImportResult import_result) {
         bool proceed = true;
         
@@ -656,7 +231,6 @@ public class BatchImport : Object {
         
         flush_ready_sources();
         
-        log_status("Import completed: %s".printf(where));
         debug("Import complete after %f", manifest.timer.elapsed());
         
         // report completed to the reporter (called prior to the "import_complete" signal)
@@ -705,7 +279,6 @@ public class BatchImport : Object {
         
         ImportList source = ((ImportListJob) j).source;
         
-        log_status("on_work_sniffed_out");
         
         if (!report_failures(source.failures) || source.requests.size == 0) {
             report_completed("work sniffed out: nothing to do");
@@ -728,7 +301,6 @@ public class BatchImport : Object {
         
         ImportList source = ((ImportListJob) j).source;
         
-        log_status("on_sniffer_cancelled");
         
         report_failures(source.failures);
         report_completed("work sniffer cancelled");
@@ -772,201 +344,122 @@ public class BatchImport : Object {
     private bool check_file(ImportRequest request, ContentHashes full) {
         File file = request.file;
         PhotoFileFormat file_format = PhotoFileFormat.get_by_file_extension(file);
-        BatchImportResult import_result = null;
         
         // first check if file is already registered as a media object
         
         LibraryPhotoSourceCollection.State photo_state;
-        LibraryPhoto? photo = LibraryPhoto.global.get_state_by_file(file,
-            out photo_state);
-        if (photo != null) {
-            switch (photo_state) {
-                case LibraryPhotoSourceCollection.State.ONLINE:
-                case LibraryPhotoSourceCollection.State.OFFLINE:
-                case LibraryPhotoSourceCollection.State.EDITABLE:
-                case LibraryPhotoSourceCollection.State.DEVELOPER:
-                    import_result = new BatchImportResult(request.job, file,
-                        file.get_path(), file.get_path(),
-                        DuplicatedFile.create_from_file(photo.get_master_file()),
-                        ImportResult.PHOTO_EXISTS);
-                    
-                    if (photo_state == LibraryPhotoSourceCollection.State.OFFLINE)
-                        photo.mark_online();
-                break;
-                
-                case LibraryPhotoSourceCollection.State.TRASH:
-                    // let the code below deal with it
-                break;
-                
-                default:
-                    error("Unknown LibraryPhotoSourceCollection state: %s", photo_state.to_string());
-            }
-        }
-        
-        if (import_result != null) {
-            report_failure(import_result);
-            file_import_complete();
+        LibraryPhoto? photo = LibraryPhoto.global.get_state_by_file(file, out photo_state);
+        if (photo != null && photo_state != LibraryPhotoSourceCollection.State.TRASH) {
+            if (photo_state == LibraryPhotoSourceCollection.State.OFFLINE)
+                photo.mark_online();
             
-            return false;
+            return report_exists(request, DuplicatedFile.create_from_file(photo.get_master_file()));
         }
         
         VideoSourceCollection.State video_state;
         Video? video = Video.global.get_state_by_file(file, out video_state);
-        if (video != null) {
-            switch (video_state) {
-                case VideoSourceCollection.State.ONLINE:
-                case VideoSourceCollection.State.OFFLINE:
-                    import_result = new BatchImportResult(request.job, file,
-                        file.get_path(), file.get_path(),
-                        DuplicatedFile.create_from_file(video.get_master_file()),
-                        ImportResult.PHOTO_EXISTS);
-                    
-                    if (video_state == VideoSourceCollection.State.OFFLINE)
-                        video.mark_online();
-                break;
-                
-                case VideoSourceCollection.State.TRASH:
-                    // let the code below deal with it
-                break;
-                
-                default:
-                    error("Unknown VideoSourceCollection state: %s", video_state.to_string());
-            }
-        }
-        
-        if (import_result != null) {
-            report_failure(import_result);
-            file_import_complete();
+        if (video != null && video_state != VideoSourceCollection.State.TRASH) {
+            if (video_state == VideoSourceCollection.State.OFFLINE)
+                video.mark_online();
             
-            return false;
+            return report_exists(request, DuplicatedFile.create_from_file(video.get_master_file()));
         }
         
         // now check if the file is a duplicate
         
         if (request.is_video && Video.is_duplicate(file, full)) {
-            VideoID[] duplicate_ids =
-                VideoTable.get_instance().get_duplicate_ids(file,
-                full);
-            assert(duplicate_ids.length > 0);
-            
             DuplicatedFile? duplicated_file =
-                DuplicatedFile.create_from_video_id(duplicate_ids[0]);
+                DuplicatedFile.create_from_video_id(VideoTable.get_instance().get_duplicate_ids(file, full)[0]);
             
-            ImportResult result_code = ImportResult.PHOTO_EXISTS;
             if (mark_duplicates_online) {
-                Video? dupe_video =
-                    (Video) Video.global.get_offline_bin().fetch_by_master_file(file);
+                Video? dupe_video = (Video) Video.global.get_offline_bin().fetch_by_master_file(file);
                 if (dupe_video == null)
                     dupe_video = (Video) Video.global.get_offline_bin().fetch_by_hashes(full);
                 
-                if(dupe_video != null) {
-                    debug("duplicate video found offline, marking as online: %s",
-                        file.get_path());
+                if (dupe_video != null) {
+                    debug("duplicate video found offline, marking as online: %s", file.get_path());
                     
                     dupe_video.set_master_file(file);
                     dupe_video.mark_online();
                     
-                    duplicated_file = null;
-                    
-                    manifest.imported.add(dupe_video);
-                    report_progress(dupe_video.get_filesize());
-                    file_import_complete();
-                    
-                    result_code = ImportResult.SUCCESS;
+                    return report_revived(request, dupe_video);
                 }
             }
             
-            import_result = new BatchImportResult(request.job, file, 
-                file.get_path(), file.get_path(), duplicated_file,
-                result_code);
-            
-            if (result_code == ImportResult.SUCCESS) {
-                manifest.add_result(import_result);
-                
-                return false;
-            }
+            return report_exists(request, duplicated_file);
         }
         
-        if (get_in_current_import(file, full) != null) {
-            // this looks for duplicates within the import set, since Photo.is_duplicate
-            // only looks within already-imported photos for dupes
-            import_result = new BatchImportResult(request.job, file,
-                file.get_path(), file.get_path(),
-                DuplicatedFile.create_from_file(get_in_current_import(file, full)),
-                ImportResult.PHOTO_EXISTS);
-        } else if (Photo.is_duplicate(file, null, full,
-            file_format)) {
-            if (untrash_duplicates) {
-                // If a file is being linked and has a dupe in the trash, we take it out of the trash
-                // and revert its edits.
-                photo = LibraryPhoto.global.get_trashed_by_file(file);
-                
-                if (photo == null && !full.is_empty())
-                    photo = LibraryPhoto.global.get_trashed_by_hashes(full);
-                
-                if (photo != null) {
-                    debug("duplicate linked photo found in trash, untrashing and removing transforms for %s",
-                        file.get_path());
-                    
-                    photo.set_master_file(file);
-                    photo.untrash();
-                    photo.remove_all_transformations();
-                }
-            }
+        // within the import set, since Photo.is_duplicate only looks within already-imported photos for dupes
+        File? earlier = get_in_current_import(file, full);
+        if (earlier != null)
+            return report_exists(request, DuplicatedFile.create_from_file(earlier));
+        
+        if (!Photo.is_duplicate(file, null, full, file_format))
+            return true;
+        
+        if (untrash_duplicates) {
+            // If a file is being linked and has a dupe in the trash, we take it out of the trash
+            // and revert its edits.
+            photo = LibraryPhoto.global.get_trashed_by_file(file);
             
-            if (photo == null && mark_duplicates_online) {
-                // if a duplicate is found marked offline, make it online
-                photo = LibraryPhoto.global.get_offline_by_file(file);
-                
-                if (photo == null && !full.is_empty())
-                    photo = LibraryPhoto.global.get_offline_by_hashes(full);
-                
-                if (photo != null) {
-                    debug("duplicate photo found marked offline, marking online: %s",
-                        file.get_path());
-                    
-                    photo.set_master_file(file);
-                    photo.mark_online();
-                }
-            }
+            if (photo == null && !full.is_empty())
+                photo = LibraryPhoto.global.get_trashed_by_hashes(full);
             
             if (photo != null) {
-                import_result = new BatchImportResult(request.job, file,
-                    file.get_path(), file.get_path(), null,
-                    ImportResult.SUCCESS);
+                debug("duplicate linked photo found in trash, untrashing and removing transforms for %s",
+                    file.get_path());
                 
-                manifest.imported.add(photo);
-                manifest.add_result(import_result);
-                
-                report_progress(photo.get_filesize());
-                file_import_complete();
-                
-                return false;
+                photo.set_master_file(file);
+                photo.untrash();
+                photo.remove_all_transformations();
             }
-            
-            debug("duplicate photo detected, not importing %s", file.get_path());
-            
-            PhotoID[] photo_ids =
-                PhotoTable.get_instance().get_duplicate_ids(file, null,
-                full, file_format);
-            assert(photo_ids.length > 0);
-            
-            DuplicatedFile duplicated_file = DuplicatedFile.create_from_photo_id(photo_ids[0]);
-            
-            import_result = new BatchImportResult(request.job, file, 
-                file.get_path(), file.get_path(), duplicated_file,
-                ImportResult.PHOTO_EXISTS); 
         }
         
-        if (import_result != null) {
-            report_failure(import_result);
-            file_import_complete();
+        if (photo == null && mark_duplicates_online) {
+            // if a duplicate is found marked offline, make it online
+            photo = LibraryPhoto.global.get_offline_by_file(file);
             
-            return false;
+            if (photo == null && !full.is_empty())
+                photo = LibraryPhoto.global.get_offline_by_hashes(full);
+            
+            if (photo != null) {
+                debug("duplicate photo found marked offline, marking online: %s", file.get_path());
+                
+                photo.set_master_file(file);
+                photo.mark_online();
+            }
         }
         
+        if (photo != null)
+            return report_revived(request, photo);
         
-        return true;
+        debug("duplicate photo detected, not importing %s", file.get_path());
+        
+        return report_exists(request, DuplicatedFile.create_from_photo_id(
+            PhotoTable.get_instance().get_duplicate_ids(file, null, full, file_format)[0]));
+    }
+    
+    // The library has the file: it is reported as one that is there already
+    private bool report_exists(ImportRequest request, DuplicatedFile? duplicate_of) {
+        File file = request.file;
+        report_failure(new BatchImportResult(request.job, file, file.get_path(), file.get_path(), duplicate_of,
+            ImportResult.PHOTO_EXISTS));
+        file_import_complete();
+        
+        return false;
+    }
+    
+    // The library has the file in the trash or offline: it is brought back, and counted as imported
+    private bool report_revived(ImportRequest request, MediaSource source) {
+        File file = request.file;
+        manifest.imported.add(source);
+        manifest.add_result(new BatchImportResult(request.job, file, file.get_path(), file.get_path(), null,
+            ImportResult.SUCCESS));
+        
+        report_progress(source.get_filesize());
+        file_import_complete();
+        
+        return false;
     }
     
     // Puts a file that has been copied and prepared into the library: its row, its tombstone, the RAW developer
@@ -1326,7 +819,6 @@ public class BatchImport : Object {
         ThumbnailWriterJob job = (ThumbnailWriterJob) j;
         CompletedImportObject completed = job.completed_import_source;
         
-        log_status("on_thumbnail_writer_completed");
         
         if (completed.batch_result.result != ImportResult.SUCCESS) {
             warning("Failed to import %s: unable to write thumbnails (%s)",
@@ -1362,7 +854,6 @@ public class BatchImport : Object {
         ThumbnailWriterJob job = (ThumbnailWriterJob) j;
         CompletedImportObject completed = job.completed_import_source;
         
-        log_status("on_thumbnail_writer_cancelled");
         
         if (completed.source is LibraryPhoto)
             LibraryPhoto.import_failed(completed.source as LibraryPhoto);
@@ -1395,7 +886,6 @@ public class BatchImport : Object {
         // the user_preview and thumbnails in the CompletedImportObjects are not available at 
         // this stage
         
-        log_status("flush_ready_sources (%d)".printf(ready_sources.size));
         
         Gee.ArrayList<MediaSource> all = new Gee.ArrayList<MediaSource>();
         Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
@@ -1452,7 +942,6 @@ public class BatchImport : Object {
         if (cancellable.is_cancelled())
             debug("Importing %d photos at once", display_imported_queue.size);
         
-        log_status("display_imported_timer");
         
         // hand over every source that is ready, in the order they finished, until the time budget
         // of this tick is used up; the rest wait for the next tick, so the GTK event queue still
@@ -1495,129 +984,3 @@ public class BatchImport : Object {
     }
 } /* class BatchImport */
 
-public class DuplicatedFile : Object {
-    private VideoID? video_id;
-    private PhotoID? photo_id;
-    private File? file;
-    
-    private DuplicatedFile() {
-        this.video_id = null;
-        this.photo_id = null;
-        this.file = null;
-    }
-    
-    public static DuplicatedFile create_from_photo_id(PhotoID photo_id) {
-        assert(photo_id.is_valid());
-        
-        DuplicatedFile result = new DuplicatedFile();
-        result.photo_id = photo_id;
-        return result;
-    }
-    
-    public static DuplicatedFile create_from_video_id(VideoID video_id) {
-        assert(video_id.is_valid());
-        
-        DuplicatedFile result = new DuplicatedFile();
-        result.video_id = video_id;
-        return result;
-    }
-    
-    public static DuplicatedFile create_from_file(File file) {
-        DuplicatedFile result = new DuplicatedFile();
-        
-        result.file = file;
-        
-        return result;
-    }
-    
-    public File get_file() {
-        if (file != null) {
-            return file;
-        } else if (photo_id != null) {
-            Photo photo_object = (Photo) LibraryPhoto.global.fetch(photo_id);
-            file = photo_object.get_master_file();
-            return file;
-        } else if (video_id != null) {
-            Video video_object = (Video) Video.global.fetch(video_id);
-            file = video_object.get_master_file();
-            return file;
-        } else {
-            assert_not_reached();
-        }
-    }
-}
-
-private class CompletedImportObject {
-    public Thumbnails? thumbnails;
-    public BatchImportResult batch_result;
-    public MediaSource source;
-    public BatchImportJob original_job;
-    public Gdk.Pixbuf user_preview;
-    
-    // The thumbnails are not made from the image the photo shows; regenerate them once written
-    public bool regenerate_thumbnails = false;
-    
-    // The files that were copied into the library for the photo
-    public Gee.ArrayList<File> copies = new Gee.ArrayList<File>();
-    
-    // Deletes them: the photo is not imported, and nothing else refers to them
-    public void delete_copies() {
-        foreach (File copy in copies) {
-            try {
-                copy.delete(null);
-            } catch (Error err) {
-                warning("Unable to delete the copy of a file that was not imported %s: %s", copy.get_path(),
-                    err.message);
-            }
-        }
-        copies.clear();
-    }
-    
-    // The thumbnails as JPEG files, to be written as they are; then `thumbnails` is null
-    public EncodedThumbnail[]? encoded = null;
-    
-    public CompletedImportObject(MediaSource source, Thumbnails? thumbnails,
-        BatchImportJob original_job, BatchImportResult import_result, Gdk.Pixbuf? preview = null) {
-        this.thumbnails = thumbnails;
-        this.batch_result = import_result;
-        this.source = source;
-        this.original_job = original_job;
-        user_preview = (preview != null) ? preview : thumbnails.get(ThumbnailCache.Size.LARGEST);
-    }
-}
-
-private class ThumbnailWriterJob : BackgroundJob {
-    public CompletedImportObject completed_import_source;
-    
-    public ThumbnailWriterJob(BatchImport owner, CompletedImportObject completed_import_source,
-        CompletionCallback callback, Cancellable cancellable, CancellationCallback cancel_callback) {
-        base (owner, callback, cancellable, cancel_callback);
-        
-        assert(completed_import_source.thumbnails != null || completed_import_source.encoded != null);
-        this.completed_import_source = completed_import_source;
-        
-        set_completion_priority(Priority.LOW);
-    }
-    
-    public override void execute() {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.WORKER_THUMBNAIL_WRITER); bench_scope.start();
-#endif
-        try {
-            if (completed_import_source.encoded != null)
-                ThumbnailCache.import_encoded(completed_import_source.source,
-                    completed_import_source.encoded, true);
-            else
-                ThumbnailCache.import_thumbnails(completed_import_source.source,
-                    completed_import_source.thumbnails, true);
-            completed_import_source.batch_result.result = ImportResult.SUCCESS;
-        } catch (Error err) {
-            completed_import_source.batch_result.result = ImportResult.convert_error(err,
-                ImportResult.FILE_ERROR);
-        }
-        
-        // destroy the thumbnails (but not the user preview) to free up memory
-        completed_import_source.thumbnails = null;
-        completed_import_source.encoded = null;
-    }
-}
