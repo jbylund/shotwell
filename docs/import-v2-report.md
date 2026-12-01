@@ -19,7 +19,7 @@ Written at the end of a session that worked through `import-v2-goal.md`. Branch 
 
 | Case | Old import | v2 | Target | Stretch | What limits it |
 |---|---:|---:|---:|---:|---|
-| JPEG `real3k` | 531 | **609** (595 to 622) | 650 | 690 | the work of a JPEG import, which the floor tool with its steps measures at 500 to 600 files/s on this machine (next section); the 650 and 690 were set against a floor that counted only the decode and are **not reachable** without making the job cheaper |
+| JPEG `real3k` | 531 | **609** (595 to 622) | 600 (the floor) | the floor is the limit | the work of a JPEG import, which the floor tool with its steps measures at 500 to 600 files/s on this machine (next section); the 650 and 690 were set against a floor that counted only the decode and are **not reachable** without making the job cheaper |
 | RAW `raw600` | 111 | **137** (130 to 137) | 150 | 190 | the DNG development (about 40% of the worker CPU) and the copy: the workers are busy 89% of the time; 24 to 36 workers give 130 to 137 |
 | RAW+JPEG `rawjpeg600` | 88 | **483** (432 to 497) | 250 | 400 | the camera JPEG decode; the main thread no longer regenerates thumbnails (it did, for 55 of the 273 pairs, 4.5 s of the 5.3 s) |
 

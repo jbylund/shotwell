@@ -1,6 +1,6 @@
 # Import pipeline: a design from scratch
 
-Status: proposal, 2026-11-30. This describes the import pipeline that we would write if we started
+Status: proposal, 2026-11-30; building has started the same day (section 13, and `import-pipeline-v2-plan.md` for what exists and what is next). This describes the import pipeline that we would write if we started
 over, with what we measured in `import-performance-plan.md` (section 13) and in the fork's
 pull requests in mind. `import-performance-plan.md` is the way from the code as it is to a better one
 in steps; this is where those steps are meant to end up, and what has to be true of it.
@@ -21,7 +21,7 @@ find out again what the one before knew. That is the case for a different struct
 
 1. Every byte of a source file is read from the device once (section 3, P1).
 2. The throughput is close to what the machine can do (P9, with the measured floor of Plan 13.10).
-3. Less code, and the code is shared by everything that reads files into the library (section 6).
+3. Less code, and the code is shared by everything that reads files into the library (section 6). This is a goal of its own and not a means to speed: the same job (reading the metadata, hashing a file, reading a picture, scaling it, making thumbnails, writing a file into the library) is done in 7 to 95 places of `src/` today (`import-pipeline-v2-plan.md`, section 1 has the counts), and the objects that carry the facts of one file from stage to stage are seven. It is measured by those counts and by the lines of `BatchImport.vala` when the old stages are deleted.
 4. The result of an import does not depend on the timing of the threads (P11).
 
 **Not goals**: a different database schema, different thumbnail sizes or cache layout, a different
@@ -524,3 +524,14 @@ git worktree add ../shotwell-full wip/full
 **Standing rules from the owner**: fork-only decisions are fine (libjpeg outside the glycin sandbox);
 confirm before outward actions; normal pushes only, no force-push; keep local paths and user names out of
 issue and PR text.
+
+## 13. What building it has shown so far (2026-11-30)
+
+Written after the design, from the measurements and the code; the sections above are not changed by it, but some of their numbers are better known now.
+
+- **P8 (the cost of a file does not depend on the size of the library) was not met, and most of the reason was one function.** A 3,000 photo import into a library of 100,000 photos took 2.9 times as long per file as into an empty one (985 to 338 files/s on the corpus of that time). The main thread's time per file grew from 0.68 to 2.40 ms, mostly in `SortedList` merge sorting the whole list for every batch that was added. A batch insert for `SortedList` (fork PR 60, about 150 lines) makes the slowdown 30% to 8% on the composite, with the other containers of the machine paused (`import-measurements/p8-results.md`). The rewrite is not needed for that part. A first corpus of one file size and one 357 x 233 image also made the monitor look like a second cause; it was an artifact (`jpeg-thumbnail-findings.md`, section 1).
+- **The ceiling of P9 is per kind of file, and only the JPEG one is known.** 767 files/s for JPEG on this machine (`floorbench`, read once, XXH3, scaled decode); the prototype of the whole design (`import-pipeline-prototype/`: one read, one decode, three thumbnails in process, the rows in batches, no events or tags) reaches 650 to 664, 85% to 87% of it. For RAW and RAW+JPEG the corpora and the old numbers exist (94 files/s and 38 pairs/s) but not a ceiling. The decode of a JPEG is 73% of the CPU of the old worker (21.6 of 29.5 ms) and is the floor.
+- **P5 (one decode, the smallest scale, the thumbnails from the one before) has a number for its test.** Against a reference made from the full size image, the thumbnails of the old import and of the prototype are as far off, and both are about 1 of 255 (mean, over every colour channel) from what a quality 90 JPEG of the perfect thumbnail is; they differ from each other by 1.7 to 2.3 of 255. The tolerance of the test of P5 is that, not the 1 to 2 of 255 of section 2 (F3), which the encoding alone is more than. The sizes of the application's thumbnails are not plain rounding and have to be copied from its code.
+- **The cost around the decode can be taken away on the old structure too, and was:** the encode of the thumbnails in the worker and an area scaler for the two scalings took the old import from 420 to 579 files/s (`jpeg-thumbnail-findings.md`). What is left of the gap to the prototype is what this design is about: the single read, the main thread's work per file, the hand offs.
+- **A reference count test belongs with every piece of code that holds objects through generics.** A first version of the batch insert leaked a reference per comparison; the order test did not see it, the fork's reference test did.
+- **Tests alone, with nothing of the application, make the parts cheap to build and to trust**: `FileFacts`, `BufferedFileReader` and `ThumbnailMaker` are in `src/import/` with their tests (14 tests pass in the composite); `BlockReader` has one loop for both ways of reading and `BudgetHold` is shared with the old import.
