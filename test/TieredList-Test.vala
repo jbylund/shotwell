@@ -343,6 +343,166 @@ void test_list_iterator() {
     }
 }
 
+// Runs of items in and out in one go, for lengths from one item to more than the whole tree holds
+// (which grows it), at the front, in the middle and at the back
+void test_runs() {
+    Rand rand = new Rand.with_seed(2024);
+    for (int bits = 1; bits <= 3; bits++) {
+        int cap = 1 << (bits * 3);
+        for (int trial = 0; trial < 400; trial++) {
+            TieredList<Item> list = new TieredList<Item>.with_width_bits(bits);
+            Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+            int start_size = rand.int_range(0, cap);
+            for (int ctr = 0; ctr < start_size; ctr++) {
+                Item item = new_item();
+                list.add(item);
+                mirror.add(item);
+            }
+            // sometimes with the tree wrapped around
+            for (int ctr = rand.int_range(0, 6); ctr > 0 && mirror.size > 0; ctr--) {
+                Item moved = list.remove_at(0);
+                assert(moved == mirror.remove_at(0));
+                list.add(moved);
+                mirror.add(moved);
+            }
+            
+            for (int step = 0; step < 6; step++) {
+                int index = pick(rand, (Where) rand.int_range(0, 6), mirror.size);
+                // up to a few times the width, up to more than the capacity
+                int max_length = rand.boolean() ? (1 << bits) * 3 : cap + cap / 2;
+                int length = rand.int_range(1, max_length + 1);
+                
+                Gee.ArrayList<Item> added = new Gee.ArrayList<Item>();
+                for (int ctr = 0; ctr < length; ctr++)
+                    added.add(new_item());
+                list.insert_all_at(index, added);
+                mirror.insert_all(index, added);
+                check_same(list, mirror, "insert_all_at");
+                
+                if (mirror.size > 0) {
+                    int from = pick(rand, (Where) rand.int_range(0, 6), mirror.size - 1);
+                    int take = rand.int_range(0, int.min(mirror.size - from, max_length) + 1);
+                    list.remove_range(from, take);
+                    for (int ctr = 0; ctr < take; ctr++)
+                        mirror.remove_at(from);
+                    check_same(list, mirror, "remove_range");
+                }
+            }
+        }
+    }
+}
+
+// The same items in many places at once, and many places out at once
+void test_scattered() {
+    Rand rand = new Rand.with_seed(808);
+    for (int bits = 1; bits <= 3; bits++) {
+        int cap = 1 << (bits * 3);
+        foreach (int density in new int[] { 1, 3, 10, 40, 100 }) {
+            for (int trial = 0; trial < 60; trial++) {
+                TieredList<Item> list = new TieredList<Item>.with_width_bits(bits);
+                Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+                int start_size = rand.int_range(0, cap * 2);
+                for (int ctr = 0; ctr < start_size; ctr++) {
+                    Item item = new_item();
+                    list.add(item);
+                    mirror.add(item);
+                }
+                
+                // density is the percentage of the list that is added: 1 to 100
+                int total = start_size * density / 100 + rand.int_range(0, 3);
+                int[] positions = new int[total];
+                for (int ctr = 0; ctr < total; ctr++) {
+                    // clustered a part of the time, so that there are equal positions
+                    positions[ctr] = rand.int_range(0, 4) == 0 && ctr > 0 ? positions[ctr - 1]
+                        : rand.int_range(0, start_size + 1);
+                }
+                // sort
+                for (int ctr = 1; ctr < total; ctr++) {
+                    int moving = positions[ctr];
+                    int pos = ctr;
+                    while (pos > 0 && positions[pos - 1] > moving) {
+                        positions[pos] = positions[pos - 1];
+                        pos--;
+                    }
+                    positions[pos] = moving;
+                }
+                
+                Gee.ArrayList<Item> added = new Gee.ArrayList<Item>();
+                for (int ctr = 0; ctr < total; ctr++)
+                    added.add(new_item());
+                list.insert_many(positions, added);
+                
+                // the expected: from the back, so the positions stay valid
+                for (int ctr = total - 1; ctr >= 0; ctr--) {
+                    // equal positions: the later one is inserted first, at the same place, which
+                    // puts it after the earlier ones
+                    mirror.insert(positions[ctr], added[ctr]);
+                }
+                check_same(list, mirror, "insert_many");
+                
+                // remove some of them, in runs and singly
+                int[] picked = new int[mirror.size];
+                int picked_count = 0;
+                int percent = density;
+                for (int ctr = 0; ctr < mirror.size; ctr++) {
+                    bool in_run = picked_count > 0 && picked[picked_count - 1] == ctr - 1 && rand.int_range(0, 3) > 0;
+                    if (in_run || rand.int_range(0, 100) < percent)
+                        picked[picked_count++] = ctr;
+                }
+                int[] indexes = picked[0 : picked_count];
+                list.remove_indexes(indexes);
+                for (int ctr = picked_count - 1; ctr >= 0; ctr--)
+                    mirror.remove_at(indexes[ctr]);
+                check_same(list, mirror, "remove_indexes");
+            }
+        }
+    }
+}
+
+// The references of items put in and taken out in batches
+void test_batch_reference_counts() {
+    int before = Item.live;
+    Rand rand = new Rand.with_seed(3);
+    TieredList<Item> list = new TieredList<Item>.with_width_bits(2);
+    
+    for (int round = 0; round < 40; round++) {
+        int total = rand.int_range(1, 120);
+        int[] positions = new int[total];
+        Gee.ArrayList<Item> added = new Gee.ArrayList<Item>();
+        for (int ctr = 0; ctr < total; ctr++) {
+            positions[ctr] = list.size == 0 ? 0 : rand.int_range(0, list.size + 1);
+            added.add(new_item());
+        }
+        for (int ctr = 1; ctr < total; ctr++) {
+            int moving = positions[ctr];
+            int pos = ctr;
+            while (pos > 0 && positions[pos - 1] > moving) {
+                positions[pos] = positions[pos - 1];
+                pos--;
+            }
+            positions[pos] = moving;
+        }
+        int expected_live = Item.live;
+        list.insert_many(positions, added);
+        assert(Item.live == expected_live);
+        for (int ctr = 0; ctr < list.size; ctr++)
+            assert(list.get(ctr).ref_count == (added.contains(list.get(ctr)) ? 3 : 2));
+        added = null;
+        
+        int[] gone = new int[list.size / 3];
+        for (int ctr = 0; ctr < gone.length; ctr++)
+            gone[ctr] = ctr * 3 + rand.int_range(0, 3);
+        list.remove_indexes(gone);
+        assert(Item.live == before + list.size);
+        
+        list.remove_range(0, list.size / 4);
+        assert(Item.live == before + list.size);
+    }
+    
+    list = null;
+    assert(Item.live == before);
+}
+
 void bench() {
     Rand rand = new Rand.with_seed(7);
     print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
@@ -411,6 +571,133 @@ void bench() {
     }
 }
 
+int[] sorted_random(Rand rand, int count, int upper) {
+    int[] values = new int[count];
+    for (int ctr = 0; ctr < count; ctr++)
+        values[ctr] = rand.int_range(0, upper);
+    // a heap sort would do; this is a bench, the arrays are small
+    GLib.qsort_with_data<int>(values, sizeof(int), (a, b) => a - b);
+    
+    return values;
+}
+
+// Batches: Gee goes through the list once for each item (from the back), the tiered list in one
+// go; microseconds per batch
+void bench_batch() {
+    Rand rand = new Rand.with_seed(11);
+    print("\n%10s %-26s %12s %12s\n", "items", "batch", "Gee us", "Tiered us");
+    foreach (int n in new int[] { 100000, 1000000 }) {
+        foreach (int total in new int[] { 75, 1000, 10000, n / 4 }) {
+            // scattered
+            double[] insert_scattered = new double[2];
+            double[] remove_scattered = new double[2];
+            for (int kind = 0; kind < 2; kind++) {
+                Gee.ArrayList<Item> gee = new Gee.ArrayList<Item>();
+                TieredList<Item> tiered = new TieredList<Item>();
+                for (int ctr = 0; ctr < n; ctr++) {
+                    Item item = new Item(ctr);
+                    gee.add(item);
+                    tiered.add(item);
+                }
+                int[] positions = sorted_random(rand, total, n + 1);
+                Gee.ArrayList<Item> added = new Gee.ArrayList<Item>();
+                for (int ctr = 0; ctr < total; ctr++)
+                    added.add(new Item(0));
+                
+                int64 start = get_monotonic_time();
+                if (kind == 0) {
+                    for (int ctr = total - 1; ctr >= 0; ctr--)
+                        gee.insert(positions[ctr], added[ctr]);
+                } else {
+                    tiered.insert_many(positions, added);
+                }
+                insert_scattered[kind] = get_monotonic_time() - start;
+                
+                int[] indexes = sorted_random(rand, total * 2, gee.size);
+                // unique
+                int[] unique = new int[indexes.length];
+                int unique_count = 0;
+                foreach (int index in indexes) {
+                    if (unique_count == 0 || unique[unique_count - 1] != index)
+                        unique[unique_count++] = index;
+                }
+                unique = unique[0 : unique_count];
+                start = get_monotonic_time();
+                if (kind == 0) {
+                    for (int ctr = unique.length - 1; ctr >= 0; ctr--)
+                        gee.remove_at(unique[ctr]);
+                } else {
+                    tiered.remove_indexes(unique);
+                }
+                remove_scattered[kind] = get_monotonic_time() - start;
+            }
+            print("%10d %-26s %12.0f %12.0f\n", n, "insert %d scattered".printf(total),
+                insert_scattered[0], insert_scattered[1]);
+            print("%10d %-26s %12.0f %12.0f\n", n, "remove ~%d scattered".printf(total * 2),
+                remove_scattered[0], remove_scattered[1]);
+        }
+        
+        // a run in the middle
+        foreach (int total in new int[] { 100, 10000 }) {
+            Gee.ArrayList<Item> gee = new Gee.ArrayList<Item>();
+            TieredList<Item> tiered = new TieredList<Item>();
+            for (int ctr = 0; ctr < n; ctr++) {
+                Item item = new Item(ctr);
+                gee.add(item);
+                tiered.add(item);
+            }
+            Gee.ArrayList<Item> added = new Gee.ArrayList<Item>();
+            for (int ctr = 0; ctr < total; ctr++)
+                added.add(new Item(0));
+            int64 start = get_monotonic_time();
+            gee.insert_all(n / 2, added);
+            double gee_insert = get_monotonic_time() - start;
+            start = get_monotonic_time();
+            tiered.insert_all_at(n / 2, added);
+            double tiered_insert = get_monotonic_time() - start;
+            start = get_monotonic_time();
+            for (int ctr = 0; ctr < total; ctr++)
+                gee.remove_at(n / 2);
+            double gee_remove = get_monotonic_time() - start;
+            start = get_monotonic_time();
+            tiered.remove_range(n / 2, total);
+            double tiered_remove = get_monotonic_time() - start;
+            print("%10d %-26s %12.0f %12.0f\n", n, "insert run of %d".printf(total), gee_insert, tiered_insert);
+            print("%10d %-26s %12.0f %12.0f\n", n, "remove run of %d".printf(total), gee_remove, tiered_remove);
+        }
+    }
+}
+
+// The width the tree starts with: the cost of a random insert and of get
+void bench_width() {
+    Rand rand = new Rand.with_seed(13);
+    print("\n%10s %6s %12s %12s %12s\n", "items", "width", "insert us", "remove us", "get us");
+    foreach (int n in new int[] { 1000, 10000, 100000, 1000000 }) {
+        for (int bits = 3; bits <= 7; bits++) {
+            if ((1 << (bits * 3)) < n)
+                continue;
+            TieredList<Item> list = new TieredList<Item>.with_width_bits(bits);
+            for (int ctr = 0; ctr < n; ctr++)
+                list.add(new Item(ctr));
+            int ops = 20000;
+            int64 start = get_monotonic_time();
+            for (int ctr = 0; ctr < ops; ctr++)
+                list.insert(rand.int_range(0, n), new Item(0));
+            double insert = (get_monotonic_time() - start) / (double) ops;
+            start = get_monotonic_time();
+            for (int ctr = 0; ctr < ops; ctr++)
+                list.remove_at(rand.int_range(0, n));
+            double remove = (get_monotonic_time() - start) / (double) ops;
+            Item sink = null;
+            start = get_monotonic_time();
+            for (int ctr = 0; ctr < ops * 10; ctr++)
+                sink = list.get(rand.int_range(0, n));
+            double get = (get_monotonic_time() - start) / (double) (ops * 10);
+            print("%10d %6d %12.3f %12.3f %12.3f\n", n, 1 << bits, insert, remove, get);
+        }
+    }
+}
+
 void main(string[] args) {
     Test.init(ref args);
     Test.add_func("/tiered-list/mixed", test_mixed);
@@ -419,7 +706,13 @@ void main(string[] args) {
     Test.add_func("/tiered-list/reference-counts", test_reference_counts);
     Test.add_func("/tiered-list/gee-interface", test_gee_interface);
     Test.add_func("/tiered-list/list-iterator", test_list_iterator);
-    if (Environment.get_variable("TIERED_LIST_BENCH") != null)
+    Test.add_func("/tiered-list/runs", test_runs);
+    Test.add_func("/tiered-list/scattered", test_scattered);
+    Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);
+    if (Environment.get_variable("TIERED_LIST_BENCH") != null) {
         Test.add_func("/tiered-list/bench", bench);
+        Test.add_func("/tiered-list/bench-batch", bench_batch);
+        Test.add_func("/tiered-list/bench-width", bench_width);
+    }
     Test.run();
 }
