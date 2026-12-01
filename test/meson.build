@@ -28,6 +28,10 @@ regexp_replace_test = executable('regexp-replace-test',
                                  ['RegexpReplace.vala', 'DatabaseTable.vala'],
                                  dependencies: [gee, gio, sqlite])
 
+sorted_list_batch_test = executable('sorted-list-batch-test',
+  ['SortedListBatch-Test.vala', 'SortedList.vala'],
+  dependencies: [gee])
+
 asyncable_background_job_test = executable('asyncable-background-job-test',
   ['testAsyncableBackgroundJob.vala'],
   dependencies: [gee, gio, threads_lib_dep])
@@ -35,4 +39,5 @@ asyncable_background_job_test = executable('asyncable-background-job-test',
 test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
 test('regexp-replace', regexp_replace_test)
+test('sorted-list-batch', sorted_list_batch_test)
 test('asyncable-background-job', asyncable_background_job_test)
