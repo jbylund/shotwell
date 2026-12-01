@@ -61,7 +61,10 @@ for n in range(new):
     os.link(os.path.join(variants, "v%04d.jpg" % k), name)
     row = dict(sample)
     row.update(filename=name, filesize=sizes[k], timestamp=stamp, exposure_time=946684800 + rnd.randrange(20 * 365 * 86400),
-               event_id=event, md5="%032x" % rnd.getrandbits(128), time_created=now, import_id=import_id)
+               event_id=event, time_created=now, import_id=import_id)
+    if sample["md5"] is not None:
+        # only for builds that write an MD5; the v2 import writes none
+        row["md5"] = "%032x" % rnd.getrandbits(128)
     rows.append((pid,) + tuple(row[c] for c in columns))
 with conn:
     conn.executemany(event_insert, events)
