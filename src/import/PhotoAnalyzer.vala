@@ -19,6 +19,9 @@ public class PhotoAnalysis {
     // The thumbnails of the photo, LARGE then BIG then MEDIUM (ThumbnailCache.Size); null when the photo is
     // not one that PhotoAnalyzer reads itself (see `reads_bytes`)
     public EncodedThumbnail[]? thumbnails = null;
+    // or, for a photo whose thumbnails are kept in its own format (PNG, TIFF, BMP: formats that can be written),
+    // the pixbufs, which the thumbnail writer writes in that format as it always did
+    public Thumbnails? pixbuf_thumbnails = null;
     // The development of a RAW file that the writer made (null for any other photo, and when the developer is
     // the camera's)
     public PreparedRawDevelopment? raw_development = null;
@@ -34,6 +37,9 @@ public class PhotoAnalysis {
 
     // The picture that the `imported` signal reports for the photo: the largest thumbnail
     public Gdk.Pixbuf? get_preview() {
+        if (pixbuf_thumbnails != null)
+            return pixbuf_thumbnails.get(ThumbnailCache.Size.LARGEST);
+        
         if (thumbnails == null || thumbnails[0].pixels == null)
             return null;
 
@@ -207,8 +213,20 @@ public class PhotoAnalyzer {
         } catch (Error err) {
             // a picture that this does not make thumbnails of (smaller than its thumbnails, or not RGB):
             // the old way does, from the file
-            debug("Not reading %s from its bytes: %s", facts.path, err.message);
+            debug("Not reading %s as a JPEG of the size of its thumbnails: %s", facts.path, err.message);
+            
+            // a picture smaller than its thumbnails (they are scaled up): decoded whole, once, and made by the
+            // code that makes the thumbnails of any picture
+            int full_width, full_height, rowstride;
+            Bytes? pixels = JpegScaled.decode_mem(data, width, height, out full_width, out full_height,
+                out rowstride);
             analysis.reads_bytes = false;
+            if (pixels != null && full_width == width && full_height == height) {
+                Gdk.Pixbuf pixbuf = new Gdk.Pixbuf.from_bytes(pixels, Gdk.Colorspace.RGB, false, 8, width, height,
+                    rowstride);
+                analysis.reads_bytes = GlycinAnalyzer.make_thumbnails(analysis, facts.path, PhotoFileFormat.JFIF,
+                    pixbuf);
+            }
         }
 
         return analysis;

@@ -91,6 +91,7 @@ public class ReadyForImport {
             thumbnails_developer = RawDeveloper.CAMERA;
         }
         encoded = analysis.thumbnails;
+        thumbnails = analysis.pixbuf_thumbnails;
         preview = analysis.get_preview();
     }
     
@@ -433,10 +434,14 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             return analysis;
         }
         
-        if (!request.is_video && request.associated == null
-            && (format == PhotoFileFormat.JFIF || format == PhotoFileFormat.RAW)) {
-            PhotoAnalysis photo = (format == PhotoFileFormat.RAW) ? RawAnalyzer.analyze(facts, import_id)
-                : PhotoAnalyzer.analyze(facts, import_id);
+        if (!request.is_video && request.associated == null) {
+            PhotoAnalysis photo;
+            if (format == PhotoFileFormat.RAW)
+                photo = RawAnalyzer.analyze(facts, import_id);
+            else if (format == PhotoFileFormat.JFIF)
+                photo = PhotoAnalyzer.analyze(facts, import_id);
+            else
+                photo = GlycinAnalyzer.analyze(facts, import_id);
             if (photo.result != ImportResult.SUCCESS) {
                 analysis.result = photo.result;
                 

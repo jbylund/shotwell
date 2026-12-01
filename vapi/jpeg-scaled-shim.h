@@ -332,4 +332,28 @@ static inline GBytes *shotwell_rotate_rgb(const guchar *src, int sw, int sh, int
     return g_bytes_new_take(dst, (gsize) dw * dh * 3);
 }
 
+/* The 8 bit RGB of 8 bit RGBA pixels (not premultiplied) laid over white, as the encoder of the thumbnails of the
+ * application always flattened them: w * h * 3 bytes, rowstride w * 3. */
+static inline GBytes *shotwell_strip_alpha(const guchar *src, int w, int h, int srcstride) {
+    if (src == NULL || w <= 0 || h <= 0)
+        return NULL;
+
+    guchar *dst = g_try_malloc((gsize) w * h * 3);
+    if (dst == NULL)
+        return NULL;
+
+    for (int y = 0; y < h; y++) {
+        const guchar *in = src + (gsize) y * srcstride;
+        guchar *out = dst + (gsize) y * w * 3;
+        for (int x = 0; x < w; x++, in += 4, out += 3) {
+            const unsigned a = in[3];
+            out[0] = (in[0] * a + 255 * (255 - a) + 127) / 255;
+            out[1] = (in[1] * a + 255 * (255 - a) + 127) / 255;
+            out[2] = (in[2] * a + 255 * (255 - a) + 127) / 255;
+        }
+    }
+
+    return g_bytes_new_take(dst, (gsize) w * h * 3);
+}
+
 #endif

@@ -35,4 +35,9 @@ namespace JpegScaled {
     [CCode (cname = "shotwell_rotate_rgb")]
     public GLib.Bytes? rotate ([CCode (array_length = false)] uint8[] pixels, int width, int height,
         int rowstride, int orientation, out int out_width, out int out_height);
+
+    // The 8 bit RGB of 8 bit RGBA pixels (not premultiplied) laid over white; the result has the rowstride width * 3.
+    [CCode (cname = "shotwell_strip_alpha")]
+    public GLib.Bytes? strip_alpha ([CCode (array_length = false)] uint8[] pixels, int width, int height,
+        int rowstride);
 }
