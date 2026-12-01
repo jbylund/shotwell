@@ -85,6 +85,7 @@ executable(
         'import/RawAnalyzer.vala',
         'import/ImportIndex.vala',
         'import/RawJpegPairing.vala',
+        'import/FolderWalk.vala',
         'import/LibraryImportStages.vala',
         'util/Util.vala',
         'util/file.vala',

@@ -153,3 +153,9 @@ raw_jpeg_pairing_test = executable('raw-jpeg-pairing-test',
   dependencies: [gee, gio])
 
 test('raw-jpeg-pairing', raw_jpeg_pairing_test)
+
+folder_walk_test = executable('folder-walk-test',
+  ['testFolderWalk.vala', 'FolderWalk.vala'],
+  dependencies: [gee, gio])
+
+test('folder-walk', folder_walk_test)

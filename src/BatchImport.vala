@@ -1741,51 +1741,19 @@ private class WorkSniffer : BackgroundImportJob {
     }
     
     public void search_dir(BatchImportJob job, File dir, bool copy_to_library, bool recurse) throws Error {
-        if (Util.is_dir_nomedia_ignored(dir)) {
-            debug("Folder %s contains \".nomedia\" file, ignoring.", dir.get_path());
-            return;
-        }
-
-        FileEnumerator enumerator = dir.enumerate_children("standard::*",
-            FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-        
-        FileInfo info = null;
-        while ((info = enumerator.next_file(get_cancellable())) != null) {
-            // next_file() doesn't always respect the cancellable
-            if (is_cancelled())
-                break;
-            
-            File child = dir.get_child(info.get_name());
-            FileType file_type = info.get_file_type();
-            
-            if (file_type == FileType.DIRECTORY) {
-                if (!recurse)
-                    continue;
-
-                if (info.get_name().has_prefix("."))
-                    continue;
-
-                try {
-                    search_dir(job, child, copy_to_library, recurse);
-                } catch (Error err) {
-                    report_error(job, child, child.get_path(), child.get_path(), err, 
-                        ImportResult.FILE_ERROR);
-                }
-            } else if (file_type == FileType.REGULAR) {
-                if ((skipset != null) && skipset.contains(child))
-                    continue; /* don't enqueue if this file is to be skipped */
-
-                if ((Photo.is_file_image(child) && PhotoFileFormat.is_file_supported(child)) ||
-                    VideoReader.is_supported_video_file(child)) {
-                    total_bytes += info.get_size();
-                    files_to_prepare.add(new FileToPrepare(job, child, copy_to_library));
-                    
-                    continue;
-                }
-            } else {
-                warning("Ignoring import of %s file type %d", child.get_path(), (int) file_type);
-            }
-        }
+        FolderWalk.walk(dir, recurse,
+            (file) => {
+                return (Photo.is_file_image(file) && PhotoFileFormat.is_file_supported(file))
+                    || VideoReader.is_supported_video_file(file);
+            },
+            (file, size) => {
+                total_bytes += size;
+                files_to_prepare.add(new FileToPrepare(job, file, copy_to_library));
+            },
+            (folder, err) => {
+                report_error(job, folder, folder.get_path(), folder.get_path(), err, ImportResult.FILE_ERROR);
+            },
+            skipset, get_cancellable());
     }
 }
 
