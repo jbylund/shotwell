@@ -146,6 +146,15 @@ EOF2
 : > "$out.summary.txt"
 for size in $sizes; do
     # grow the library to $size
+    if [ "${SEED:-0}" = 1 ] && [ "$size" -gt 0 ]; then
+        # SEED=1: one real import of 300 photos (the build writes its own rows), then the rows and files are made by seed-library.py
+        if [ "$(library_rows)" -lt 300 ]; then
+            import_chunk fill fill.list "$fill_pos" 300 "fill000000"
+            fill_pos=$((fill_pos + 300))
+        fi
+        python3 -I /scenario/seed-library.py "$data_dir/data/photo.db" "$HOME/Pictures" "/corpus/sets/$(sed -n 1p "$run_dir/fill.list")" "$size" >&2
+        sync
+    fi
     while :; do
         have="$(library_rows)"
         [ "$have" -ge "$size" ] && break
