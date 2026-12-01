@@ -59,4 +59,4 @@ The +300 gate; the floor tool; P8 and P12; the main thread of P10 (`import_ready
 
 ## Commits of `joe/import-v2`
 
-`8893f805` to `51b0511b` (the pipeline, the analyzers for JPEG and RAW, the commit stage, pairs; see the plan), `ff9ec585` (glycin formats), `f0f24b31` (the corpus), `a39124be` (sniffers on bytes), `410ca8de` (one analyzer; old code deleted), `530f748f` (`ImportList`), `3159d44a` (no `PreparedFile` and `ReadyForImport`), `fa9cfe4b` (no regeneration of thumbnails), `e4ad3e9c` (workers and priorities), `72bb6f24` (`BatchImport.vala` at 986 lines), and the one that follows it (cancel and the invariants, shared hashing).
+`8893f805` to `51b0511b` (the pipeline, the analyzers for JPEG and RAW, the commit stage, pairs; see the plan), `ff9ec585` (glycin formats), `f0f24b31` (the corpus), `2415cc64` (sniffers on bytes), `410ca8de` (one analyzer; old code deleted), `530f748f` (`ImportList`), `deaa1792` (no `PreparedFile` and `ReadyForImport`), `fa9cfe4b` (no regeneration of thumbnails), `e4ad3e9c` (workers and priorities), `72bb6f24` (`BatchImport.vala` at 986 lines), and `26cb64a2` (cancel, the invariants, shared hashing).
