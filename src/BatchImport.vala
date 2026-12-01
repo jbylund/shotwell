@@ -752,15 +752,15 @@ public class BatchImport : Object {
     
     // This checks for duplicates in the current import batch, which may not already be in the
     // library and therefore not detected there.
-    private File? get_in_current_import(PreparedFile prepared_file) {
+    private File? get_in_current_import(File file, ContentHashes full) {
 #if !NO_DUPE_DETECTION
-        string? full_xxh3 = prepared_file.full.xxh3;
+        string? full_xxh3 = full.xxh3;
         if (full_xxh3 != null && imported_full_hash_table.has_key(full_xxh3))
             return imported_full_hash_table.get(full_xxh3);
         
         // add for next one
         if (full_xxh3 != null)
-            imported_full_hash_table.set(full_xxh3, prepared_file.file);
+            imported_full_hash_table.set(full_xxh3, file);
 #endif
         return null;
     }
@@ -769,13 +769,15 @@ public class BatchImport : Object {
     // registered already, a duplicate (of the library or of an earlier file of this import), in the trash or
     // offline. A file that is any of those is reported (or revived, and then counted as imported) and the
     // result is false. True if the file is to be imported.
-    private bool check_prepared_file(PreparedFile prepared_file) {
+    private bool check_file(ImportRequest request, ContentHashes full) {
+        File file = request.file;
+        PhotoFileFormat file_format = PhotoFileFormat.get_by_file_extension(file);
         BatchImportResult import_result = null;
         
         // first check if file is already registered as a media object
         
         LibraryPhotoSourceCollection.State photo_state;
-        LibraryPhoto? photo = LibraryPhoto.global.get_state_by_file(prepared_file.file,
+        LibraryPhoto? photo = LibraryPhoto.global.get_state_by_file(file,
             out photo_state);
         if (photo != null) {
             switch (photo_state) {
@@ -783,8 +785,8 @@ public class BatchImport : Object {
                 case LibraryPhotoSourceCollection.State.OFFLINE:
                 case LibraryPhotoSourceCollection.State.EDITABLE:
                 case LibraryPhotoSourceCollection.State.DEVELOPER:
-                    import_result = new BatchImportResult(prepared_file.job, prepared_file.file,
-                        prepared_file.file.get_path(), prepared_file.file.get_path(),
+                    import_result = new BatchImportResult(request.job, file,
+                        file.get_path(), file.get_path(),
                         DuplicatedFile.create_from_file(photo.get_master_file()),
                         ImportResult.PHOTO_EXISTS);
                     
@@ -809,13 +811,13 @@ public class BatchImport : Object {
         }
         
         VideoSourceCollection.State video_state;
-        Video? video = Video.global.get_state_by_file(prepared_file.file, out video_state);
+        Video? video = Video.global.get_state_by_file(file, out video_state);
         if (video != null) {
             switch (video_state) {
                 case VideoSourceCollection.State.ONLINE:
                 case VideoSourceCollection.State.OFFLINE:
-                    import_result = new BatchImportResult(prepared_file.job, prepared_file.file,
-                        prepared_file.file.get_path(), prepared_file.file.get_path(),
+                    import_result = new BatchImportResult(request.job, file,
+                        file.get_path(), file.get_path(),
                         DuplicatedFile.create_from_file(video.get_master_file()),
                         ImportResult.PHOTO_EXISTS);
                     
@@ -841,10 +843,10 @@ public class BatchImport : Object {
         
         // now check if the file is a duplicate
         
-        if (prepared_file.is_video && Video.is_duplicate(prepared_file.file, prepared_file.full)) {
+        if (request.is_video && Video.is_duplicate(file, full)) {
             VideoID[] duplicate_ids =
-                VideoTable.get_instance().get_duplicate_ids(prepared_file.file,
-                prepared_file.full);
+                VideoTable.get_instance().get_duplicate_ids(file,
+                full);
             assert(duplicate_ids.length > 0);
             
             DuplicatedFile? duplicated_file =
@@ -853,15 +855,15 @@ public class BatchImport : Object {
             ImportResult result_code = ImportResult.PHOTO_EXISTS;
             if (mark_duplicates_online) {
                 Video? dupe_video =
-                    (Video) Video.global.get_offline_bin().fetch_by_master_file(prepared_file.file);
+                    (Video) Video.global.get_offline_bin().fetch_by_master_file(file);
                 if (dupe_video == null)
-                    dupe_video = (Video) Video.global.get_offline_bin().fetch_by_hashes(prepared_file.full);
+                    dupe_video = (Video) Video.global.get_offline_bin().fetch_by_hashes(full);
                 
                 if(dupe_video != null) {
                     debug("duplicate video found offline, marking as online: %s",
-                        prepared_file.file.get_path());
+                        file.get_path());
                     
-                    dupe_video.set_master_file(prepared_file.file);
+                    dupe_video.set_master_file(file);
                     dupe_video.mark_online();
                     
                     duplicated_file = null;
@@ -874,8 +876,8 @@ public class BatchImport : Object {
                 }
             }
             
-            import_result = new BatchImportResult(prepared_file.job, prepared_file.file, 
-                prepared_file.file.get_path(), prepared_file.file.get_path(), duplicated_file,
+            import_result = new BatchImportResult(request.job, file, 
+                file.get_path(), file.get_path(), duplicated_file,
                 result_code);
             
             if (result_code == ImportResult.SUCCESS) {
@@ -885,28 +887,28 @@ public class BatchImport : Object {
             }
         }
         
-        if (get_in_current_import(prepared_file) != null) {
+        if (get_in_current_import(file, full) != null) {
             // this looks for duplicates within the import set, since Photo.is_duplicate
             // only looks within already-imported photos for dupes
-            import_result = new BatchImportResult(prepared_file.job, prepared_file.file,
-                prepared_file.file.get_path(), prepared_file.file.get_path(),
-                DuplicatedFile.create_from_file(get_in_current_import(prepared_file)),
+            import_result = new BatchImportResult(request.job, file,
+                file.get_path(), file.get_path(),
+                DuplicatedFile.create_from_file(get_in_current_import(file, full)),
                 ImportResult.PHOTO_EXISTS);
-        } else if (Photo.is_duplicate(prepared_file.file, null, prepared_file.full,
-            prepared_file.file_format)) {
+        } else if (Photo.is_duplicate(file, null, full,
+            file_format)) {
             if (untrash_duplicates) {
                 // If a file is being linked and has a dupe in the trash, we take it out of the trash
                 // and revert its edits.
-                photo = LibraryPhoto.global.get_trashed_by_file(prepared_file.file);
+                photo = LibraryPhoto.global.get_trashed_by_file(file);
                 
-                if (photo == null && !prepared_file.full.is_empty())
-                    photo = LibraryPhoto.global.get_trashed_by_hashes(prepared_file.full);
+                if (photo == null && !full.is_empty())
+                    photo = LibraryPhoto.global.get_trashed_by_hashes(full);
                 
                 if (photo != null) {
                     debug("duplicate linked photo found in trash, untrashing and removing transforms for %s",
-                        prepared_file.file.get_path());
+                        file.get_path());
                     
-                    photo.set_master_file(prepared_file.file);
+                    photo.set_master_file(file);
                     photo.untrash();
                     photo.remove_all_transformations();
                 }
@@ -914,23 +916,23 @@ public class BatchImport : Object {
             
             if (photo == null && mark_duplicates_online) {
                 // if a duplicate is found marked offline, make it online
-                photo = LibraryPhoto.global.get_offline_by_file(prepared_file.file);
+                photo = LibraryPhoto.global.get_offline_by_file(file);
                 
-                if (photo == null && !prepared_file.full.is_empty())
-                    photo = LibraryPhoto.global.get_offline_by_hashes(prepared_file.full);
+                if (photo == null && !full.is_empty())
+                    photo = LibraryPhoto.global.get_offline_by_hashes(full);
                 
                 if (photo != null) {
                     debug("duplicate photo found marked offline, marking online: %s",
-                        prepared_file.file.get_path());
+                        file.get_path());
                     
-                    photo.set_master_file(prepared_file.file);
+                    photo.set_master_file(file);
                     photo.mark_online();
                 }
             }
             
             if (photo != null) {
-                import_result = new BatchImportResult(prepared_file.job, prepared_file.file,
-                    prepared_file.file.get_path(), prepared_file.file.get_path(), null,
+                import_result = new BatchImportResult(request.job, file,
+                    file.get_path(), file.get_path(), null,
                     ImportResult.SUCCESS);
                 
                 manifest.imported.add(photo);
@@ -942,17 +944,17 @@ public class BatchImport : Object {
                 return false;
             }
             
-            debug("duplicate photo detected, not importing %s", prepared_file.file.get_path());
+            debug("duplicate photo detected, not importing %s", file.get_path());
             
             PhotoID[] photo_ids =
-                PhotoTable.get_instance().get_duplicate_ids(prepared_file.file, null,
-                prepared_file.full, prepared_file.file_format);
+                PhotoTable.get_instance().get_duplicate_ids(file, null,
+                full, file_format);
             assert(photo_ids.length > 0);
             
             DuplicatedFile duplicated_file = DuplicatedFile.create_from_photo_id(photo_ids[0]);
             
-            import_result = new BatchImportResult(prepared_file.job, prepared_file.file, 
-                prepared_file.file.get_path(), prepared_file.file.get_path(), duplicated_file,
+            import_result = new BatchImportResult(request.job, file, 
+                file.get_path(), file.get_path(), duplicated_file,
                 ImportResult.PHOTO_EXISTS); 
         }
         
@@ -969,29 +971,34 @@ public class BatchImport : Object {
     
     // Puts a file that has been copied and prepared into the library: its row, its tombstone, the RAW developer
     // and the association of its RAW+JPEG pair. What is left to do for it is its thumbnails.
-    private void import_ready(ReadyForImport ready) {
-        assert(ready.batch_result.result == ImportResult.SUCCESS);
-        
-        Tombstone? tombstone = Tombstone.global.locate(ready.final_file);
+    private void import_ready(ImportRequest request, ImportAnalysis analysis) {
+        PhotoAnalysis? photo_analysis = analysis.photo;
+        Tombstone? tombstone = Tombstone.global.locate(analysis.final_file);
         if (tombstone != null)
             Tombstone.global.resurrect(tombstone);
     
         // import ready photos into database
         MediaSource? source = null;
+        ImportResult result;
         bool regenerate_thumbnails = false;
-        if (ready.is_video) {
-            ready.batch_result.result = Video.import_create(ready.video_import_params,
-                out source);
+        if (request.is_video) {
+            result = Video.import_create(analysis.video, out source);
         } else {
-            ready.batch_result.result = LibraryPhoto.import_create(ready.row, ready.keywords,
-                ready.hierarchical_keywords, out source);
+            result = LibraryPhoto.import_create(photo_analysis.row, photo_analysis.keywords,
+                photo_analysis.hierarchical_keywords, out source);
+            if (result != ImportResult.SUCCESS) {
+                not_imported(request, analysis, result);
+                
+                return;
+            }
+            
             Photo photo = source as Photo;
             
-            if (ready.final_associated_file != null) {
+            if (analysis.final_associated_file != null) {
                 // Associate RAW+JPEG in database. A JPEG that the worker has read is added as it is; any other is
                 // read from its file
                 PreparedRawDevelopment? prepared_camera = null;
-                BackingPhotoRow bpr = ready.camera_development;
+                BackingPhotoRow bpr = photo_analysis.camera_backing;
                 if (bpr != null) {
                     prepared_camera = new PreparedRawDevelopment();
                     prepared_camera.developer = RawDeveloper.CAMERA;
@@ -1000,17 +1007,14 @@ public class BatchImport : Object {
                 } else {
                     bpr = new BackingPhotoRow();
                     bpr.file_format = PhotoFileFormat.JFIF;
-                    bpr.filepath = ready.final_associated_file.get_path();
+                    bpr.filepath = analysis.final_associated_file.get_path();
                 }
-                debug("Associating %s with sibling %s", ((Photo) source).get_file().get_path(),
-                    bpr.filepath);
+                debug("Associating %s with sibling %s", photo.get_file().get_path(), bpr.filepath);
                 try {
                     // no notification, which would regenerate the thumbnails; see below
-                    ((Photo) source).add_backing_photo_for_development(RawDeveloper.CAMERA, bpr,
-                        false, prepared_camera);
+                    photo.add_backing_photo_for_development(RawDeveloper.CAMERA, bpr, false, prepared_camera);
                 } catch (Error e) {
-                    warning("Unable to associate JPEG with RAW. File: %s Error: %s", 
-                        bpr.filepath, e.message);
+                    warning("Unable to associate JPEG with RAW. File: %s Error: %s", bpr.filepath, e.message);
                 }
             }
             
@@ -1021,47 +1025,51 @@ public class BatchImport : Object {
                     d = RawDeveloper.EMBEDDED;
                 
                 photo.set_default_raw_developer(d);
-                photo.set_raw_developer(d, false, false,
-                    ready.raw_development);
+                photo.set_raw_developer(d, false, false, photo_analysis.raw_development);
             }
             
             // set_raw_developer() made a different development than the import worker
-            if (ready.raw_development != null)
-                ready.raw_development.delete_if_unused();
+            if (photo_analysis.raw_development != null)
+                photo_analysis.raw_development.delete_if_unused();
             
             // The import worker made the thumbnails of a RAW+JPEG pair from the image it
             // expected the photo to show. If the photo shows anything else, they are
             // regenerated from what it shows once they have been written, as attaching the
             // camera JPEG with a notification did before
-            if (ready.final_associated_file != null) {
-                BackingPhotoRow? thumbnails_backing = ready.thumbnails_backing;
+            if (analysis.final_associated_file != null) {
+                BackingPhotoRow? thumbnails_backing = photo_analysis.thumbnails_backing;
                 regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(
-                    ready.thumbnails_developer, thumbnails_backing);
+                    photo_analysis.thumbnails_developer, thumbnails_backing);
             }
         }
         
-        if (ready.batch_result.result != ImportResult.SUCCESS) {
-            debug("on_import_file_completed: %s", ready.batch_result.result.to_string());
-            
-            // nothing was registered: what was copied for it is not wanted
-            BatchImportResult failure = ready.batch_result;
-            ready.abort();
-            ready.batch_result = failure;
-            report_failure(ready.batch_result);
-            file_import_complete();
+        if (result != ImportResult.SUCCESS) {
+            not_imported(request, analysis, result);
         } else {
             CompletedImportObject completed = new CompletedImportObject(source,
-                ready.get_thumbnails(), ready.prepared_file.job, ready.batch_result, ready.preview);
-            completed.encoded = ready.encoded;
+                request.is_video ? analysis.video.thumbnails : photo_analysis.pixbuf_thumbnails, request.job,
+                new BatchImportResult(request.job, analysis.final_file, analysis.final_file.get_path(),
+                analysis.final_file.get_path(), null, result), request.is_video ? null : photo_analysis.get_preview());
+            completed.encoded = request.is_video ? null : photo_analysis.thumbnails;
             completed.regenerate_thumbnails = regenerate_thumbnails;
             // what was copied into the library for this photo, to be deleted if it is not imported after all
-            if (ready.prepared_file.copy_to_library) {
-                completed.copies.add(ready.final_file);
-                if (ready.final_associated_file != null)
-                    completed.copies.add(ready.final_associated_file);
+            if (request.copy_to_library) {
+                completed.copies.add(analysis.final_file);
+                if (analysis.final_associated_file != null)
+                    completed.copies.add(analysis.final_associated_file);
             }
             ready_thumbnails.add(completed);
         }
+    }
+    
+    // The library refused a file that was copied and made ready: what was made for it is not wanted
+    private void not_imported(ImportRequest request, ImportAnalysis analysis, ImportResult result) {
+        debug("on_import_file_completed: %s", result.to_string());
+        
+        discard_written(request, analysis);
+        report_failure(new BatchImportResult(request.job, analysis.final_file, analysis.final_file.get_path(),
+            analysis.final_file.get_path(), null, result));
+        file_import_complete();
     }
     
     //
@@ -1253,8 +1261,7 @@ public class BatchImport : Object {
             return;
         }
         
-        PreparedFile prepared_file = request.make_prepared_file(outcome.facts);
-        if (!check_prepared_file(prepared_file)) {
+        if (!check_file(request, outcome.facts.hashes)) {
             if (analysis != null)
                 discard_written(request, analysis);
             
@@ -1287,25 +1294,15 @@ public class BatchImport : Object {
             return;
         }
         
-        BatchImportResult success = new BatchImportResult(job, analysis.final_file, analysis.final_file.get_path(),
-            analysis.final_file.get_path(), null, ImportResult.SUCCESS);
-        ReadyForImport ready;
-        if (request.is_video) {
-            if (analysis.write_result != ImportResult.SUCCESS) {
-                report_outcome_failure(request, new BatchImportResult(job, analysis.final_file,
-                    analysis.final_file.get_path(), analysis.final_file.get_path(), null, analysis.write_result));
-                
-                return;
-            }
+        if (request.is_video && analysis.write_result != ImportResult.SUCCESS) {
+            report_outcome_failure(request, new BatchImportResult(job, analysis.final_file,
+                analysis.final_file.get_path(), analysis.final_file.get_path(), null, analysis.write_result));
             
-            ready = new ReadyForImport.from_video(analysis.final_file, prepared_file, analysis.video, success);
-        } else {
-            ready = new ReadyForImport.from_analysis(analysis.final_file, analysis.final_associated_file,
-                prepared_file, analysis.photo, success);
+            return;
         }
         
         report_progress(0);
-        import_ready(ready);
+        import_ready(request, analysis);
     }
     
     //

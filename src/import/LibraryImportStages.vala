@@ -4,137 +4,8 @@
 
 // The part of the import of files into the library that is done by the workers of the pipeline, before and
 // without the main thread: how a file is analyzed and written (LibraryImportStages), and what has to be
-// known about it (PreparedFile, ImportRequest) and made of it (ReadyForImport). What the library decides about
-// the outcomes is in BatchImport.
-
-// What the import knows about a file before it is imported: where it is, what its job says about it, its
-// contents (hashed), and whether it is copied into the library.
-public class PreparedFile {
-    public BatchImportJob job;
-    public ImportResult result;
-    public File file;
-    public File? associated_file = null;
-    public string source_id;
-    public string dest_id;
-    public bool copy_to_library;
-    public string? exif_md5;
-    public ContentHashes thumbnail;
-    // XXH3 always; the MD5 only if a row of the library that has no XXH3 could be this file
-    public ContentHashes full;
-    public PhotoFileFormat file_format;
-    public uint64 filesize;
-    public bool is_video;
-    public PreparedFile(BatchImportJob job, File file, File? associated_file, string source_id, string dest_id, 
-        bool copy_to_library, string? exif_md5, ContentHashes thumbnail, ContentHashes full, 
-        PhotoFileFormat file_format, uint64 filesize, bool is_video = false) {
-        this.job = job;
-        this.result = ImportResult.SUCCESS;
-        this.file = file;
-        this.associated_file = associated_file;
-        this.source_id = source_id;
-        this.dest_id = dest_id;
-        this.copy_to_library = copy_to_library;
-        this.exif_md5 = exif_md5;
-        this.thumbnail = thumbnail;
-        this.full = full;
-        this.file_format = file_format;
-        this.filesize = filesize;
-        this.is_video = is_video;
-    }
-}
-
-
-// A file that has been copied into the library and made ready for its row: what the main thread needs to
-// register it. A photo has its row, its keywords and what a RAW file or a pair adds to it; a video has the
-// parameters of the video import.
-public class ReadyForImport {
-    public File final_file;
-    public PreparedFile prepared_file;
-    public VideoImportParams? video_import_params = null;
-    public BatchImportResult batch_result;
-    public bool is_video;
-    
-    // the photo
-    public PhotoRow? row = null;
-    public Gee.Collection<string>? keywords = null;
-    public Gee.Set<string>? hierarchical_keywords = null;
-    // the camera JPEG of a RAW+JPEG pair, and the development of a RAW file that the worker made
-    public File? final_associated_file = null;
-    public PreparedRawDevelopment? raw_development = null;
-    // the image the thumbnails of a pair were made from, and its developer
-    public BackingPhotoRow? thumbnails_backing = null;
-    public RawDeveloper thumbnails_developer = RawDeveloper.CAMERA;
-    // the camera JPEG of a pair as its row, when the worker has read it (nothing is read again to add it)
-    public BackingPhotoRow? camera_development = null;
-    // The thumbnails as JPEG files, or as pixbufs for a photo that keeps them in its own format, and the picture to
-    // report for the photo
-    public EncodedThumbnail[]? encoded = null;
-    public Thumbnails? thumbnails = null;
-    public Gdk.Pixbuf? preview = null;
-    
-    public ReadyForImport.from_analysis(File final_file, File? final_associated_file, PreparedFile prepared_file,
-        PhotoAnalysis analysis, BatchImportResult batch_result) {
-        this.final_file = final_file;
-        this.final_associated_file = final_associated_file;
-        this.prepared_file = prepared_file;
-        this.batch_result = batch_result;
-        is_video = false;
-        row = analysis.row;
-        keywords = analysis.keywords;
-        hierarchical_keywords = analysis.hierarchical_keywords;
-        raw_development = analysis.raw_development;
-        camera_development = analysis.camera_backing;
-        thumbnails_backing = analysis.thumbnails_backing;
-        thumbnails_developer = analysis.thumbnails_developer;
-        encoded = analysis.thumbnails;
-        thumbnails = analysis.pixbuf_thumbnails;
-        preview = analysis.get_preview();
-    }
-    
-    public ReadyForImport.from_video(File final_file, PreparedFile prepared_file, VideoImportParams params,
-        BatchImportResult batch_result) {
-        this.final_file = final_file;
-        this.prepared_file = prepared_file;
-        this.batch_result = batch_result;
-        video_import_params = params;
-        is_video = true;
-    }
-    
-    public BatchImportResult abort() {
-        // if file copied, delete it (and its camera JPEG)
-        if (final_associated_file != null && prepared_file.copy_to_library) {
-            try {
-                final_associated_file.delete(null);
-            } catch (Error err) {
-                warning("Unable to delete copy of imported file (aborted import) %s: %s",
-                    final_associated_file.get_path(), err.message);
-            }
-        }
-        if (final_file != null && final_file != prepared_file.file) {
-            debug("Deleting aborted import copy %s", final_file.get_path());
-            try {
-                final_file.delete(null);
-            } catch (Error err) {
-                warning("Unable to delete copy of imported file (aborted import) %s: %s",
-                    final_file.get_path(), err.message);
-            }
-        }
-        
-        // if the RAW file was developed by the import worker, delete the development
-        if (raw_development != null)
-            raw_development.delete_if_unused();
-        
-        batch_result = new BatchImportResult(prepared_file.job, prepared_file.file,         
-            prepared_file.job.get_source_identifier(), prepared_file.job.get_dest_identifier(), 
-            null, ImportResult.USER_ABORT);
-        
-        return batch_result;
-    }
-    
-    public Thumbnails? get_thumbnails() {
-        return is_video ? video_import_params.thumbnails : thumbnails;
-    }
-}
+// known about it (ImportRequest) and made of it (ImportAnalysis). What the library decides about the outcomes is in
+// BatchImport.
 
 // A file of an import, with what the source of the import knows about it
 public class ImportRequest : Object {
@@ -189,12 +60,6 @@ public class ImportRequest : Object {
     // never copy a file that is in the library directory already
     public bool is_copied() {
         return copy_to_library && !file.has_prefix(AppDirs.get_import_dir());
-    }
-    
-    public PreparedFile make_prepared_file(FileFacts facts) {
-        return new PreparedFile(job, file, associated, job.get_source_identifier(), job.get_dest_identifier(),
-            is_copied(), null, new ContentHashes(null, null), facts.hashes,
-            PhotoFileFormat.get_by_file_extension(file), (uint64) facts.size, is_video);
     }
 }
 
