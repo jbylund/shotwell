@@ -76,3 +76,16 @@ From 0 to 1,000,000 photos v2 loses 27% (the same build lost 55% by 100,000 phot
 3. Leave it: the loss is 11% at 100,000 photos.
 
 **Separate and user visible: start-up** takes 8.6 s at 500,000 photos and 18.3 s at 1,000,000 in this setup (headless, no thumbnails). That is the construction of the window, the sidebar branches and the pages (`folders_branch_construct`, `library_main_page_construct`, `library_photo_init`), not the import; it deserves its own profile.
+
+## How much of the main thread is the sorted list, and how much is reference counting (1,000,000 photos, import window)
+
+Each of the 1,017 samples of the main thread in the import window is put in one of four classes by its stack: any frame `sorted_list*` or not, and whether the leaf is reference counting (`g_type_check*`, `g_object_ref/unref`, `object_ref`, atomics, `g_type_interface_peek`). Script of the classes in this folder's notes; the samples are `big-window.1000000.script`.
+
+| | Reference counting | Everything else |
+|---|---:|---:|
+| Under the sorted list | 7.0% | 6.6% |
+| Not under the sorted list | 3.5% | 82.9% |
+
+So the sorted list is 13.6% of the main thread, and about two thirds of all the reference counting (71 of 107 samples) is under it; the reference counting outside it is 3.5%. At 500,000 photos (830 samples): sorted list 15.2%, reference counting under it 9.9%, outside it 8.6% (a small sample, so plus or minus 3 points). The main thread is the limit (2.24 s of callbacks for an import of 2.3 s), so what the sorted list costs is about what it costs in files per second.
+
+`TieredList` (`joe/sorted-list/tiered-vector`, draft PR #62; not used by `SortedList` yet) moves items as raw pointers and inserts at random in 2.1 microseconds at 1,000,000 items against 76 for `Gee.ArrayList`, so it removes the rewrite (the reference counting under the sorted list, 7.0%) and the memory moves; it does not remove the comparisons (log n per item) or the reference counting outside the sorted list. **Estimate, not measured:** 7% to 13% of the main thread, so about 8% to 15% more files per second at 1,000,000 photos, and almost nothing at 100,000.
