@@ -5,13 +5,6 @@
 public class DetectedPhotoInformation {
     public PhotoFileFormat file_format = PhotoFileFormat.UNKNOWN;
     public PhotoMetadata? metadata = null;
-    // md5 and thumbnail_md5 are the hashes of a library that was made before XXH3; a sniffer
-    // does not set them any more
-    public string? md5 = null;
-    public string? exif_md5 = null;
-    public string? thumbnail_md5 = null;
-    public string? xxh3 = null;
-    public string? thumbnail_xxh3 = null;
     public string? format_name = null;
     public Dimensions image_dim = Dimensions();
     public Gdk.Colorspace colorspace = Gdk.Colorspace.RGB;
@@ -34,25 +27,15 @@ public class DetectedPhotoInformation {
 //
 
 public abstract class PhotoFileSniffer {
-    public enum Options {
-        GET_ALL =       0x00000000,
-        NO_MD5 =        0x00000001
-    }
-    
     protected File file;
-    protected Options options;
-    protected bool calc_md5;
     // The bytes of the file when the caller has read them already: a sniffer that can work on them does not
     // open the file again (the RAW sniffer does)
     public Bytes? contents = null;
     // Keep the picture that a sniffer decodes to find its size (glycin's), for the caller to make thumbnails of
     public bool keep_decoded = false;
     
-    protected PhotoFileSniffer(File file, Options options) {
+    protected PhotoFileSniffer(File file) {
         this.file = file;
-        this.options = options;
-        
-        calc_md5 = (options & Options.NO_MD5) == 0;
     }
     
     public abstract DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error;
@@ -112,16 +95,13 @@ public abstract class PhotoFileSniffer {
 
 public class PhotoFileInterrogator {
     private File file;
-    private PhotoFileSniffer.Options options;
     private Bytes? contents;
     public bool keep_decoded = false;
     private DetectedPhotoInformation? detected = null;
     private bool is_photo_corrupted = false;
     
-    public PhotoFileInterrogator(File file,
-        PhotoFileSniffer.Options options = PhotoFileSniffer.Options.GET_ALL, Bytes? contents = null) {
+    public PhotoFileInterrogator(File file, Bytes? contents = null) {
         this.file = file;
-        this.options = options;
         this.contents = contents;
     }
     
@@ -138,7 +118,7 @@ public class PhotoFileInterrogator {
     
     public void interrogate() throws Error {
         foreach (PhotoFileFormat file_format in PhotoFileFormat.get_supported()) {
-            PhotoFileSniffer sniffer = file_format.create_sniffer(file, options);
+            PhotoFileSniffer sniffer = file_format.create_sniffer(file);
             sniffer.contents = contents;
             sniffer.keep_decoded = keep_decoded;
             

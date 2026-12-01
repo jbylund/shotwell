@@ -48,8 +48,8 @@ class HeifFileFormatProperties : PhotoFileFormatProperties {
 public class HeifSniffer : GlycinSniffer {
     private const string[] MAGIC_SEQUENCES = { "heic", "heix", "hevc", "heim", "heis", "hevm", "hevs", "mif1", "msf1"};
 
-    public HeifSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public HeifSniffer(File file) {
+        base (file);
     }
 
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {
@@ -137,8 +137,8 @@ public class HeifFileFormatDriver : PhotoFileFormatDriver {
         return new HeifMetadataWriter(filepath);
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new HeifSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new HeifSniffer(file);
     }
     
     public override PhotoMetadata create_metadata() {

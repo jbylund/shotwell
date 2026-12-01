@@ -57,8 +57,8 @@ public class Jpeg2000Sniffer : GlycinSniffer {
     // File type box brands belonging to the JPEG 2000 family.
     private const string[] JP2_BRANDS = { "jp2 ", "jpx ", "jpm ", "jph ", "j2k ", "jpc " };
 
-    public Jpeg2000Sniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public Jpeg2000Sniffer(File file) {
+        base (file);
     }
 
     private bool is_jpeg2000_file() throws Error {
@@ -163,8 +163,8 @@ public class Jpeg2000FileFormatDriver : PhotoFileFormatDriver {
         return new Jpeg2000MetadataWriter(filepath);
     }
 
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new Jpeg2000Sniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new Jpeg2000Sniffer(file);
     }
 
     public override PhotoMetadata create_metadata() {

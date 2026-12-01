@@ -48,8 +48,8 @@ class PngFileFormatProperties : PhotoFileFormatProperties {
 public class PngSniffer : GlycinSniffer {
     private const uint8[] MAGIC_SEQUENCE = { 137, 80, 78, 71, 13, 10, 26, 10 };
 
-    public PngSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public PngSniffer(File file) {
+        base (file);
     }
 
     private bool is_png_file() throws Error {
@@ -153,8 +153,8 @@ public class PngFileFormatDriver : PhotoFileFormatDriver {
         return new PngMetadataWriter(filepath);
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new PngSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new PngSniffer(file);
     }
     
     public override PhotoMetadata create_metadata() {

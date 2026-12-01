@@ -42,8 +42,8 @@ public class RawFileFormatDriver : PhotoFileFormatDriver {
         return null;
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new RawSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new RawSniffer(file);
     }
 }
 
@@ -159,8 +159,8 @@ public class RawFileFormatProperties : PhotoFileFormatProperties {
 }
 
 public class RawSniffer : PhotoFileSniffer {
-    public RawSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public RawSniffer(File file) {
+        base (file);
     }
     
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {
@@ -198,12 +198,6 @@ public class RawSniffer : PhotoFileSniffer {
         } catch (Error err) {
             // ignored
         }
-        
-        if (calc_md5 && detected.metadata != null)
-            detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
-        
-        if (calc_md5)
-            detected.xxh3 = content_hash_file(file, HashAlgorithm.XXH3_128);
         
         detected.format_name = "raw";
         detected.file_format = PhotoFileFormat.RAW;

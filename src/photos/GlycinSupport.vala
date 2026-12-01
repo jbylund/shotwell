@@ -157,8 +157,8 @@ public abstract class GlycinWriter : PhotoFileWriter {
 public abstract class GlycinSniffer : PhotoFileSniffer {
     private DetectedPhotoInformation detected = null;
     
-    protected GlycinSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    protected GlycinSniffer(File file) {
+        base (file);
     }
 
     public static string? format_name_from_mime(string mime_type) {
@@ -231,10 +231,6 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
                     (int) frame.get_stride());
         }
             
-        ContentHasher? hasher = null;
-        if (calc_md5)
-            hasher = new ContentHasher(HashAlgorithm.XXH3_128);
-        
         detected.metadata = new PhotoMetadata();
         try {
             read_metadata_of_input(detected.metadata);
@@ -243,34 +239,6 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             detected.metadata = null;
         }
         
-        if (calc_md5 && detected.metadata != null) {
-            detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
-        }
-    
-        if (calc_md5) {
-            // if no MD5, don't read as much, as the needed info will probably be gleaned
-            // in the first 8K to 16K
-            uint8[] buffer = new uint8[64 * 1024];
-            size_t count = 0;
-            
-            // loop through until all conditions we're searching for are met
-            FileInputStream fins = file.read(null);
-            for (;;) {
-                size_t bytes_read = fins.read(buffer, null);
-                if (bytes_read <= 0)
-                    break;
-                
-                count += bytes_read;
-                
-                hasher.update(buffer, bytes_read);                            
-            }
-                    
-            if (fins != null)
-                fins.close(null);
-            
-            detected.xxh3 = hasher.get_string();
-        }
-                
         return detected;
     }
 }

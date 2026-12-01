@@ -46,8 +46,8 @@ class AvifFileFormatProperties : PhotoFileFormatProperties {
 }
 
 public class AvifSniffer : GlycinSniffer {
-    public AvifSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public AvifSniffer(File file) {
+        base (file);
     }
 
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {
@@ -152,8 +152,8 @@ public class AvifFileFormatDriver : PhotoFileFormatDriver {
         return new AvifMetadataWriter(filepath);
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new AvifSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new AvifSniffer(file);
     }
     
     public override PhotoMetadata create_metadata() {

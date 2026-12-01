@@ -20,7 +20,7 @@ void add_jfif_sof_tests() {
 void add_jfif_sniff_fast_tests() {
     Test.add_func("/functional/photos/jfif/sniff_fast", () => {
         File f = File.new_for_path(TEST_DATA_DIR + "/shotwell-street.jpg");
-        JfifSniffer s = new JfifSniffer(f, PhotoFileSniffer.Options.NO_MD5);
+        JfifSniffer s = new JfifSniffer(f);
         bool is_corrupted = false;
         try {
             DetectedPhotoInformation detected = s.sniff(out is_corrupted);
@@ -30,9 +30,6 @@ void add_jfif_sniff_fast_tests() {
             assert(detected.format_name == "jpeg");
             assert(detected.image_dim.width == 360);
             assert(detected.image_dim.height == 236);
-            // NO_MD5 must not hash the file; the caller supplies the hashes
-            assert(detected.md5 == null && detected.xxh3 == null);
-            assert(detected.thumbnail_md5 == null && detected.thumbnail_xxh3 == null);
         } catch (Error err) {
             assert_not_reached();
         }
@@ -42,7 +39,7 @@ void add_jfif_sniff_fast_tests() {
 void add_jfif_sniff_fast_metadata_tests() {
     Test.add_func("/functional/photos/jfif/sniff_fast_reads_jpeg_metadata", () => {
         File f = File.new_for_path(TEST_DATA_DIR + "/shotwell-street.jpg");
-        JfifSniffer s = new JfifSniffer(f, PhotoFileSniffer.Options.NO_MD5);
+        JfifSniffer s = new JfifSniffer(f);
         bool is_corrupted = false;
         try {
             int reads = PhotoMetadata.read_count;
@@ -66,7 +63,7 @@ void add_jfif_sniff_fast_metadata_tests() {
             ios.output_stream.write_all(tiff, out written);
             ios.close();
 
-            JfifSniffer s = new JfifSniffer(f, PhotoFileSniffer.Options.NO_MD5);
+            JfifSniffer s = new JfifSniffer(f);
             bool is_corrupted = false;
             int reads = PhotoMetadata.read_count;
             DetectedPhotoInformation? detected = s.sniff(out is_corrupted);
@@ -95,7 +92,7 @@ const string[] TEST_JPEGS = {
 void add_svg_sniff_tests() {
     Test.add_func("/functional/photos/svg/sniff", () => {
         File f = File.new_for_path(TEST_DATA_DIR + "/shotwell-street.svg");
-        SvgSniffer s = new SvgSniffer(f, PhotoFileSniffer.Options.NO_MD5);
+        SvgSniffer s = new SvgSniffer(f);
         bool is_corrupted = false;
         try {
             DetectedPhotoInformation detected = s.sniff(out is_corrupted);
@@ -116,7 +113,7 @@ void add_svg_sniff_tests() {
     // A non-SVG file must not be claimed by the SVG sniffer.
     Test.add_func("/functional/photos/svg/sniff_negative", () => {
         File f = File.new_for_path(TEST_DATA_DIR + "/shotwell-street.jpg");
-        SvgSniffer s = new SvgSniffer(f, PhotoFileSniffer.Options.NO_MD5);
+        SvgSniffer s = new SvgSniffer(f);
         bool is_corrupted = false;
         try {
             DetectedPhotoInformation detected = s.sniff(out is_corrupted);
@@ -139,21 +136,10 @@ void add_jfif_header_dimensions_tests() {
 
                 bool is_corrupted = false;
                 DetectedPhotoInformation? fast =
-                    new JfifSniffer(f, PhotoFileSniffer.Options.NO_MD5).sniff(out is_corrupted);
+                    new JfifSniffer(f).sniff(out is_corrupted);
                 assert(fast != null);
                 assert(!is_corrupted);
                 assert(fast.image_dim.equals(decoded_dim));
-
-                DetectedPhotoInformation? full =
-                    new JfifSniffer(f, PhotoFileSniffer.Options.GET_ALL).sniff(out is_corrupted);
-                assert(full != null);
-                assert(!is_corrupted);
-                assert(full.image_dim.equals(decoded_dim));
-                assert(full.channels == 3);
-                assert(full.format_name == "jpeg");
-                // a sniffer only makes the XXH3, the same as the importer makes of the file
-                assert(full.md5 == null);
-                assert(full.xxh3 == content_hash_file(f, HashAlgorithm.XXH3_128));
             } catch (Error err) {
                 critical("%s: %s", name, err.message);
                 assert_not_reached();

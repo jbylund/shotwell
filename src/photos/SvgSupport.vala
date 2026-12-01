@@ -48,8 +48,8 @@ class SvgFileFormatProperties : PhotoFileFormatProperties {
 public class SvgSniffer : GlycinSniffer {
     private static string[] KNOWN_EXTENSIONS = { "svg", "svgz" };
 
-    public SvgSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public SvgSniffer(File file) {
+        base (file);
     }
 
     private bool has_svg_extension() {
@@ -119,8 +119,8 @@ public class SvgFileFormatDriver : PhotoFileFormatDriver {
         return null;
     }
 
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new SvgSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new SvgSniffer(file);
     }
 
     public override PhotoMetadata create_metadata() {

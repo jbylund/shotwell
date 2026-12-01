@@ -44,8 +44,8 @@ public class WebpFileFormatDriver : PhotoFileFormatDriver {
         return new WebpMetadataWriter(filepath);
     }
 
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new WebpSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new WebpSniffer(file);
     }
 }
 
@@ -98,8 +98,8 @@ private class WebpFileFormatProperties : PhotoFileFormatProperties {
 }
 
 private class WebpSniffer : GlycinSniffer {
-    public WebpSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public WebpSniffer(File file) {
+        base (file);
     }
 
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {

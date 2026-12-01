@@ -210,7 +210,7 @@ public class PhotoAnalyzer {
         detected = null;
         
         PhotoFileInterrogator interrogator = new PhotoFileInterrogator(File.new_for_path(facts.path),
-            PhotoFileSniffer.Options.NO_MD5, facts.contents);
+            facts.contents);
         interrogator.keep_decoded = keep_decoded;
         try {
             interrogator.interrogate();

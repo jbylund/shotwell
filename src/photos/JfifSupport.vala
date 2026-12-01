@@ -42,8 +42,8 @@ public class JfifFileFormatDriver : PhotoFileFormatDriver {
         return new JfifMetadataWriter(filepath);
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new JfifSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new JfifSniffer(file);
     }
 }
 
@@ -96,27 +96,12 @@ public class JfifFileFormatProperties : PhotoFileFormatProperties {
 }
 
 public class JfifSniffer : GlycinSniffer {
-    public JfifSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public JfifSniffer(File file) {
+        base (file);
     }
     
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {
-        is_corrupted = false;
-        if (!calc_md5) {
-            return fast_sniff (out is_corrupted);
-        } else {
-            if (!Jpeg.is_jpeg(file)) {
-                return null;
-            }
-
-            // Rely on GdkSniffer to detect corruption
-
-            DetectedPhotoInformation? detected = base.sniff(out is_corrupted);
-            if (detected == null)
-                return null;
-
-            return (detected.file_format == PhotoFileFormat.JFIF) ? detected : null;
-        }
+        return fast_sniff(out is_corrupted);
     }
 
     private DetectedPhotoInformation? fast_sniff(out bool is_corrupted) throws Error {

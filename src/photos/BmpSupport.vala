@@ -50,8 +50,8 @@ class BmpFileFormatProperties : PhotoFileFormatProperties {
 public class BmpSniffer : GlycinSniffer {
     private const uint8[] MAGIC_SEQUENCE = { 0x42, 0x4D };
 
-    public BmpSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public BmpSniffer(File file) {
+        base (file);
     }
 
     private bool is_bmp_file() throws Error {
@@ -155,8 +155,8 @@ public class BmpFileFormatDriver : PhotoFileFormatDriver {
         return new BmpMetadataWriter(filepath);
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new BmpSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new BmpSniffer(file);
     }
     
     public override PhotoMetadata create_metadata() {

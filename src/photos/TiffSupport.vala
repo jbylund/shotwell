@@ -44,8 +44,8 @@ public class TiffFileFormatDriver : PhotoFileFormatDriver {
         return new TiffMetadataWriter(filepath);
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new TiffSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new TiffSniffer(file);
     }
 }
 
@@ -98,8 +98,8 @@ private class TiffFileFormatProperties : PhotoFileFormatProperties {
 }
 
 private class TiffSniffer : GlycinSniffer {
-    public TiffSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public TiffSniffer(File file) {
+        base (file);
     }
     
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {

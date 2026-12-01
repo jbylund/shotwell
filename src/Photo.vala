@@ -25,14 +25,12 @@ public errordomain PhotoError {
 public class PhotoImportParams {
     public File file;
     public ImportID import_id;
-    public PhotoFileSniffer.Options sniffer_options;
     public PhotoRow row = new PhotoRow();
     
     // Creates a placeholder import.
     public PhotoImportParams.create_placeholder(File file, ImportID import_id) {
         this.file = file;
         this.import_id = import_id;
-        this.sniffer_options = PhotoFileSniffer.Options.NO_MD5;
     }
 }
 
@@ -703,11 +701,9 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
         var timestamp = coarsify_date_time(info.get_modification_date_time());
         
-        // Only the dimensions and the metadata are needed. BackingPhotoRow has no MD5, and
-        // NO_MD5 lets JfifSniffer read the dimensions from the JPEG header instead of
-        // decoding the whole image
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(
-            file, PhotoFileSniffer.Options.NO_MD5);
+        // Only the dimensions and the metadata are needed: JfifSniffer reads the dimensions from the JPEG header
+        // instead of decoding the whole image
+        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(file);
         interrogator.interrogate();
         
         DetectedPhotoInformation? detected = interrogator.get_detected_photo_information();
@@ -1214,7 +1210,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         params.row.comment = null;
         params.row.rating = Rating.UNRATED;
         
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(params.file, params.sniffer_options);
+        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(params.file);
         try {
             interrogator.interrogate();
             DetectedPhotoInformation? detected = interrogator.get_detected_photo_information();
@@ -1225,8 +1221,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
     }
     
-    protected BackingPhotoRow? query_backing_photo_row(File file, PhotoFileSniffer.Options options,
-        out DetectedPhotoInformation detected) throws Error {
+    protected BackingPhotoRow? query_backing_photo_row(File file, out DetectedPhotoInformation detected) throws Error {
         detected = null;
         
         BackingPhotoRow backing = new BackingPhotoRow();
@@ -1242,7 +1237,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
         
         // sniff photo information
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(file, options);
+        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(file);
         interrogator.interrogate();
         detected = interrogator.get_detected_photo_information();
         if (detected == null || interrogator.get_is_photo_corrupted()) {
@@ -2194,16 +2189,16 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         
         var timestamp = coarsify_date_time(info.get_modification_date_time());
         
-        // interrogate file for photo information
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(file);
+        // what the file is now: the same facts as the import has of a file, from one read
+        PhotoAnalysis? analysis = null;
         try {
-            interrogator.interrogate();
+            DetectedPhotoInformation? detected;
+            analysis = PhotoAnalyzer.identify_for_reimport(file, out detected);
         } catch (Error err) {
-            warning("Unable to interrogate photo file %s: %s", file.get_path(), err.message);
+            warning("Unable to read photo file %s: %s", file.get_path(), err.message);
         }
         
-        DetectedPhotoInformation? detected = interrogator.get_detected_photo_information();
-        if (detected == null || interrogator.get_is_photo_corrupted()) {
+        if (analysis == null) {
             critical("file_exif_updated: %s no longer an image", to_string());
             
             return;
@@ -2212,8 +2207,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         bool success;
         lock (row) {
             success = PhotoTable.get_instance().master_exif_updated(get_photo_id(), info.get_size(),
-                timestamp, detected.md5, detected.exif_md5, detected.thumbnail_md5, detected.xxh3,
-                detected.thumbnail_xxh3, row);
+                timestamp, analysis.row.md5, analysis.row.exif_md5, analysis.row.thumbnail_md5, analysis.row.xxh3,
+                analysis.row.thumbnail_xxh3, row);
         }
         
         if (success)
@@ -4053,8 +4048,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         File file = reader.get_file();
         
         DetectedPhotoInformation detected;
-        BackingPhotoRow? backing = query_backing_photo_row(file, PhotoFileSniffer.Options.NO_MD5, 
-            out detected);        
+        BackingPhotoRow? backing = query_backing_photo_row(file, out detected);        
             
         // Have we _not_ got an editable attached yet?    
         if (editable_id.is_invalid()) {
@@ -5304,8 +5298,7 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
             File dupe_file = LibraryFiles.duplicate(file, on_duplicate_progress, true);
             
             DetectedPhotoInformation detected;
-            BackingPhotoRow? state = query_backing_photo_row(dupe_file, PhotoFileSniffer.Options.NO_MD5,
-                out detected);
+            BackingPhotoRow? state = query_backing_photo_row(dupe_file, out detected);
             if (state != null) {
                 BackingPhotoTable.get_instance().add(state);
                 backing_id = state.id;

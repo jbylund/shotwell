@@ -55,8 +55,8 @@ public enum PhotoFileFormat {
         return writer;
     }
 
-    public PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return get_driver().create_sniffer(file, options);
+    public PhotoFileSniffer create_sniffer(File file) {
+        return get_driver().create_sniffer(file);
     }
 }
 
@@ -79,7 +79,7 @@ public abstract class PhotoFileFormatDriver {
 
     public abstract PhotoFileMetadataWriter? create_metadata_writer(string filepath);
 
-    public abstract PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options);
+    public abstract PhotoFileSniffer create_sniffer(File file);
 }
 
 public enum PhotoFileFormatFlags {

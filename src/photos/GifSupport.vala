@@ -50,8 +50,8 @@ class GifFileFormatProperties : PhotoFileFormatProperties {
 public class GifSniffer : GlycinSniffer {
     private const uint8[] MAGIC_SEQUENCE = { (uint8)'G', (uint8)'I', (uint8)'F', (uint8)'8' };
 
-    public GifSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public GifSniffer(File file) {
+        base (file);
     }
 
     private bool is_gif_file() throws Error {
@@ -132,8 +132,8 @@ public class GifFileFormatDriver : PhotoFileFormatDriver {
         return new GifMetadataWriter(filepath);
     }
 
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new GifSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new GifSniffer(file);
     }
 
     public override PhotoMetadata create_metadata() {

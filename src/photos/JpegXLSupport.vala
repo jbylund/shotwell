@@ -51,8 +51,8 @@ public class JpegXLSniffer : GlycinSniffer {
     private const uint8[] BMFF_MAGIC_SEQUENCE = {0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A};
 
 
-    public JpegXLSniffer(File file, PhotoFileSniffer.Options options) {
-        base (file, options);
+    public JpegXLSniffer(File file) {
+        base (file);
     }
 
     private bool is_jpegxl_file() throws Error {
@@ -136,8 +136,8 @@ public class JpegXLFileFormatDriver : PhotoFileFormatDriver {
         return new JpegXLMetadataWriter(filepath);
     }
     
-    public override PhotoFileSniffer create_sniffer(File file, PhotoFileSniffer.Options options) {
-        return new JpegXLSniffer(file, options);
+    public override PhotoFileSniffer create_sniffer(File file) {
+        return new JpegXLSniffer(file);
     }
     
     public override PhotoMetadata create_metadata() {
