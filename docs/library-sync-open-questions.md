@@ -1,6 +1,8 @@
 # Library sync: three questions for the owner
 
-Left open at the end of the work in `library-sync-report.md` (branch `joe/library-sync`, pushed at `b4895181`). Nothing here blocks the branch; each is a choice about scope or behavior. The goal text (`library-sync-goal.md`) was cleared before they were answered, so none of the three counts as decided.
+Left open at the end of the work in `library-sync-report.md` (branch `joe/library-sync`, pushed at `b4895181`). Nothing here blocks the branch; each is a choice about scope or behavior. The goal text (`library-sync-goal.md`) was cleared before they were answered.
+
+**Status (2026-12-02):** 1 is being decided from a measurement (below); **2 is decided: keep `MoveIndex` and `FileStampIndex` in addition to `ImportIndex`**; 3 is open and is to be talked through.
 
 ## 1. Should a reimport read every file once, for every format?
 
@@ -13,7 +15,20 @@ Left open at the end of the work in `library-sync-report.md` (branch `joe/librar
 - *B. Add RAW (master shown through the embedded or camera JPEG).* The import already makes these thumbnails in the worker (`make_raw_thumbnails`, `add_camera_jpeg`), so most of the code exists; the cases are the three developers and the pairs.
 - *C. All formats.* The other formats go through `ThumbnailCache.generate_for_photo()` and a decoded picture; more work, and the gain is small (they are rare in a library).
 
-**Recommendation (a guess).** A now; B if RAW libraries on a monitored folder turn out to matter. Measure the main-thread cost of a RAW reimport first (the harness reports it: `monitor-scenarios.sh --set s1-n99-pairs`, scenario `grow_many`).
+**Measured (2026-12-02), 20 RAW masters reimported** (scenario `grow_raw_many`, 3 runs each; `rchar` is the bytes the application read, CPU is until idle; control without a change: main thread 0.2 s):
+
+| library | build | read | main thread | process |
+|---|---|---|---|---|
+| raw600 (RAW only) | before the branch | 569.4 MB | 1.08, 1.23, 1.09 s | 1.38, 1.57, 1.53 s |
+| raw600 | now | 564.1 MB | 1.24, 1.27, 1.09 s | 1.58, 1.61, 1.52 s |
+| s1-n99-pairs (RAW+JPEG) | before | 557.1 MB | 1.28, 1.25, 1.16 s | 1.58, 1.55, 1.46 s |
+| s1-n99-pairs | now | 546.3 MB | 1.24, 1.24, 1.17 s | 1.63, 1.59, 1.52 s |
+
+The 20 RAW files of the pairs library are 498.5 MB, so a RAW reimport reads about **1.1 times** the file, **before and after**: it never had the second whole-file read that a JPEG had (the thumbnails of a RAW file come from its embedded preview, a few MB; the extra is about 3 MB a file). The build before and now are the same within the noise. What a RAW reimport costs is the main thread: about **1 s for 20, 45 to 50 ms each** (the control is 0.2 s), which is the regeneration of the thumbnails; the same for a pair (the JPEG next to a RAW file is a development, and the thumbnails of the photo are of the one that is shown).
+
+So option B (RAW in the worker) would not reduce the bytes read; it would take about 1 s of main-thread work per 20 reimports off the main thread, as it did for JPEG (1.13 s to 0.24 s). Whether that matters depends on how often a RAW library on a monitored folder has its files changed (a metadata editor writing XMP or sidecars changes the sidecar, not the RAW file).
+
+**Recommendation (revised by the measurement).** A: the claim "RAW is read twice" was wrong (it is 1.1 times); what is left is main-thread time, which only matters if RAW files change in bulk. B is a worthwhile change only for that case.
 
 ## 2. Is keeping `MoveIndex` and `FileStampIndex` next to `ImportIndex` acceptable?
 
