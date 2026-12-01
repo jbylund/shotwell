@@ -23,6 +23,18 @@ Written at the end of a session that worked through `import-v2-goal.md`. Branch 
 | RAW `raw600` | 111 | **137** (130 to 137) | 150 | 190 | the DNG development (about 40% of the worker CPU) and the copy: the workers are busy 89% of the time; 24 to 36 workers give 130 to 137 |
 | RAW+JPEG `rawjpeg600` | 88 | **483** (432 to 497) | 250 | 400 | the camera JPEG decode; the main thread no longer regenerates thumbnails (it did, for 55 of the 273 pairs, 4.5 s of the 5.3 s) |
 
+### Against unmodified upstream (measured 2026-12-01, `up-base50284cf0` = upstream master 50284cf0 with the benchmark hooks only, against `v2g`, interleaved, 2 runs each, `--mode unthrottled`, load about 3.8)
+
+The "old import" column above is the composite (upstream plus the perf branches), not upstream. Wall time of the whole import, seconds (run 1, run 2):
+
+| Set | Upstream | v2 | Multiplier | Files/s, upstream to v2 |
+|---|---:|---:|---:|---:|
+| `real3k` (3,000 JPEG) | 26.7, 27.9 | 5.18, 4.97 | **5.4** | 110 to 590 |
+| `raw600` (545 of 600 imported, both builds) | 34.2, 32.0 | 4.26, 4.10 | **7.9** | 16 to 130 |
+| `rawjpeg600` | 80.5, 79.5 | 3.35, 3.29 | **24** | not quoted: the harness counts 545 files for this set, as for `raw600`, so the multiplier is by wall time |
+
+The two runs of a build agree within 3 to 5%, and the v2 numbers match the table above. Upstream is about 5 times slower than the old import on JPEG and about 7 times on RAW, so most of the gain over upstream is the perf branches; v2 adds 15 to 25% on JPEG and RAW on top of them. The `FAIL` lines of the harness for the RAW sets are the non-zero exit for the unsupported files (the same 55 in both builds).
+
 The floor tool (step 6), `docs/import-measurements/floorbench.c full`: read each file once and hash it, copy it into a folder, decode its embedded preview at the DCT scale of the first thumbnail, and develop (libraw demosaic with the settings of `configure_for_rgb_display(false)`, a quality 90 JPEG) the files whose largest preview is under 1,024 px, which is the rule of `Photo.MIN_EMBEDDED_SIZE`, on N threads from an evicted cache. For `raw600`: **138 files/s at 18 threads, 176 at 27, 150 at 36** (one run each, the machine busy). The import's 137 is 78% of the best of these and equal to the 18 thread one, so the RAW target of 150 is the floor and the stretch of 190 is above it: **the stretch is replaced by the floor, about 176**. The floor of the pair case was not extended. The JPEG floor was first quoted as 767 files/s (`floorbench jpg`: read, hash, decode); that counts only the decode, and a floor with the rest of the work of a JPEG import is lower (next section). A copy-only test (`cp` with 4 and 16 jobs from an evicted cache: 263 to 1,097 RAW files/s, 392 to 413 pair files/s, 1,612 to 3,813 JPEG files/s) says the copy is not what limits any of them in this VM.
 
 ### The floor of a JPEG import, with the work the import does (measured 2026-12-01, a noisy machine: the load was high and repeats moved by about 10%)
