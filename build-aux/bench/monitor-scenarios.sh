@@ -49,7 +49,7 @@ for scenario in "${scenarios[@]}"; do
         fi
     done
     if [ $ok = 1 ]; then
-        result="$(in_container env THUMBNAIL_TOLERANCE="${THUMBNAIL_TOLERANCE:-}" python3 -I /bench/equiv.py "/work/mscn-$stamp-A" "/work/mscn-$stamp-B" 2>&1)"
+        result="$(in_container env COMPARE_TIMESTAMP_CHECKS=1 THUMBNAIL_TOLERANCE="${THUMBNAIL_TOLERANCE:-}" python3 -I /bench/equiv.py "/work/mscn-$stamp-A" "/work/mscn-$stamp-B" 2>&1)"
         code=$?
         echo "$scenario: $( [ $code -eq 0 ] && echo SAME || echo DIFFERENT ) | $(echo "$result" | tail -1 | cut -c1-300)"
         [ $code -ne 0 ] && { echo "$result" | head -20; status=1; }

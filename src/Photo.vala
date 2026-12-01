@@ -1447,20 +1447,12 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // Verifies a file for reimport.  Returns the file's detected photo info.
     private bool verify_file_for_reimport(File file, out BackingPhotoRow backing, 
         out DetectedPhotoInformation detected) throws Error {
-        backing = query_backing_photo_row(file, PhotoFileSniffer.Options.NO_MD5, 
-            out detected);
-        if (backing == null) {
+        backing = null;
+        PhotoAnalysis? analysis = PhotoAnalyzer.identify_for_reimport(file, out detected);
+        if (analysis == null)
             return false;
-        }
         
-        // verify basic mechanics of photo: RGB 8-bit encoding
-        if (detected.colorspace != Gdk.Colorspace.RGB 
-            || detected.channels < 3 
-            || detected.bits_per_channel != 8) {
-            warning("Not re-importing %s: Unsupported color format", file.get_path());
-            
-            return false;
-        }
+        backing = analysis.row.master;
         
         return true;
     }

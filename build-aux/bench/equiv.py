@@ -238,8 +238,17 @@ def main():
     else:
         diff_maps("thumbnail", tha, thb, report)
 
-    check_timestamps(A, "A", report)
-    check_timestamps(B, "B", report)
+    if os.environ.get("COMPARE_TIMESTAMP_CHECKS"):
+        # after a run of the monitor a file that changed has another modification time than its row says, in the
+        # run of any build: that is not a difference between the runs, unless one of them has it and the other does not
+        ta, tb = [], []
+        check_timestamps(A, "", ta)
+        check_timestamps(B, "", tb)
+        for line in sorted(set(ta) ^ set(tb)):
+            report.append("timestamp check, only in %s:%s" % ("A" if line in ta else "B", line))
+    else:
+        check_timestamps(A, "A", report)
+        check_timestamps(B, "B", report)
 
     print(json.dumps({
         "a": A.path, "b": B.path,
