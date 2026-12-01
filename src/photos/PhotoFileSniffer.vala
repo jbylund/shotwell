@@ -40,6 +40,9 @@ public abstract class PhotoFileSniffer {
     protected File file;
     protected Options options;
     protected bool calc_md5;
+    // The bytes of the file when the caller has read them already: a sniffer that can work on them does not
+    // open the file again (the RAW sniffer does)
+    public Bytes? contents = null;
     
     protected PhotoFileSniffer(File file, Options options) {
         this.file = file;
@@ -91,13 +94,15 @@ public abstract class PhotoFileSniffer {
 public class PhotoFileInterrogator {
     private File file;
     private PhotoFileSniffer.Options options;
+    private Bytes? contents;
     private DetectedPhotoInformation? detected = null;
     private bool is_photo_corrupted = false;
     
     public PhotoFileInterrogator(File file,
-        PhotoFileSniffer.Options options = PhotoFileSniffer.Options.GET_ALL) {
+        PhotoFileSniffer.Options options = PhotoFileSniffer.Options.GET_ALL, Bytes? contents = null) {
         this.file = file;
         this.options = options;
+        this.contents = contents;
     }
     
     // This should only be called after interrogate().  Will return null every time, otherwise.
@@ -114,6 +119,7 @@ public class PhotoFileInterrogator {
     public void interrogate() throws Error {
         foreach (PhotoFileFormat file_format in PhotoFileFormat.get_supported()) {
             PhotoFileSniffer sniffer = file_format.create_sniffer(file, options);
+            sniffer.contents = contents;
             
             bool is_corrupted;
             detected = sniffer.sniff(out is_corrupted);

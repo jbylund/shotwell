@@ -43,6 +43,9 @@ public class PhotoImportParams {
     // postprocess_imported_media() needs them, and the worker has the metadata at hand.
     public Gee.Set<string>? hierarchical_keywords = null;
     public PreparedRawDevelopment? raw_development = null;
+    // The bytes of the file, when the import worker has read them already: the RAW code works on them and
+    // does not open the file again
+    public Bytes? contents = null;
     
     // OUT, for a RAW+JPEG pair: the developed image that the thumbnails were made from and its
     // developer, see Photo.prepare_pair_thumbnails_for_import(). Null if the thumbnails were
@@ -1203,7 +1206,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             params.sniffer_options |= PhotoFileSniffer.Options.NO_MD5;
         
         // interrogate file for photo information
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(file, params.sniffer_options);
+        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(file, params.sniffer_options,
+            params.contents);
         try {
             interrogator.interrogate();
         } catch (Error err) {
@@ -1315,6 +1319,9 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         PhotoFileReader reader = params.row.master.file_format.create_reader(
             params.row.master.filepath);
         reader.set_role (PhotoFileReader.Role.THUMBNAIL);
+        RawReader? raw_reader = reader as RawReader;
+        if (raw_reader != null && params.contents != null)
+            raw_reader.use_contents(params.contents);
         try {
             ThumbnailCache.generate_for_photo(params.thumbnails, reader, params.row.orientation, 
                 params.row.master.dim);
@@ -1394,7 +1401,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     //
     // NOTE: This method is thread-safe.
     public static PreparedRawDevelopment? prepare_raw_development_for_import(File master,
-        bool has_camera_development, RawDeveloper default_developer, PhotoMetadata? metadata = null) {
+        bool has_camera_development, RawDeveloper default_developer, PhotoMetadata? metadata = null,
+        Bytes? contents = null) {
         // The choice that on_import_files_completed() makes...
         RawDeveloper d = default_developer;
         if (d == RawDeveloper.CAMERA && !has_camera_development)
@@ -1413,6 +1421,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         RawReader? raw_reader = reader as RawReader;
         if (metadata != null && raw_reader != null)
             raw_reader.use_metadata(metadata);
+        if (contents != null && raw_reader != null)
+            raw_reader.use_contents(contents);
         
         PreparedRawDevelopment prepared = new PreparedRawDevelopment();
         prepared.embedded_available = is_embedded_development_available(reader);

@@ -13,6 +13,7 @@ namespace MetadataStub {
 public class PhotoMetadata {
     public PhotoMetadata() { }
     public void read_from_file(File file) throws Error { }
+    public void read_from_buffer(uint8[] buffer, int length = 0) throws Error { }
 
     public void write_to_file(File file) throws Error {
         if (MetadataStub.fail_write)

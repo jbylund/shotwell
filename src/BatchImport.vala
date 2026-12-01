@@ -2600,15 +2600,26 @@ private class PreparedFileImportJob : BackgroundJob {
     //
     // NOTE: This method is thread-safe.
     public static ReadyForImport? import_file(PreparedFile prepared_file, ImportID import_id,
-        RawDeveloper default_raw_developer, out BatchImportResult? failed) {
+        RawDeveloper default_raw_developer, out BatchImportResult? failed, Bytes? contents = null) {
         failed = null;
         File final_file = prepared_file.file;
         File? final_associated_file = prepared_file.associated_file;
         
         if (prepared_file.copy_to_library) {
             try {
-                // Copy file.
-                final_file = LibraryFiles.duplicate(prepared_file.file, null, true);
+                // Copy file: from the bytes that were read, if the file is one that the metadata can be read
+                // from them of (the folder in the library is chosen by the time of its metadata)
+                if (contents != null && prepared_file.file_format == PhotoFileFormat.RAW) {
+                    PhotoMetadata? metadata = new PhotoMetadata();
+                    try {
+                        metadata.read_from_buffer(contents.get_data());
+                    } catch (Error err) {
+                        metadata = null;
+                    }
+                    final_file = LibraryFiles.write_bytes(prepared_file.file, metadata, contents, true);
+                } else {
+                    final_file = LibraryFiles.duplicate(prepared_file.file, null, true);
+                }
                 if (final_file == null) {
                     failed = new BatchImportResult(prepared_file.job, prepared_file.file,
                         prepared_file.file.get_path(), prepared_file.file.get_path(), null,
@@ -2637,7 +2648,7 @@ private class PreparedFileImportJob : BackgroundJob {
         }
         
         return prepare_ready(prepared_file, final_file, final_associated_file, import_id,
-            default_raw_developer, out failed);
+            default_raw_developer, out failed, contents);
     }
     
     // What the import does to a file that is where it is to be imported: the row of the photo or video, its
@@ -2647,7 +2658,7 @@ private class PreparedFileImportJob : BackgroundJob {
     // NOTE: This method is thread-safe.
     public static ReadyForImport? prepare_ready(PreparedFile prepared_file, File final_file,
         File? final_associated_file, ImportID import_id, RawDeveloper default_raw_developer,
-        out BatchImportResult? failed) {
+        out BatchImportResult? failed, Bytes? contents = null) {
         failed = null;
         debug("Importing %s", final_file.get_path());
         
@@ -2666,6 +2677,7 @@ private class PreparedFileImportJob : BackgroundJob {
                 PhotoFileSniffer.Options.GET_ALL, prepared_file.exif_md5,
                 prepared_file.thumbnail.xxh3, prepared_file.full.xxh3,
                 (final_associated_file == null) ? new Thumbnails() : null);
+            photo_import_params.contents = contents;
             
             result = Photo.prepare_for_import(photo_import_params);
             
@@ -2674,7 +2686,7 @@ private class PreparedFileImportJob : BackgroundJob {
                 && photo_import_params.row.master.file_format == PhotoFileFormat.RAW) {
                 photo_import_params.raw_development = Photo.prepare_raw_development_for_import(
                     final_file, final_associated_file != null, default_raw_developer,
-                    photo_import_params.metadata);
+                    photo_import_params.metadata, contents);
                 
                 // not needed any more
                 photo_import_params.metadata = null;
@@ -2912,7 +2924,7 @@ private class V2Stages : ImportStages<V2Analysis> {
         }
         
         analysis.ready = PreparedFileImportJob.import_file(request.make_prepared_file(facts), import_id,
-            default_raw_developer, out analysis.failed);
+            default_raw_developer, out analysis.failed, facts.contents);
         if (analysis.ready != null)
             analysis.final_file = analysis.ready.final_file;
     }
