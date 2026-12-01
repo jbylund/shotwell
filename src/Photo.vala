@@ -5381,19 +5381,20 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
             upgrade_rating_flags(row.flags);
     }
 
-    private LibraryPhoto.from_import_params(PhotoImportParams import_params) {
-        base (import_params.row);
+    private LibraryPhoto.from_import(PhotoRow row, Gee.Collection<string>? keywords,
+        Gee.Set<string>? hierarchical_keywords) {
+        base (row);
         
-        this.import_keywords = import_params.keywords;
-        this.import_hierarchical_keywords = import_params.hierarchical_keywords;
+        this.import_keywords = keywords;
+        this.import_hierarchical_keywords = hierarchical_keywords;
         thumbnail_scheduler = new OneShotScheduler("LibraryPhoto", generate_thumbnails);
         
         // if marked in a state where they're held in an orphanage, rehydrate their backlinks
-        if ((import_params.row.flags & (FLAG_TRASH | FLAG_OFFLINE)) != 0)
-            rehydrate_backlinks(global, import_params.row.backlinks);
+        if ((row.flags & (FLAG_TRASH | FLAG_OFFLINE)) != 0)
+            rehydrate_backlinks(global, row.backlinks);
         
-        if ((import_params.row.flags & (FLAG_HIDDEN | FLAG_FAVORITE)) != 0)
-            upgrade_rating_flags(import_params.row.flags);
+        if ((row.flags & (FLAG_HIDDEN | FLAG_FAVORITE)) != 0)
+            upgrade_rating_flags(row.flags);
     }
     
     public static void init(ProgressMonitor? monitor = null) {
@@ -5437,9 +5438,10 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     // has not already been inserted in the database.  See PhotoTable.add() for which fields are
     // used and which are ignored.  The PhotoRow itself will be modified with the remaining values
     // as they are stored in the database.
-    public static ImportResult import_create(PhotoImportParams params, out LibraryPhoto photo) {
+    public static ImportResult import_create(PhotoRow row, Gee.Collection<string>? keywords,
+        Gee.Set<string>? hierarchical_keywords, out LibraryPhoto photo) {
         // add to the database
-        PhotoID photo_id = PhotoTable.get_instance().add(params.row);
+        PhotoID photo_id = PhotoTable.get_instance().add(row);
         if (photo_id.is_invalid()) {
             photo = null;
             
@@ -5447,7 +5449,7 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         }
         
         // create local object but don't add to global until thumbnails generated
-        photo = new LibraryPhoto.from_import_params(params);
+        photo = new LibraryPhoto.from_import(row, keywords, hierarchical_keywords);
         
         return ImportResult.SUCCESS;
     }

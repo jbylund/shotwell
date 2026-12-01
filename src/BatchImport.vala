@@ -984,15 +984,15 @@ public class BatchImport : Object {
             ready.batch_result.result = Video.import_create(ready.video_import_params,
                 out source);
         } else {
-            ready.batch_result.result = LibraryPhoto.import_create(ready.photo_import_params,
-                out source);
+            ready.batch_result.result = LibraryPhoto.import_create(ready.row, ready.keywords,
+                ready.hierarchical_keywords, out source);
             Photo photo = source as Photo;
             
-            if (ready.photo_import_params.final_associated_file != null) {
+            if (ready.final_associated_file != null) {
                 // Associate RAW+JPEG in database.
                 BackingPhotoRow bpr = new BackingPhotoRow();
                 bpr.file_format = PhotoFileFormat.JFIF;
-                bpr.filepath = ready.photo_import_params.final_associated_file.get_path();
+                bpr.filepath = ready.final_associated_file.get_path();
                 debug("Associating %s with sibling %s", ((Photo) source).get_file().get_path(),
                     bpr.filepath);
                 try {
@@ -1013,21 +1013,21 @@ public class BatchImport : Object {
                 
                 photo.set_default_raw_developer(d);
                 photo.set_raw_developer(d, false, false,
-                    ready.photo_import_params.raw_development);
+                    ready.raw_development);
             }
             
             // set_raw_developer() made a different development than the import worker
-            if (ready.photo_import_params.raw_development != null)
-                ready.photo_import_params.raw_development.delete_if_unused();
+            if (ready.raw_development != null)
+                ready.raw_development.delete_if_unused();
             
             // The import worker made the thumbnails of a RAW+JPEG pair from the image it
             // expected the photo to show. If the photo shows anything else, they are
             // regenerated from what it shows once they have been written, as attaching the
             // camera JPEG with a notification did before
-            if (ready.photo_import_params.final_associated_file != null) {
-                BackingPhotoRow? thumbnails_backing = ready.photo_import_params.thumbnails_backing;
+            if (ready.final_associated_file != null) {
+                BackingPhotoRow? thumbnails_backing = ready.thumbnails_backing;
                 regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(
-                    ready.photo_import_params.thumbnails_developer, thumbnails_backing);
+                    ready.thumbnails_developer, thumbnails_backing);
             }
         }
         
@@ -1262,17 +1262,9 @@ public class BatchImport : Object {
         
         ReadyForImport ready = analysis.ready;
         if (ready == null) {
-            PhotoImportParams params = new PhotoImportParams(analysis.final_file, null, import_roll.import_id,
-                PhotoFileSniffer.Options.GET_ALL, null, null, null);
-            params.row = analysis.photo.row;
-            params.keywords = analysis.photo.keywords;
-            params.hierarchical_keywords = analysis.photo.hierarchical_keywords;
-            
-            ready = new ReadyForImport(analysis.final_file, prepared_file, params, null,
+            ready = new ReadyForImport.from_analysis(analysis.final_file, prepared_file, analysis.photo,
                 new BatchImportResult(job, analysis.final_file, analysis.final_file.get_path(),
                 analysis.final_file.get_path(), null, ImportResult.SUCCESS));
-            ready.encoded = analysis.photo.thumbnails;
-            ready.preview = analysis.photo.get_preview();
         }
         
         report_progress(0);

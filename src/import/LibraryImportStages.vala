@@ -45,19 +45,47 @@ public class PreparedFile {
 
 
 // A file that has been copied into the library and made ready for its row: what the main thread needs to
-// register it.
+// register it. A photo has its row, its keywords and what a RAW file or a pair adds to it; a video has the
+// parameters of the video import.
 public class ReadyForImport {
     public File final_file;
     public PreparedFile prepared_file;
-    public PhotoImportParams? photo_import_params;
-    public VideoImportParams? video_import_params;
+    public VideoImportParams? video_import_params = null;
     public BatchImportResult batch_result;
     public bool is_video;
-    // The thumbnails as JPEG files and the picture to report for the photo, when the import worker made them
-    // from the bytes of the file (see PhotoAnalyzer) and not as pixbufs
+    
+    // the photo
+    public PhotoRow? row = null;
+    public Gee.Collection<string>? keywords = null;
+    public Gee.Set<string>? hierarchical_keywords = null;
+    // the camera JPEG of a RAW+JPEG pair, and the development of a RAW file that the worker made
+    public File? final_associated_file = null;
+    public PreparedRawDevelopment? raw_development = null;
+    // the image the thumbnails of a pair were made from, and its developer (see
+    // Photo.prepare_pair_thumbnails_for_import())
+    public BackingPhotoRow? thumbnails_backing = null;
+    public RawDeveloper thumbnails_developer = RawDeveloper.CAMERA;
+    // The thumbnails as pixbufs (made from the file on disk), or as JPEG files and the picture to report for the
+    // photo (made from the bytes of the file, see PhotoAnalyzer)
+    public Thumbnails? thumbnails = null;
     public EncodedThumbnail[]? encoded = null;
     public Gdk.Pixbuf? preview = null;
     
+    // a photo analyzed from its bytes
+    public ReadyForImport.from_analysis(File final_file, PreparedFile prepared_file, PhotoAnalysis analysis,
+        BatchImportResult batch_result) {
+        this.final_file = final_file;
+        this.prepared_file = prepared_file;
+        this.batch_result = batch_result;
+        is_video = false;
+        row = analysis.row;
+        keywords = analysis.keywords;
+        hierarchical_keywords = analysis.hierarchical_keywords;
+        encoded = analysis.thumbnails;
+        preview = analysis.get_preview();
+    }
+    
+    // a photo or video made from the file on disk
     public ReadyForImport(File final_file, PreparedFile prepared_file,
         PhotoImportParams? photo_import_params, VideoImportParams? video_import_params,
         BatchImportResult batch_result) {
@@ -70,8 +98,17 @@ public class ReadyForImport {
         this.prepared_file = prepared_file;
         this.batch_result = batch_result;
         this.video_import_params = video_import_params;
-        this.photo_import_params = photo_import_params;
         this.is_video = prepared_file.is_video;
+        if (photo_import_params != null) {
+            row = photo_import_params.row;
+            keywords = photo_import_params.keywords;
+            hierarchical_keywords = photo_import_params.hierarchical_keywords;
+            final_associated_file = photo_import_params.final_associated_file;
+            raw_development = photo_import_params.raw_development;
+            thumbnails_backing = photo_import_params.thumbnails_backing;
+            thumbnails_developer = photo_import_params.thumbnails_developer;
+            thumbnails = photo_import_params.thumbnails;
+        }
     }
     
     public BatchImportResult abort() {
@@ -87,8 +124,8 @@ public class ReadyForImport {
         }
         
         // if the RAW file was developed by the import worker, delete the development
-        if (photo_import_params != null && photo_import_params.raw_development != null)
-            photo_import_params.raw_development.delete_if_unused();
+        if (raw_development != null)
+            raw_development.delete_if_unused();
         
         batch_result = new BatchImportResult(prepared_file.job, prepared_file.file,         
             prepared_file.job.get_source_identifier(), prepared_file.job.get_dest_identifier(), 
@@ -98,11 +135,9 @@ public class ReadyForImport {
     }
     
     public Thumbnails? get_thumbnails() {
-        return (photo_import_params != null) ? photo_import_params.thumbnails :
-            video_import_params.thumbnails;
+        return is_video ? video_import_params.thumbnails : thumbnails;
     }
 }
-
 
 // What is done to a file that has been read, in a worker: its copy into the library and what the old way of
 // making a row and thumbnails needs, from the file on disk.
