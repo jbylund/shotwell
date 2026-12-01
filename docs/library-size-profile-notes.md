@@ -51,3 +51,28 @@ Branch `joe/sidebar-iters` (commit 917f29d9, based on upstream master, one file,
 From 0 to 500,000 photos v2 loses 19% with the change (55% before). Upstream with the change (`up-sb`), 3 runs, 0 and 100,000 photos: 340 to 353 and 177 to 189 files/s (+4%, +7%): the benefit is smaller there because upstream's per-file cost is elsewhere.
 
 **Not tested:** the behaviour of the sidebar in a window (selection, drag and drop, rename, reorder, a branch that is hidden and shown). The benchmark is headless; it shows speed and no crash. Someone has to click through it, or a test of the tree has to be written, before this goes upstream.
+
+## v2 with the sidebar change at 0, 500,000 and 1,000,000 photos (2026-12-01)
+
+Same method (seeded, monitor on, 3,000 test photos with scattered dates, small 27 KB JPEGs), build `v2sb` (`joe/import-v2` with the sidebar commit). Plain runs, 3 each, medians:
+
+| Photos | Files/s | Main-thread callbacks | `flush_ready_sources`: calls, total, longest |
+|---:|---:|---:|---|
+| 0 | 1,769 | 1.45 s | 13, 0.74 s, 0.10 s |
+| 500,000 | 1,483 | 1.88 s | 14, 1.00 s, 0.19 s |
+| 1,000,000 | 1,285 | 2.24 s | 14, 1.20 s, 0.33 s |
+
+From 0 to 1,000,000 photos v2 loses 27% (the same build lost 55% by 100,000 photos before the sidebar change).
+
+**Correction to the earlier profile.** A profile of the whole process includes start-up, and start-up grows with the library: the import starts 8.6 s after the process at 500,000 photos and 18.3 s at 1,000,000 (about 17 microseconds per photo), so the earlier shares (`folders_branch_on_media_contents_altered`, `library_photo_init`, `view_collection_monitor_source_collection`, `data_collection_real_add_many`) were mostly the construction of the window and the pages from the library, not the import. The sidebar result stands: it is measured in the import window (main-thread callbacks 5.26 s to 1.89 s at 500,000 photos, A/B, 3 runs). Profiles of the import window alone: `perf report --time` with the window from the JSON (`import_start_s`, `wall_s`) and the first sample time; the window files are in the results folder.
+
+**What is left in the import window at 1,000,000 photos:**
+- `sorted_list_real_add_all` 12% of the main thread (absent at 0 photos), under it the GObject type checks, `object_ref`/`unref` and atomic operations (28% of the window in self time). The import flushes about 14 times, each of about 200 photos with dates all over the list, so `SortedList.add_sorted_batch` rewrites the list from the first insertion point (`list.set` on every item, a reference taken and dropped on each); the longest flush grows from 0.10 s to 0.33 s. **Read from the code and the profile; not yet measured by counting the rewrites.**
+- The rest is small and spread: `library_photo_import_create` 10% (flat in the library size), `event_generate_event` 9%, GObject overhead.
+
+**Options (not started):**
+1. Store the sorted list in an array of plain pointers with the references managed by hand, so a rewrite is a memory move. Expected gain: up to the 0.45 s of 2.4 s (about 19%) at 1,000,000 photos, about 8% at 500,000, almost nothing at 100,000. A change of `SortedList`, which the whole application uses.
+2. Flush fewer times (a bigger `READY_SOURCES_COUNT_OVERFLOW` or a time based flush): less cost for this, but the library shows the new photos later.
+3. Leave it: the loss is 11% at 100,000 photos.
+
+**Separate and user visible: start-up** takes 8.6 s at 500,000 photos and 18.3 s at 1,000,000 in this setup (headless, no thumbnails). That is the construction of the window, the sidebar branches and the pages (`folders_branch_construct`, `library_main_page_construct`, `library_photo_init`), not the import; it deserves its own profile.
