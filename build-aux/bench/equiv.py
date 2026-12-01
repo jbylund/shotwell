@@ -30,6 +30,7 @@ import sys
 IGNORE_PHOTO = {"id", "import_id", "time_created", "event_id", "editable_id", "timestamp",
                 "develop_shotwell_id", "develop_camera_id", "develop_embedded_id",
                 "time_reimported", "backlinks"}
+IGNORE_VIDEO = {"id", "filename", "import_id", "time_created", "event_id", "timestamp", "backlinks", "time_reimported"}
 IGNORE_BACKING = {"id", "time_created", "timestamp"}
 
 
@@ -50,6 +51,7 @@ class Run:
         self.db.row_factory = sqlite3.Row
         self.backing = {r["id"]: r for r in self.rows("BackingPhotoTable")}
         self.photos = self.rows("PhotoTable")
+        self.videos = self.rows("VideoTable")
         self.photo_by_id = {r["id"]: r for r in self.photos}
         self.events = self.rows("EventTable")
         self.tags = self.rows("TagTable")
@@ -92,18 +94,23 @@ def photo_file(run, sid):
     if sid and sid.startswith("thumb"):
         p = run.photo_by_id.get(int(sid[5:], 16))
         return run.rel(p["filename"]) if p else "?" + sid
+    if sid and sid.startswith("video-"):
+        v = next((x for x in run.videos if x["id"] == int(sid[6:], 16)), None)
+        return run.rel(v["filename"]) if v else "?" + sid
     return sid
 
 
 def norm_events(run):
     out = {}
     for e in run.events:
-        members = tuple(sorted(run.rel(p["filename"]) for p in run.photos if p["event_id"] == e["id"]))
+        members = tuple(sorted(run.rel(p["filename"]) for p in run.photos + run.videos if p["event_id"] == e["id"]))
         if e["primary_source_id"]:
             primary = photo_file(run, e["primary_source_id"])
         else:
             p = run.photo_by_id.get(e["primary_photo_id"])
             primary = run.rel(p["filename"]) if p else None
+        if not members:
+            continue
         out[members] = {"name": e["name"], "comment": e["comment"], "primary": primary}
     return out
 
@@ -136,7 +143,7 @@ def thumbs(run):
     for d, dirs, files in os.walk(tdir):
         for f in files:
             name = f.split(".")[0]
-            key = os.path.relpath(d, tdir) + "/" + (photo_file(run, name) if name.startswith("thumb") else name)
+            key = os.path.relpath(d, tdir) + "/" + (photo_file(run, name) if name.startswith(("thumb", "video-")) else name)
             out[key] = sha(os.path.join(d, f))
             PATHS[(run.path, key)] = os.path.join(d, f)
     return out
@@ -158,7 +165,7 @@ def close_thumbnails(A, B, tha, thb, report):
         elif tha[key] != thb[key]:
             out = subprocess.run(["/tmp/thumbdiff", PATHS[(A.path, key)], PATHS[(B.path, key)]],
                                  capture_output=True, text=True).stdout.split()
-            if len(out) != 6 or float(out[4]) > tolerance:
+            if len(out) != 6 or out[4] == "size" or float(out[4]) > tolerance:
                 report.append("thumbnail %s: %s" % (key, " ".join(out) or "unreadable"))
             else:
                 worst = max(worst, float(out[4]))
@@ -194,6 +201,10 @@ def main():
     pa = {r["filename"]: r for r in (norm_photo(A, p) for p in A.photos)}
     pb = {r["filename"]: r for r in (norm_photo(B, p) for p in B.photos)}
     diff_maps("PhotoTable", pa, pb, report)
+
+    va = {run_name: row for run_name, row in ((A.rel(v["filename"]), {k: x for k, x in v.items() if k not in IGNORE_VIDEO}) for v in A.videos)}
+    vb = {run_name: row for run_name, row in ((B.rel(v["filename"]), {k: x for k, x in v.items() if k not in IGNORE_VIDEO}) for v in B.videos)}
+    diff_maps("VideoTable", va, vb, report)
 
     ba = {r["filepath"]: r for r in (norm_backing(A, x) for x in A.backing.values())}
     bb = {r["filepath"]: r for r in (norm_backing(B, x) for x in B.backing.values())}

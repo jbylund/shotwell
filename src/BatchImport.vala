@@ -1262,8 +1262,8 @@ public class BatchImport : Object {
         }
         
         if (analysis.result != ImportResult.SUCCESS) {
-            report_outcome_failure(request, new BatchImportResult(job, file, job.get_source_identifier(), path,
-                null, analysis.result));
+            report_outcome_failure(request, new BatchImportResult(job, file,
+                analysis.refused_by_name ? job.get_source_identifier() : path, path, null, analysis.result));
             
             return;
         }

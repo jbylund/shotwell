@@ -40,7 +40,7 @@ fi
 # run.sh --keep leaves the run in the work volume and says where
 run_case() {
     local set="$1" vars="$2" variant="$3" args=() which="$baseline"
-    [ "$variant" = v2 ] && { args+=(--env SHOTWELL_IMPORT_PIPELINE=v2); which="$build"; }
+    [ "$variant" = v2 ] && { [ -n "${NO_V2_ENV:-}" ] || args+=(--env SHOTWELL_IMPORT_PIPELINE=v2); which="$build"; }
     local pair pairs
     IFS=, read -ra pairs <<< "$vars"
     for pair in ${pairs[@]+"${pairs[@]}"}; do [ -n "$pair" ] && args+=(--env "$pair"); done
@@ -59,11 +59,25 @@ for entry in "${cases[@]}"; do
     fi
     # what the import reports: how many files were imported, and why the others were not
     report="$(python3 -I - "$old_json" "$new_json" <<'PY'
-import json, sys
+import json, os, re, sys
 a, b = (json.load(open(p))["shotwell"] for p in sys.argv[1:3])
 keys = ("imported_files", "associated_files", "failures", "results")
+# and the reason of each file that was not imported, by file name ("benchmark: PATH: REASON" of the log of the benchmark)
+def reasons(path):
+    log = path[:-len(".json")] + ".stderr.log"
+    out = []
+    if os.path.exists(log):
+        for line in open(log, errors="replace"):
+            m = re.match(r"benchmark: (/\S.*?): ([A-Z][^:]*?)\s*$", line)
+            if m:
+                out.append((os.path.basename(m.group(1)), m.group(2).strip()))
+    return sorted(out)
+ra, rb = reasons(sys.argv[1]), reasons(sys.argv[2])
+if ra != rb:
+    print("DIFFERENT REASONS: " + "; ".join("%s: %s -> %s" % (n, dict(ra).get(n), dict(rb).get(n)) for n in sorted({x[0] for x in ra} | {x[0] for x in rb}) if dict(ra).get(n) != dict(rb).get(n))[:900])
+    sys.exit(1)
 same = all(a.get(k) == b.get(k) for k in keys)
-print(("same report" if same else "DIFFERENT REPORT") + ": " + ", ".join("%s=%s" % (k, b.get(k)) for k in keys if k != "results") + " " + json.dumps(b.get("results")))
+print(("same report, %d reasons" % len(ra) if same else "DIFFERENT REPORT") + ": " + ", ".join("%s=%s" % (k, b.get(k)) for k in keys if k != "results") + " " + json.dumps(b.get("results")))
 sys.exit(0 if same else 1)
 PY
 )"

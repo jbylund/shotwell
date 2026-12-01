@@ -359,6 +359,9 @@ public class ImportRequest : Object {
 public class ImportAnalysis {
     // not SUCCESS: the file is not imported, for this reason
     public ImportResult result = ImportResult.SUCCESS;
+    // the reason was found before the file was looked into (what it is called, the test variables): the report
+    // names the job, as it always did; any other reason names the file
+    public bool refused_by_name = false;
     // the contents are a duplicate as far as the workers know: nothing was made
     public bool skipped = false;
     // made from the bytes of the file (a JPEG), and written to final_file
@@ -404,12 +407,14 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         if (!request.is_video) {
             if (!Photo.is_file_image(file)) {
                 analysis.result = ImportResult.NOT_AN_IMAGE;
+                analysis.refused_by_name = true;
                 
                 return analysis;
             }
             if (!PhotoFileFormat.is_file_supported(file) || format == PhotoFileFormat.UNKNOWN) {
                 warning("Skipping %s: unrecognized file extension", file.get_path());
                 analysis.result = ImportResult.UNSUPPORTED_FORMAT;
+                analysis.refused_by_name = true;
                 
                 return analysis;
             }
@@ -419,11 +424,13 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         int64 count = facts.sequence + 1;
         if (fail_every > 0 && count % fail_every == 0) {
             analysis.result = ImportResult.FILE_ERROR;
+            analysis.refused_by_name = true;
             
             return analysis;
         }
         if (skip_every > 0 && count % skip_every == 0) {
             analysis.result = ImportResult.NOT_A_FILE;
+            analysis.refused_by_name = true;
             
             return analysis;
         }
