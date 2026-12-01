@@ -1,0 +1,68 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Shotwell contributors
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# Does the v2 import (SHOTWELL_IMPORT_PIPELINE=v2) give what the old import gives? For each case it makes
+# an import with the old pipeline and one with v2 from the same corpus set, keeps both runs, and compares
+# them with equiv.py (rows, developments, events, tags, the bytes of the files and of the thumbnails).
+#
+#   build-aux/bench/equiv-matrix.sh BUILD [CASE...]
+#
+# A CASE is SET or SET:NAME=VALUE,NAME=VALUE (variables of the run); without any, the cases below are run.
+# Prints one line for each case and exits with 1 if any of them differs.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+image="${SHOTWELL_BENCH_IMAGE:-shotwell-bench:latest}"
+work_volume="${SHOTWELL_BENCH_WORK_VOLUME:-shotwell-bench-work}"
+build="$1"; shift
+
+cases=("$@")
+if [ ${#cases[@]} -eq 0 ]; then
+    cases=(
+        s1-n99 s1-n99-pairs corrupt-jpeg synth-video
+        "s1-n99:SHOTWELL_FAIL_EVERY=7" "s1-n99:SHOTWELL_SKIP_EVERY=11" "s1-n99-pairs:SHOTWELL_FAIL_EVERY=5"
+        "s1-n99:SHOTWELL_HASH_THREADS=1,SHOTWELL_IMPORT_WORKERS=1" "s1-n99:SHOTWELL_HASH_THREADS=8,SHOTWELL_IMPORT_WORKERS=32"
+        real3k raw600 rawjpeg600
+    )
+fi
+
+# run.sh --keep leaves the run in the work volume and says where
+run_case() {
+    local set="$1" vars="$2" variant="$3" args=()
+    [ "$variant" = v2 ] && args+=(--env SHOTWELL_IMPORT_PIPELINE=v2)
+    local pair pairs
+    IFS=, read -ra pairs <<< "$vars"
+    for pair in ${pairs[@]+"${pairs[@]}"}; do [ -n "$pair" ] && args+=(--env "$pair"); done
+    "$here/run.sh" --mode unthrottled --keep --no-decode-bound --set "$set" --out "${TMPDIR:-/tmp}/equiv-matrix-results" \
+        ${args[@]+"${args[@]}"} "$build" 2>&1 | awk '/^kept / {dir = $2} /^result: / {json = $2} END {print dir, json}'
+}
+
+status=0
+for entry in "${cases[@]}"; do
+    set="${entry%%:*}"; vars=""
+    [ "$entry" != "$set" ] && vars="${entry#*:}"
+    read -r old old_json <<< "$(run_case "$set" "$vars" old)"
+    read -r new new_json <<< "$(run_case "$set" "$vars" v2)"
+    if [ -z "$old" ] || [ -z "$new" ]; then
+        echo "$entry: no run kept (old '$old', v2 '$new')"; status=1; continue
+    fi
+    # what the import reports: how many files were imported, and why the others were not
+    report="$(python3 -I - "$old_json" "$new_json" <<'PY'
+import json, sys
+a, b = (json.load(open(p))["shotwell"] for p in sys.argv[1:3])
+keys = ("imported_files", "associated_files", "failures", "results")
+same = all(a.get(k) == b.get(k) for k in keys)
+print(("same report" if same else "DIFFERENT REPORT") + ": " + ", ".join("%s=%s" % (k, b.get(k)) for k in keys if k != "results") + " " + json.dumps(b.get("results")))
+sys.exit(0 if same else 1)
+PY
+)"
+    report_code=$?
+    result="$(docker run --rm -v "$work_volume:/work" -v "$here:/bench:ro" "$image" python3 -I /bench/equiv.py "$old" "$new" 2>&1)"
+    code=$?
+    [ $report_code -ne 0 ] && code=1
+    echo "$entry: $( [ $code -eq 0 ] && echo SAME || echo DIFFERENT ) | $report | $(echo "$result" | tail -1)"
+    [ $code -ne 0 ] && { echo "$result" | head -20; status=1; }
+    docker run --rm -v "$work_volume:/work" "$image" rm -rf "$old" "$new"
+done
+exit $status

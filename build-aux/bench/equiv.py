@@ -62,7 +62,11 @@ class Run:
         return p
 
     def rows(self, table):
-        return [dict(r) for r in self.db.execute("SELECT * FROM %s" % table)]
+        try:
+            return [dict(r) for r in self.db.execute("SELECT * FROM %s" % table)]
+        except sqlite3.OperationalError:
+            # a table that nothing has created yet (no RAW file was imported: no developments)
+            return []
 
 
 def norm_backing(run, row):

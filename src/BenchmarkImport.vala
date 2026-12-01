@@ -225,6 +225,16 @@ public void start(string dir) {
     lag_current = lag_import;
     Timeout.add(LAG_TICK_MSEC, on_lag_tick, Priority.HIGH);
 
+    // SHOTWELL_BENCHMARK_CANCEL_AFTER_MS: the user cancels the import that long after it started
+    string? cancel_after = Environment.get_variable("SHOTWELL_BENCHMARK_CANCEL_AFTER_MS");
+    if (cancel_after != null && cancel_after != "") {
+        Timeout.add((uint) int.parse(cancel_after), () => {
+            batch_import.user_halt();
+
+            return false;
+        });
+    }
+
     LibraryWindow library_window = (LibraryWindow) AppWindow.get_instance();
     library_window.enqueue_batch_import(batch_import, true);
     library_window.switch_to_import_queue_page();

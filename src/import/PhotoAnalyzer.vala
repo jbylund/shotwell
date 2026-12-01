@@ -65,12 +65,11 @@ public class PhotoAnalyzer {
         if (data.length < 4 || data[0] != 0xFF || data[1] != 0xD8)
             return analysis;
 
+        // a file that libjpeg cannot read a header of (a truncated one, say) is left to the old way, which
+        // finds out what is wrong with it from the file and tells it as it always did
         int width, height;
-        if (!JpegScaled.dimensions(data, out width, out height)) {
-            analysis.result = ImportResult.NOT_AN_IMAGE;
-
+        if (!JpegScaled.dimensions(data, out width, out height))
             return analysis;
-        }
 
         PhotoMetadata? metadata = new PhotoMetadata();
         try {

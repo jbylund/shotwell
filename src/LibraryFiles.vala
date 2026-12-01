@@ -164,9 +164,11 @@ public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool 
                 null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
             dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
         } catch (Error err) {
-            // File.copy() does not fail for the attributes either
-            warning("Could not give the attributes of %s to %s: %s", src.get_path(), dest.get_path(),
-                err.message);
+            // File.copy() does not fail for the attributes either. An attribute that the file system cannot
+            // set (the list has a few like that) is reported after all the others have been set.
+            if (!(err is IOError.NOT_SUPPORTED))
+                warning("Could not give the attributes of %s to %s: %s", src.get_path(), dest.get_path(),
+                    err.message);
         }
     } catch (Error err) {
         message("There was a problem writing %s: %s", dest.get_path(), err.message);
