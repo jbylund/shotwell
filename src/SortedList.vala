@@ -116,12 +116,34 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         }
     }
     
+    // Removes the item, looking for it by the Comparator.  When the item is not where the
+    // Comparator says it should be (it has been altered in such a way that it is no longer sorted
+    // properly, or it is not in the list), this falls back to looking at every item.
     public bool remove(G? item) {
+        if (cmp != null && item != null) {
+            int index = find_sorted(item);
+            if (index >= 0) {
+                list.remove_at(index);
+                
+                return true;
+            }
+        }
+        
         return list.remove(item);
     }
     
     public bool remove_all(Gee.Collection<G> collection) {
-        return list.remove_all(collection);
+        if (cmp == null)
+            return list.remove_all(collection);
+        
+        // Not with a copy of the collection: it may be this list's own view
+        bool changed = false;
+        foreach (G item in collection.to_array()) {
+            if (remove(item))
+                changed = true;
+        }
+        
+        return changed;
     }
     
     public bool retain_all(Gee.Collection<G> collection) {
@@ -159,6 +181,39 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
                 max = mid - 1;
             else
                 min = mid + 1;
+        }
+        
+        return -1;
+    }
+    
+    // Returns the index of this very item (not one that merely compares equal), or -1 if it is
+    // not where the Comparator puts it.  Items that compare equal to each other can be in the list
+    // together, so this goes through the run of them that starts at the first position the item
+    // could be in.
+    private int find_sorted(G item) {
+        assert(cmp != null);
+        
+        int low = 0;
+        int high = list.size;
+        while (low < high) {
+            int mid = low + ((high - low) / 2);
+            // list.get() hands out a reference.  Passed straight into the comparator, which takes
+            // a plain pointer, it would not be given back
+            G probe = list.get(mid);
+            if (cmp(probe, item) < 0)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        
+        int count = list.size;
+        for (int ctr = low; ctr < count; ctr++) {
+            G other = list.get(ctr);
+            if (direct_equal(other, item))
+                return ctr;
+            
+            if (cmp(other, item) != 0)
+                break;
         }
         
         return -1;
