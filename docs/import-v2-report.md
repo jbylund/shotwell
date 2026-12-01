@@ -19,11 +19,24 @@ Written at the end of a session that worked through `import-v2-goal.md`. Branch 
 
 | Case | Old import | v2 | Target | Stretch | What limits it |
 |---|---:|---:|---:|---:|---|
-| JPEG `real3k` | 531 | **609** (595 to 622) | 650 | 690 | the decode: 16.7 of 18 CPUs busy in the analysis (read from the trace of the workers); 36 workers against 17 gave 575 to 615 |
+| JPEG `real3k` | 531 | **609** (595 to 622) | 650 | 690 | the work of a JPEG import, which the floor tool with its steps measures at 500 to 600 files/s on this machine (next section); the 650 and 690 were set against a floor that counted only the decode and are **not reachable** without making the job cheaper |
 | RAW `raw600` | 111 | **137** (130 to 137) | 150 | 190 | the DNG development (about 40% of the worker CPU) and the copy: the workers are busy 89% of the time; 24 to 36 workers give 130 to 137 |
 | RAW+JPEG `rawjpeg600` | 88 | **483** (432 to 497) | 250 | 400 | the camera JPEG decode; the main thread no longer regenerates thumbnails (it did, for 55 of the 273 pairs, 4.5 s of the 5.3 s) |
 
-The floor tool (step 6), `docs/import-measurements/floorbench.c full`: read each file once and hash it, copy it into a folder, decode its embedded preview at the DCT scale of the first thumbnail, and develop (libraw demosaic with the settings of `configure_for_rgb_display(false)`, a quality 90 JPEG) the files whose largest preview is under 1,024 px, which is the rule of `Photo.MIN_EMBEDDED_SIZE`, on N threads from an evicted cache. For `raw600`: **138 files/s at 18 threads, 176 at 27, 150 at 36** (one run each, the machine busy). The import's 137 is 78% of the best of these and equal to the 18 thread one, so the RAW target of 150 is the floor and the stretch of 190 is above it: **the stretch is replaced by the floor, about 176**. The floor of the pair and of the JPEG case was not extended; the JPEG one stays at 767 (`floorbench jpg`). A copy-only test (`cp` with 4 and 16 jobs from an evicted cache: 263 to 1,097 RAW files/s, 392 to 413 pair files/s, 1,612 to 3,813 JPEG files/s) says the copy is not what limits any of them in this VM.
+The floor tool (step 6), `docs/import-measurements/floorbench.c full`: read each file once and hash it, copy it into a folder, decode its embedded preview at the DCT scale of the first thumbnail, and develop (libraw demosaic with the settings of `configure_for_rgb_display(false)`, a quality 90 JPEG) the files whose largest preview is under 1,024 px, which is the rule of `Photo.MIN_EMBEDDED_SIZE`, on N threads from an evicted cache. For `raw600`: **138 files/s at 18 threads, 176 at 27, 150 at 36** (one run each, the machine busy). The import's 137 is 78% of the best of these and equal to the 18 thread one, so the RAW target of 150 is the floor and the stretch of 190 is above it: **the stretch is replaced by the floor, about 176**. The floor of the pair case was not extended. The JPEG floor was first quoted as 767 files/s (`floorbench jpg`: read, hash, decode); that counts only the decode, and a floor with the rest of the work of a JPEG import is lower (next section). A copy-only test (`cp` with 4 and 16 jobs from an evicted cache: 263 to 1,097 RAW files/s, 392 to 413 pair files/s, 1,612 to 3,813 JPEG files/s) says the copy is not what limits any of them in this VM.
+
+### The floor of a JPEG import, with the work the import does (measured 2026-12-01, a noisy machine: the load was high and repeats moved by about 10%)
+
+`floorbench jpg` with `FLOOR_STEPS`, `real3k`, 18 threads, from a cold page cache (warm in brackets), files/s of 2 to 3 runs:
+
+| Floor of | Files/s | CPU per file |
+|---|---:|---:|
+| read, hash, decode at the DCT scale (what 767 was) | 678 to 690 (660 to 714) | 22.0 to 23.4 ms |
+| + the three thumbnails: area-average scale and quality 90 encode | 604 to 629 (537 to 612) | |
+| + writing the three thumbnails and copying the source | 464 to 548 (594 to 599) | 26.6 to 27.1 ms |
+| the import, one run on the same day | 538 | 26.1 ms |
+
+The import uses the same CPU per file as the floor with the same work (26.1 against 26.6 to 27.1 ms), and its 14.0 busy CPUs of 18 are 1 to 2 below what the floor tool itself reaches (15.5 to 16.1 for the decode only, at 18, 27 or 36 threads: the VM does not give more). So **the import is at the floor of its work to within the noise**, and the most that is left in the pipeline is the ramp-up and the tail of a 4 to 5 s run (a guess: up to about 5%, less on a longer import). A faster JPEG import needs a cheaper job (the encode settings, the thumbnail sizes or the DCT scale of the first downscale), all of which change the pixels or the files: owner decisions.
 
 ### P8: the cost of a file against the size of the library (3,000 files, 357×233 JPEGs with other sizes, monitor on)
 

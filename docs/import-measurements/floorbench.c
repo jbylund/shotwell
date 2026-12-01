@@ -12,7 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdio.h>
-static char **files; static int nfiles; static atomic_int next_i; static int is_raw, full_raw; static const char *outdir;
+static char **files; static int nfiles; static atomic_int next_i; static int is_raw, full_raw, jpg_steps; static const char *outdir;
 static atomic_long bytes_read, decoded;
 static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
 static void *worker(void *arg){
@@ -54,13 +54,33 @@ static void *worker(void *arg){
       }
       libraw_close(lr);
     }
+    if(px && jpg_steps){
+      // what the import does for a JPEG after the decode: the three thumbnails (each an area average of the one before,
+      // encoded as it is made), written as files, and the copy of the source into the library
+      int sizes[3] = {512,360,128}; const guchar *cur = g_bytes_get_data(px,NULL); GBytes *hold = NULL; int cw=w, ch=hh, crs=r;
+      for(int t=0;t<3;t++){
+        int dw = cw >= ch ? sizes[t] : sizes[t]*cw/ch, dh = cw >= ch ? sizes[t]*ch/cw : sizes[t];
+        if(dw > cw || dh > ch){ dw = cw; dh = ch; }
+        if(dw != cw || dh != ch){ GBytes *sc = shotwell_scale_area(cur,cw,ch,crs,dw,dh); if(!sc) break; if(hold) g_bytes_unref(hold); hold = sc; cur = g_bytes_get_data(sc,NULL); cw=dw; ch=dh; crs=dw*3; }
+        if(jpg_steps & 1){
+          GBytes *e = shotwell_jpeg_encode(cur,cw,ch,crs,90);
+          if(e){
+            if(jpg_steps & 2){ char dst[4096]; snprintf(dst,sizeof dst,"%s/%d.t%d.jpg",outdir,i,t); int out=open(dst,O_WRONLY|O_CREAT|O_TRUNC,0644); if(out>=0){ gsize len; const void *d=g_bytes_get_data(e,&len); if(write(out,d,len)!=(ssize_t)len){} close(out); } }
+            g_bytes_unref(e);
+          }
+        }
+      }
+      if(hold) g_bytes_unref(hold);
+      if(jpg_steps & 4){ char dst[4096]; snprintf(dst,sizeof dst,"%s/%d.jpg",outdir,i); int in=open(files[i],O_RDONLY), out=open(dst,O_WRONLY|O_CREAT|O_TRUNC,0644);
+        if(in>=0&&out>=0){ ssize_t m; while((m=read(in,buf,1<<20))>0){ if(write(out,buf,m)!=m) break; } } if(in>=0) close(in); if(out>=0) close(out); }
+    }
     if(px){ atomic_fetch_add(&decoded,1); g_bytes_unref(px); }
   }
   free(buf); return NULL;
 }
 int main(int argc,char **argv){
   // floorbench KIND THREADS EVICT LISTFILE
-  is_raw = argv[1][0]=='r'; full_raw = argv[1][0]=='f'; if(full_raw){ is_raw = 1; outdir = getenv("FLOOR_COPY_DIR"); } int threads = atoi(argv[2]); int evict = atoi(argv[3]);
+  is_raw = argv[1][0]=='r'; full_raw = argv[1][0]=='f'; if(full_raw){ is_raw = 1; outdir = getenv("FLOOR_COPY_DIR"); } if(getenv("FLOOR_STEPS")){ jpg_steps = atoi(getenv("FLOOR_STEPS")); outdir = getenv("FLOOR_COPY_DIR"); } int threads = atoi(argv[2]); int evict = atoi(argv[3]);
   FILE *f = fopen(argv[4],"r"); files = malloc(sizeof(char*)*200000); char line[4096];
   while(fgets(line,sizeof line,f)){ line[strcspn(line,"\n")]=0; files[nfiles++]=strdup(line); }
   if(evict){ for(int i=0;i<nfiles;i++){ int fd=open(files[i],O_RDONLY); if(fd>=0){ posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED); close(fd);} } }
