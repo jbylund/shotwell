@@ -117,6 +117,68 @@ void a_picture_with_one_component_works() throws Error {
     assert(thumbnails.length == 2);
 }
 
+// 2 x 3 pixels, each with its own red value: (x, y) has 10 * y + x
+Bytes small_picture() {
+    uint8[] pixels = new uint8[2 * 3 * 3];
+    for (int y = 0; y < 3; y++)
+        for (int x = 0; x < 2; x++)
+            pixels[(y * 2 + x) * 3] = (uint8) (10 * y + x);
+
+    return new Bytes(pixels);
+}
+
+uint8 red_at(Bytes pixels, int width, int x, int y) {
+    return pixels.get_data()[(y * width + x) * 3];
+}
+
+void turns_the_pixels_as_the_orientation_says() {
+    Bytes source = small_picture();
+    int w, h;
+
+    // 2 mirror, 4 flipped, 3 upside down: the same size
+    Bytes? r = JpegScaled.rotate(source.get_data(), 2, 3, 6, 2, out w, out h);
+    assert(r != null && w == 2 && h == 3);
+    assert(red_at(r, w, 0, 0) == 1 && red_at(r, w, 1, 0) == 0 && red_at(r, w, 0, 2) == 21);
+    r = JpegScaled.rotate(source.get_data(), 2, 3, 6, 4, out w, out h);
+    assert(w == 2 && h == 3 && red_at(r, w, 0, 0) == 20 && red_at(r, w, 1, 2) == 1);
+    r = JpegScaled.rotate(source.get_data(), 2, 3, 6, 3, out w, out h);
+    assert(w == 2 && h == 3 && red_at(r, w, 0, 0) == 21 && red_at(r, w, 1, 2) == 0);
+
+    // 6 clockwise: the top left pixel goes to the top right; 8 counterclockwise: to the bottom left
+    r = JpegScaled.rotate(source.get_data(), 2, 3, 6, 6, out w, out h);
+    assert(w == 3 && h == 2 && red_at(r, w, 2, 0) == 0 && red_at(r, w, 0, 0) == 20 && red_at(r, w, 2, 1) == 1);
+    r = JpegScaled.rotate(source.get_data(), 2, 3, 6, 8, out w, out h);
+    assert(w == 3 && h == 2 && red_at(r, w, 0, 1) == 0 && red_at(r, w, 2, 0) == 21 && red_at(r, w, 0, 0) == 1);
+
+    // 5 transposed: (x, y) goes to (y, x); 7: (x, y) goes to (h - 1 - y, w - 1 - x)
+    r = JpegScaled.rotate(source.get_data(), 2, 3, 6, 5, out w, out h);
+    assert(w == 3 && h == 2 && red_at(r, w, 1, 0) == 10 && red_at(r, w, 0, 1) == 1);
+    r = JpegScaled.rotate(source.get_data(), 2, 3, 6, 7, out w, out h);
+    assert(w == 3 && h == 2 && red_at(r, w, 2, 1) == 0 && red_at(r, w, 0, 0) == 21);
+
+    // no such orientation
+    assert(JpegScaled.rotate(source.get_data(), 2, 3, 6, 0, out w, out h) == null);
+    assert(JpegScaled.rotate(source.get_data(), 2, 3, 6, 9, out w, out h) == null);
+}
+
+// the thumbnails of a picture shown turned a quarter are the sizes of the picture turned
+void makes_the_thumbnails_of_the_turned_picture() throws Error {
+    // 360 x 236 turned is 236 x 360
+    int[] widths = { 118, 59 };
+    int[] heights = { 180, 90 };
+    foreach (int orientation in new int[] { 1, 2, 3, 4, 5, 6, 7, 8 }) {
+        bool turned = orientation >= 5;
+        int[] w = turned ? widths : new int[] { 180, 90 };
+        int[] h = turned ? heights : new int[] { 118, 59 };
+        EncodedThumbnail[]? thumbnails = ThumbnailMaker.from_jpeg(contents_of("shotwell-street.jpg"), w, h, orientation);
+        assert(thumbnails != null);
+        assert(thumbnails.length == 2 && thumbnails[0].width == w[0] && thumbnails[0].height == h[0]);
+    }
+
+    // the sizes of the unturned picture do not fit a picture turned
+    assert(ThumbnailMaker.from_jpeg(contents_of("shotwell-street.jpg"), new int[] { 300 }, new int[] { 197 }, 6) == null);
+}
+
 void main(string[] args) {
     Test.init(ref args);
     Test.add_func("/thumbnail-maker/sizes", () => { try { makes_the_sizes_asked_for(); } catch (Error err) { error("%s", err.message); } });
@@ -124,5 +186,7 @@ void main(string[] args) {
     Test.add_func("/thumbnail-maker/close-to-reference", () => { try { is_close_to_scaling_the_whole_picture(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/thumbnail-maker/refuses", () => { try { gives_nothing_when_it_cannot_make_what_was_asked(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/thumbnail-maker/gray", () => { try { a_picture_with_one_component_works(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/thumbnail-maker/turns", () => { turns_the_pixels_as_the_orientation_says(); });
+    Test.add_func("/thumbnail-maker/turned-sizes", () => { try { makes_the_thumbnails_of_the_turned_picture(); } catch (Error err) { error("%s", err.message); } });
     Test.run();
 }

@@ -57,7 +57,7 @@ public class ThumbnailCache : Object {
         }
     }
     
-    private static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
+    public static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
     
     public delegate void AsyncFetchCallback(Gdk.Pixbuf? pixbuf, Gdk.Pixbuf? unscaled, Dimensions dim,
         Gdk.InterpType interp, Error? err);

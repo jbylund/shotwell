@@ -292,4 +292,44 @@ static inline gboolean shotwell_jpeg_dimensions(const guchar *data, gsize size, 
     return TRUE;
 }
 
+/* The 8 bit RGB pixels turned to an EXIF orientation (1 to 8, the way Orientation.rotate_pixbuf() has them: 2 mirror,
+ * 3 upside down, 4 flipped, 5 transposed, 6 clockwise, 7 transversed, 8 counterclockwise). Returns the new pixels
+ * with the rowstride of the new width * 3; the new dimensions are in out_width and out_height (swapped for 5 to 8).
+ * NULL for an orientation that is not 1 to 8. */
+static inline GBytes *shotwell_rotate_rgb(const guchar *src, int sw, int sh, int srcstride, int orientation,
+    int *out_width, int *out_height) {
+    if (src == NULL || sw <= 0 || sh <= 0 || orientation < 1 || orientation > 8)
+        return NULL;
+
+    const int swap = orientation >= 5;
+    const int dw = swap ? sh : sw, dh = swap ? sw : sh;
+    guchar *dst = g_try_malloc((gsize) dw * dh * 3);
+    if (dst == NULL)
+        return NULL;
+
+    for (int y = 0; y < sh; y++) {
+        const guchar *row = src + (gsize) y * srcstride;
+        for (int x = 0; x < sw; x++) {
+            int dx, dy;
+            switch (orientation) {
+                case 2: dx = sw - 1 - x; dy = y; break;
+                case 3: dx = sw - 1 - x; dy = sh - 1 - y; break;
+                case 4: dx = x; dy = sh - 1 - y; break;
+                case 5: dx = y; dy = x; break;
+                case 6: dx = sh - 1 - y; dy = x; break;
+                case 7: dx = sh - 1 - y; dy = sw - 1 - x; break;
+                case 8: dx = y; dy = sw - 1 - x; break;
+                default: dx = x; dy = y; break;
+            }
+            guchar *d = dst + ((gsize) dy * dw + dx) * 3;
+            const guchar *p = row + (gsize) x * 3;
+            d[0] = p[0]; d[1] = p[1]; d[2] = p[2];
+        }
+    }
+    *out_width = dw;
+    *out_height = dh;
+
+    return g_bytes_new_take(dst, (gsize) dw * dh * 3);
+}
+
 #endif
