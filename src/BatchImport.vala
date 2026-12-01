@@ -1792,18 +1792,6 @@ private class FileToPrepare {
         this.copy_to_library = copy_to_library;
     }
 
-    public static int compare(FileToPrepare file_a, FileToPrepare file_b) {
-        string sa = file_a.get_path();
-        if (!sa.validate()) {
-            sa = Uri.escape_string(sa, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-        }            
-        string sb = file_b.get_path();
-        if (!sb.validate()) {
-            sb = Uri.escape_string(sa, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-        }
-        return utf8_cs_compare(sa, sb);
-    }
-    
     public void set_associated(FileToPrepare? a) {
         associated = a;
     }
@@ -1866,58 +1854,35 @@ private class WorkSniffer : BackgroundImportJob {
                 break;
         }
         
-        // Time to handle RAW+JPEG pairs!
-        // Now we build a new list of all the files (but not folders) we're 
-        // importing and sort it by filename.
-        Gee.List<FileToPrepare> sorted = new Gee.ArrayList<FileToPrepare>();
+        // Time to handle RAW+JPEG pairs: a pair is imported as the RAW file, with the JPEG as its association
+        Gee.List<FileToPrepare> candidates = new Gee.ArrayList<FileToPrepare>();
+        Gee.List<string> paths = new Gee.ArrayList<string>();
         foreach (FileToPrepare ftp in files_to_prepare) {
-            if (!ftp.is_directory())
-                sorted.add(ftp);
-        }
-        sorted.sort(FileToPrepare.compare);
-        
-        // For each file, check if the current file is RAW.  If so, check the previous
-        // and next files to see if they're a "plus jpeg."
-        for (int i = 0; i < sorted.size; ++i) {
-            string name, ext;
-            FileToPrepare ftp = sorted.get(i);
-            disassemble_filename(ftp.get_basename(), out name, out ext);
-            
-            if (is_string_empty(ext))
-                continue;
-            
-            if (RawFileFormatProperties.get_instance().is_recognized_extension(ext)) {
-                // Got a raw file.  See if it has a pair.  If a pair is found, remove it
-                // from the list and link it to the RAW file.
-                if (i > 0 && is_paired(ftp, sorted.get(i - 1))) {
-                    FileToPrepare associated_file = sorted.get(i - 1);
-                    files_to_prepare.remove(associated_file);
-                    ftp.set_associated(associated_file);
-                } else if (i < sorted.size - 1 && is_paired(ftp, sorted.get(i + 1))) {
-                    FileToPrepare associated_file = sorted.get(i + 1);
-                    files_to_prepare.remove(associated_file);
-                    ftp.set_associated(associated_file);
-                }
+            if (!ftp.is_directory()) {
+                candidates.add(ftp);
+                paths.add(ftp.get_path());
             }
+        }
+        
+        Gee.Map<int, int> pairs = RawJpegPairing.find_pairs(paths,
+            (extension) => { return RawFileFormatProperties.get_instance().is_recognized_extension(extension); },
+            (extension) => { return JfifFileFormatProperties.get_instance().is_recognized_extension(extension); },
+            compare_paths);
+        foreach (Gee.Map.Entry<int, int> pair in pairs.entries) {
+            FileToPrepare associated_file = candidates.get(pair.value);
+            files_to_prepare.remove(associated_file);
+            candidates.get(pair.key).set_associated(associated_file);
         }
     }
     
-    // Check if a file is paired.  The raw file must be a raw photo.  A file
-    // is "paired" if it has the same basename as the raw file, is in the same
-    // directory, and is a JPEG.
-    private bool is_paired(FileToPrepare raw, FileToPrepare maybe_paired) {
-        if (raw.get_parent_path() != maybe_paired.get_parent_path())
-            return false;
-            
-        string name, ext, test_name, test_ext;
-        disassemble_filename(maybe_paired.get_basename(), out test_name, out test_ext);
-        
-        if (!JfifFileFormatProperties.get_instance().is_recognized_extension(test_ext))
-            return false;
-        
-        disassemble_filename(raw.get_basename(), out name, out ext);
-        
-        return name == test_name;
+    // The order the files of an import are paired in: their paths as the locale sorts them (a path that is not
+    // UTF-8 as it is escaped)
+    private static int compare_paths(string a, string b) {
+        return utf8_cs_compare(get_sort_key(a), get_sort_key(b));
+    }
+    
+    private static string get_sort_key(string path) {
+        return path.validate() ? path : Uri.escape_string(path, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
     }
     
     private void sniff_job(BatchImportJob job) throws Error {

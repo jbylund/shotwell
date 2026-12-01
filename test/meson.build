@@ -147,3 +147,9 @@ import_index_test = executable('import-index-test',
   dependencies: [gee, gio, threads_lib_dep])
 
 test('import-index', import_index_test)
+
+raw_jpeg_pairing_test = executable('raw-jpeg-pairing-test',
+  ['testRawJpegPairing.vala', 'RawJpegPairing.vala'],
+  dependencies: [gee, gio])
+
+test('raw-jpeg-pairing', raw_jpeg_pairing_test)
