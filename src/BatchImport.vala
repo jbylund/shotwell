@@ -1108,7 +1108,7 @@ public class BatchImport : Object {
             Config.Facade.get_instance().get_default_raw_developer(),
             new ImportIndex(get_known_hashes()));
         pipeline = new ImportPipeline<ImportAnalysis>(stages, get_thread_count("SHOTWELL_HASH_THREADS", 4),
-            get_thread_count("SHOTWELL_IMPORT_WORKERS", (int) Workers.thread_per_cpu_minus_one()),
+            get_thread_count("SHOTWELL_IMPORT_WORKERS", (int) get_num_processors() * 3 / 2),
             get_hash_ahead_bytes(), LegacyHashes.may_match_any());
         pipeline.start(items, pipeline_cancellable);
         
@@ -1146,7 +1146,7 @@ public class BatchImport : Object {
             pending_outcomes.add(outcome);
             if (!drain_scheduled) {
                 drain_scheduled = true;
-                Idle.add(drain_outcomes);
+                Idle.add(drain_outcomes, Priority.LOW);
             }
             pending_mutex.unlock();
         }
