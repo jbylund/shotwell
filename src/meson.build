@@ -84,6 +84,7 @@ executable(
         'import/PhotoAnalyzer.vala',
         'import/ImportIndex.vala',
         'import/RawJpegPairing.vala',
+        'import/LibraryImportStages.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',

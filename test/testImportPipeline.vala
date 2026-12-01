@@ -76,6 +76,51 @@ Gee.ArrayList<ImportOutcome<string>> run(Gee.ArrayList<ImportItem> items, FakeSt
     return outcomes;
 }
 
+// files that are made when their turn comes (a camera): prepared one at a time and in the order of the files,
+// by one thread; one that cannot be made is an outcome in its place, and the others go on
+void lazy_files_are_made_in_order_one_at_a_time() throws Error {
+    var made = new Gee.ArrayList<int>();
+    int at_once = 0;
+    int max_at_once = 0;
+    var items = new Gee.ArrayList<ImportItem>();
+    for (int i = 0; i < 60; i++) {
+        int number = i;
+        items.add(new ImportItem.lazy((cancellable) => {
+            int now = AtomicInt.add(ref at_once, 1) + 1;
+            if (now > max_at_once)
+                max_at_once = now;
+            Thread.usleep(200);
+            AtomicInt.add(ref at_once, -1);
+
+            if (number % 10 == 9)
+                throw new IOError.FAILED("camera error for %d", number);
+
+            made.add(number);
+            string path = Path.build_filename(temp_dir, "lazy-%03d".printf(number));
+            FileUtils.set_data(path, "file number %d".data);
+
+            return path;
+        }));
+    }
+
+    var outcomes = run(items, new FakeStages(), 3, 5, 1 << 20);
+    assert(outcomes.size == 60);
+    for (int i = 0; i < 60; i++) {
+        assert(outcomes[i].item == items[i]);
+        if (i % 10 == 9) {
+            assert(!outcomes[i].is_success() && outcomes[i].facts == null);
+            assert(outcomes[i].error is IOError.FAILED);
+        } else {
+            assert(outcomes[i].is_success());
+            assert(outcomes[i].item.path.has_suffix("lazy-%03d".printf(i)));
+        }
+    }
+    assert(max_at_once == 1);
+    for (int i = 1; i < made.size; i++)
+        assert(made[i] > made[i - 1]);
+    assert(made.size == 54);
+}
+
 void gives_every_file_an_outcome_in_order() throws Error {
     var items = make_files(300, 0, 0);
     FakeStages stages = new FakeStages();
@@ -184,6 +229,7 @@ void main(string[] args) {
         error("%s", err.message);
     }
 
+    Test.add_func("/import-pipeline/lazy", () => { try { lazy_files_are_made_in_order_one_at_a_time(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/in-order", () => { try { gives_every_file_an_outcome_in_order(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/threads", () => { try { does_not_depend_on_the_number_of_threads(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/failures", () => { try { a_failure_is_an_outcome_in_its_place(); } catch (Error err) { error("%s", err.message); } });

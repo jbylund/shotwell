@@ -2,9 +2,15 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
+// Makes a file that does not exist yet, on the thread that gives the files their order (a camera gives its
+// files one at a time, in order): returns its path, or throws. See ImportItem.lazy().
+public delegate string ImportPrepareFunc(Cancellable cancellable) throws Error;
+
 // One file of an import, as the source of the import gives it.
 public class ImportItem {
     public string path;
+    // for a file that is made when its turn comes; null for a file that is there
+    public ImportPrepareFunc? prepare = null;
     // the place of the file in the enumeration; the pipeline sets it, and the outcomes come back in this order
     public int64 sequence = -1;
     // whatever the source wants to get back with the outcome (the job a file came from, for one)
@@ -12,6 +18,15 @@ public class ImportItem {
     
     public ImportItem(string path, Object? source_data = null) {
         this.path = path;
+        this.source_data = source_data;
+    }
+    
+    // A file that is made by `prepare` when the files before it have been given: the files are prepared one at
+    // a time, in order, and the pipeline reads, analyzes and writes the ones prepared while it prepares the next.
+    // If prepare throws, the file has an outcome with that error, in its place.
+    public ImportItem.lazy(owned ImportPrepareFunc prepare, Object? source_data = null) {
+        this.path = "";
+        this.prepare = (owned) prepare;
         this.source_data = source_data;
     }
 }
@@ -155,6 +170,18 @@ public class ImportPipeline<A> : Object {
         try {
             foreach (ImportItem item in items) {
                 item.sequence = count++;
+                
+                if (item.prepare != null) {
+                    try {
+                        cancellable.set_error_if_cancelled();
+                        item.path = item.prepare(cancellable);
+                    } catch (Error err) {
+                        results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
+                        
+                        continue;
+                    }
+                }
+                
                 read_queue.put(item);
             }
             

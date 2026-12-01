@@ -6,7 +6,10 @@
 # an import with the old pipeline and one with v2 from the same corpus set, keeps both runs, and compares
 # them with equiv.py (rows, developments, events, tags, the bytes of the files and of the thumbnails).
 #
-#   build-aux/bench/equiv-matrix.sh BUILD [CASE...]
+#   build-aux/bench/equiv-matrix.sh [--baseline BUILD] BUILD [CASE...]
+#
+# The old import is made with --baseline (default: BUILD itself, which has both while the old one exists), the
+# new one with BUILD.
 #
 # A CASE is SET or SET:NAME=VALUE,NAME=VALUE (variables of the run); without any, the cases below are run.
 # Prints one line for each case and exits with 1 if any of them differs.
@@ -15,7 +18,10 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 image="${SHOTWELL_BENCH_IMAGE:-shotwell-bench:latest}"
 work_volume="${SHOTWELL_BENCH_WORK_VOLUME:-shotwell-bench-work}"
+baseline=
+if [ "${1:-}" = --baseline ]; then baseline="$2"; shift 2; fi
 build="$1"; shift
+baseline="${baseline:-$build}"
 
 cases=("$@")
 if [ ${#cases[@]} -eq 0 ]; then
@@ -24,18 +30,20 @@ if [ ${#cases[@]} -eq 0 ]; then
         "s1-n99:SHOTWELL_FAIL_EVERY=7" "s1-n99:SHOTWELL_SKIP_EVERY=11" "s1-n99-pairs:SHOTWELL_FAIL_EVERY=5"
         "s1-n99:SHOTWELL_HASH_THREADS=1,SHOTWELL_IMPORT_WORKERS=1" "s1-n99:SHOTWELL_HASH_THREADS=8,SHOTWELL_IMPORT_WORKERS=32"
         real3k raw600 rawjpeg600
+        "s1-n99:SHOTWELL_BENCHMARK_LAZY_JOBS=1" "s1-n99-pairs:SHOTWELL_BENCHMARK_LAZY_JOBS=1" "real3k:SHOTWELL_BENCHMARK_LAZY_JOBS=1"
+        "corrupt-jpeg:SHOTWELL_BENCHMARK_LAZY_JOBS=1" "s1-n99:SHOTWELL_BENCHMARK_LAZY_JOBS=1,SHOTWELL_FAIL_EVERY=7"
     )
 fi
 
 # run.sh --keep leaves the run in the work volume and says where
 run_case() {
-    local set="$1" vars="$2" variant="$3" args=()
-    [ "$variant" = v2 ] && args+=(--env SHOTWELL_IMPORT_PIPELINE=v2)
+    local set="$1" vars="$2" variant="$3" args=() which="$baseline"
+    [ "$variant" = v2 ] && { args+=(--env SHOTWELL_IMPORT_PIPELINE=v2); which="$build"; }
     local pair pairs
     IFS=, read -ra pairs <<< "$vars"
     for pair in ${pairs[@]+"${pairs[@]}"}; do [ -n "$pair" ] && args+=(--env "$pair"); done
     "$here/run.sh" --mode unthrottled --keep --no-decode-bound --set "$set" --out "${TMPDIR:-/tmp}/equiv-matrix-results" \
-        ${args[@]+"${args[@]}"} "$build" 2>&1 | awk '/^kept / {dir = $2} /^result: / {json = $2} END {print dir, json}'
+        ${args[@]+"${args[@]}"} "$which" 2>&1 | awk '/^kept / {dir = $2} /^result: / {json = $2} END {print dir, json}'
 }
 
 status=0
