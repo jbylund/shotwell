@@ -24,9 +24,9 @@
 // The items are owned references.  They are moved between slots as raw pointers, without taking
 // and dropping a reference, so every slot holds either nothing or exactly one reference.
 public class TieredList<G> : Gee.AbstractList<G> {
-    private const int TIERS = 3;
+    private const int TIERS = 1;
     // 2^30 items: the capacity is a shift of 1 by three times this
-    private const int MAX_WIDTH_BITS = 10;
+    private const int MAX_WIDTH_BITS = 30;
 
     private class Node<G> {
         // Position 0 of the node is in this slot of its circular array
@@ -45,7 +45,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
     private Gee.EqualDataFunc<G> equal_func;
     
     public TieredList(owned Gee.EqualDataFunc<G>? equal_func = null) {
-        this.with_width_bits(4, (owned) equal_func);
+        this.with_width_bits(12, (owned) equal_func);
     }
     
     // The tree holds up to 2^(3 * width_bits) items before it grows.  A small width is for tests
