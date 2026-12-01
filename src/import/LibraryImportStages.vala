@@ -61,22 +61,21 @@ public class ReadyForImport {
     // the camera JPEG of a RAW+JPEG pair, and the development of a RAW file that the worker made
     public File? final_associated_file = null;
     public PreparedRawDevelopment? raw_development = null;
-    // the image the thumbnails of a pair were made from, and its developer (see
-    // Photo.prepare_pair_thumbnails_for_import())
+    // the image the thumbnails of a pair were made from, and its developer
     public BackingPhotoRow? thumbnails_backing = null;
     public RawDeveloper thumbnails_developer = RawDeveloper.CAMERA;
-    // The thumbnails as pixbufs (made from the file on disk), or as JPEG files and the picture to report for the
-    // photo (made from the bytes of the file, see PhotoAnalyzer)
-    public Thumbnails? thumbnails = null;
     // the camera JPEG of a pair as its row, when the worker has read it (nothing is read again to add it)
     public BackingPhotoRow? camera_development = null;
+    // The thumbnails as JPEG files, or as pixbufs for a photo that keeps them in its own format, and the picture to
+    // report for the photo
     public EncodedThumbnail[]? encoded = null;
+    public Thumbnails? thumbnails = null;
     public Gdk.Pixbuf? preview = null;
     
-    // a photo analyzed from its bytes
-    public ReadyForImport.from_analysis(File final_file, PreparedFile prepared_file, PhotoAnalysis analysis,
-        BatchImportResult batch_result) {
+    public ReadyForImport.from_analysis(File final_file, File? final_associated_file, PreparedFile prepared_file,
+        PhotoAnalysis analysis, BatchImportResult batch_result) {
         this.final_file = final_file;
+        this.final_associated_file = final_associated_file;
         this.prepared_file = prepared_file;
         this.batch_result = batch_result;
         is_video = false;
@@ -84,41 +83,21 @@ public class ReadyForImport {
         keywords = analysis.keywords;
         hierarchical_keywords = analysis.hierarchical_keywords;
         raw_development = analysis.raw_development;
-        if (analysis.camera_backing != null) {
-            final_associated_file = File.new_for_path(analysis.camera_backing.filepath);
-            camera_development = analysis.camera_backing;
-            thumbnails_backing = analysis.camera_backing;
-            thumbnails_developer = RawDeveloper.CAMERA;
-        }
+        camera_development = analysis.camera_backing;
+        thumbnails_backing = analysis.thumbnails_backing;
+        thumbnails_developer = analysis.thumbnails_developer;
         encoded = analysis.thumbnails;
         thumbnails = analysis.pixbuf_thumbnails;
         preview = analysis.get_preview();
     }
     
-    // a photo or video made from the file on disk
-    public ReadyForImport(File final_file, PreparedFile prepared_file,
-        PhotoImportParams? photo_import_params, VideoImportParams? video_import_params,
+    public ReadyForImport.from_video(File final_file, PreparedFile prepared_file, VideoImportParams params,
         BatchImportResult batch_result) {
-        if (prepared_file.is_video)
-            assert((video_import_params != null) && (photo_import_params == null));
-        else
-            assert((video_import_params == null) && (photo_import_params != null));
-
         this.final_file = final_file;
         this.prepared_file = prepared_file;
         this.batch_result = batch_result;
-        this.video_import_params = video_import_params;
-        this.is_video = prepared_file.is_video;
-        if (photo_import_params != null) {
-            row = photo_import_params.row;
-            keywords = photo_import_params.keywords;
-            hierarchical_keywords = photo_import_params.hierarchical_keywords;
-            final_associated_file = photo_import_params.final_associated_file;
-            raw_development = photo_import_params.raw_development;
-            thumbnails_backing = photo_import_params.thumbnails_backing;
-            thumbnails_developer = photo_import_params.thumbnails_developer;
-            thumbnails = photo_import_params.thumbnails;
-        }
+        video_import_params = params;
+        is_video = true;
     }
     
     public BatchImportResult abort() {
@@ -154,148 +133,6 @@ public class ReadyForImport {
     
     public Thumbnails? get_thumbnails() {
         return is_video ? video_import_params.thumbnails : thumbnails;
-    }
-}
-
-// What is done to a file that has been read, in a worker: its copy into the library and what the old way of
-// making a row and thumbnails needs, from the file on disk.
-public class PreparedFileImport {
-    // Copies a prepared file into the library, if it is to be, and makes it ready for import. Null if that
-    // fails, and then `failed` is the failure.
-    //
-    // NOTE: This method is thread-safe.
-    public static ReadyForImport? import_file(PreparedFile prepared_file, ImportID import_id,
-        RawDeveloper default_raw_developer, out BatchImportResult? failed, Bytes? contents = null) {
-        failed = null;
-        File final_file = prepared_file.file;
-        File? final_associated_file = prepared_file.associated_file;
-        
-        if (prepared_file.copy_to_library) {
-            try {
-                // Copy file: from the bytes that were read, if the file is one that the metadata can be read
-                // from them of (the folder in the library is chosen by the time of its metadata)
-                if (contents != null && prepared_file.file_format == PhotoFileFormat.RAW) {
-                    PhotoMetadata? metadata = new PhotoMetadata();
-                    try {
-                        metadata.read_from_buffer(contents.get_data());
-                    } catch (Error err) {
-                        metadata = null;
-                    }
-                    final_file = LibraryFiles.write_bytes(prepared_file.file, metadata, contents, true);
-                } else {
-                    final_file = LibraryFiles.duplicate(prepared_file.file, null, true);
-                }
-                if (final_file == null) {
-                    failed = new BatchImportResult(prepared_file.job, prepared_file.file,
-                        prepared_file.file.get_path(), prepared_file.file.get_path(), null,
-                        ImportResult.FILE_ERROR);
-                    
-                    return null;
-                }
-                
-                // Copy associated file.
-                if (final_associated_file != null) {
-                    final_associated_file = LibraryFiles.duplicate(prepared_file.associated_file, null, true);
-                }
-            } catch (Error err) {
-                string filename = final_file != null ? final_file.get_path() : prepared_file.source_id;
-                failed = new BatchImportResult.from_error(prepared_file.job, prepared_file.file,
-                    filename, filename, err, ImportResult.FILE_ERROR);
-                
-                return null;
-            }
-        }
-
-        // See if the prepared job has a file associated already, then use that
-        // Usually works for import from Cameras
-        if (final_associated_file == null) {
-            final_associated_file = prepared_file.job.get_associated_file();
-        }
-        
-        return prepare_ready(prepared_file, final_file, final_associated_file, import_id,
-            default_raw_developer, out failed, contents);
-    }
-    
-    // What the import does to a file that is where it is to be imported: the row of the photo or video, its
-    // thumbnails as pixbufs, and the development of a RAW file, all read from the file on disk. If that fails
-    // the copy that was made for it is deleted and the failure is returned.
-    //
-    // NOTE: This method is thread-safe.
-    public static ReadyForImport? prepare_ready(PreparedFile prepared_file, File final_file,
-        File? final_associated_file, ImportID import_id, RawDeveloper default_raw_developer,
-        out BatchImportResult? failed, Bytes? contents = null) {
-        failed = null;
-        debug("Importing %s", final_file.get_path());
-        
-        ImportResult result = ImportResult.SUCCESS;
-        VideoImportParams? video_import_params = null;
-        PhotoImportParams? photo_import_params = null;
-        if (prepared_file.is_video) {
-            video_import_params = new VideoImportParams(final_file, import_id,
-                prepared_file.full.xxh3, new Thumbnails(),
-                prepared_file.job.get_exposure_time_override());
-            
-            result = VideoReader.prepare_for_import(video_import_params);
-        } else {
-            // The thumbnails of a RAW+JPEG pair are made below, from the image of its developer
-            photo_import_params = new PhotoImportParams(final_file, final_associated_file, import_id,
-                PhotoFileSniffer.Options.GET_ALL, prepared_file.exif_md5,
-                prepared_file.thumbnail.xxh3, prepared_file.full.xxh3,
-                (final_associated_file == null) ? new Thumbnails() : null);
-            photo_import_params.contents = contents;
-            
-            result = Photo.prepare_for_import(photo_import_params);
-            
-            // Develop RAW files here, not on the main thread in on_import_files_completed()
-            if (result == ImportResult.SUCCESS
-                && photo_import_params.row.master.file_format == PhotoFileFormat.RAW) {
-                photo_import_params.raw_development = Photo.prepare_raw_development_for_import(
-                    final_file, final_associated_file != null, default_raw_developer,
-                    photo_import_params.metadata, contents);
-                
-                // not needed any more
-                photo_import_params.metadata = null;
-            }
-            
-            if (result == ImportResult.SUCCESS && photo_import_params.thumbnails == null) {
-                result = Photo.prepare_pair_thumbnails_for_import(photo_import_params);
-                
-                // the photo is not imported, so its development is not either
-                if (result != ImportResult.SUCCESS && photo_import_params.raw_development != null)
-                    photo_import_params.raw_development.delete_if_unused();
-            }
-        }
-        
-        if (result != ImportResult.SUCCESS && final_file != prepared_file.file) {
-            debug("Deleting failed imported copy %s", final_file.get_path());
-            try {
-                final_file.delete(null);
-            } catch (Error err) {
-                // don't let this file error cause a failure
-                warning("Unable to delete copy of imported file %s: %s", final_file.get_path(),
-                    err.message);
-            }
-        }
-        
-        if (result != ImportResult.SUCCESS && final_associated_file != null && prepared_file.copy_to_library) {
-            try {
-                final_associated_file.delete(null);
-            } catch (Error err) {
-                warning("Unable to delete copy of imported file %s: %s", final_associated_file.get_path(),
-                    err.message);
-            }
-        }
-        
-        BatchImportResult batch_result = new BatchImportResult(prepared_file.job, final_file,
-           final_file.get_path(), final_file.get_path(), null, result);
-        if (batch_result.result != ImportResult.SUCCESS) {
-            failed = batch_result;
-            
-            return null;
-        }
-        
-        return new ReadyForImport(final_file, prepared_file, photo_import_params,
-            video_import_params, batch_result);
     }
 }
 
@@ -364,14 +201,14 @@ public class ImportAnalysis {
     public bool refused_by_name = false;
     // the contents are a duplicate as far as the workers know: nothing was made
     public bool skipped = false;
-    // made from the bytes of the file (a JPEG), and written to final_file
+    // a photo, or a video, and the file that was written for it
     public PhotoAnalysis? photo = null;
+    public VideoImportParams? video = null;
     public File? final_file = null;
     // the copy of the camera JPEG of a pair
     public File? final_associated_file = null;
-    // made from the file on disk, the way the stages above do it (every other kind of file for now)
-    public ReadyForImport? ready = null;
-    public BatchImportResult? failed = null;
+    // the reason the file could not be written or made ready, found after it was checked against the library
+    public ImportResult write_result = ImportResult.SUCCESS;
 }
 
 // The part of an import that is done by the pipeline's workers (ImportStages): the analysis of a file from
@@ -441,45 +278,30 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             return analysis;
         }
         
-        if (!request.is_video && request.associated == null) {
-            PhotoAnalysis photo;
-            if (format == PhotoFileFormat.RAW)
-                photo = RawAnalyzer.analyze(facts, import_id);
-            else if (format == PhotoFileFormat.JFIF)
-                photo = PhotoAnalyzer.analyze(facts, import_id);
-            else
-                photo = GlycinAnalyzer.analyze(facts, import_id);
-            if (photo.result != ImportResult.SUCCESS) {
-                analysis.result = photo.result;
-                
-                return analysis;
-            }
-            
-            if (photo.reads_bytes)
-                analysis.photo = photo;
-        } else if (!request.is_video && request.associated != null && format == PhotoFileFormat.RAW
-            && default_raw_developer != RawDeveloper.SHOTWELL) {
-            // a RAW file and the JPEG of its camera, which is what the photo shows (the developer is the
-            // camera's): its thumbnails are made from the JPEG, which is read here once. When the default
-            // developer is Shotwell's the photo shows a development that is made of the RAW file instead, and
-            // the old way imports the pair.
-            PhotoAnalysis photo = RawAnalyzer.analyze(facts, import_id, false);
-            if (photo.result != ImportResult.SUCCESS) {
-                analysis.result = photo.result;
-                
-                return analysis;
-            }
-            
+        // a video is made ready when it is written; a photo is analyzed from its bytes
+        if (request.is_video)
+            return analysis;
+        
+        // the JPEG that the camera made with a RAW file is read once, here
+        FileFacts? camera_jpeg = null;
+        if (request.associated != null && format == PhotoFileFormat.RAW) {
             try {
-                FileFacts jpeg = BufferedFileReader.read(facts.sequence, request.associated.get_path(), false);
-                if (PhotoAnalyzer.add_camera_jpeg(photo, jpeg))
-                    analysis.photo = photo;
+                camera_jpeg = BufferedFileReader.read(facts.sequence, request.associated.get_path(), false);
             } catch (Error err) {
-                // the old way finds out what is wrong with the file, and says so
-                debug("Not reading the camera JPEG %s from its bytes: %s", request.associated.get_path(),
-                    err.message);
+                // it is copied from the disk, and associated, as it always was
+                debug("Not reading the camera JPEG %s: %s", request.associated.get_path(), err.message);
             }
         }
+        
+        PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id, camera_jpeg,
+            default_raw_developer != RawDeveloper.SHOTWELL);
+        if (photo.result != ImportResult.SUCCESS) {
+            analysis.result = photo.result;
+            
+            return analysis;
+        }
+        
+        analysis.photo = photo;
         
         return analysis;
     }
@@ -489,43 +311,73 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             return;
         
         ImportRequest request = (ImportRequest) facts.source_data;
-        if (analysis.photo != null) {
-            // the copy is made from the bytes that were read, not by reading the file again
-            File final_file = request.file;
-            if (request.is_copied())
-                final_file = LibraryFiles.write_bytes(request.file, analysis.photo.metadata, facts.contents, true);
-            
-            analysis.final_file = final_file;
-            analysis.photo.row.master.filepath = final_file.get_path();
-            
-            // the camera JPEG of a pair, the same way, and its row
-            BackingPhotoRow? camera = analysis.photo.camera_backing;
-            if (camera != null) {
-                File camera_file = request.associated;
-                if (request.is_copied())
-                    camera_file = LibraryFiles.write_bytes(request.associated, analysis.photo.camera_metadata,
-                        analysis.photo.camera_contents, true);
-                
-                analysis.final_associated_file = camera_file;
-                camera.filepath = camera_file.get_path();
-                camera.timestamp = query_file_modified(camera_file);
-            }
-            // the row has the modification time of the file in the library, whatever the copy gave it
-            analysis.photo.row.master.timestamp = query_file_modified(final_file);
-            
-            // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the
-            // main thread (the default developer decides what is made)
-            if (analysis.photo.row.master.file_format == PhotoFileFormat.RAW)
-                analysis.photo.raw_development = Photo.prepare_raw_development_for_import(final_file,
-                    analysis.photo.camera_backing != null,
-                    default_raw_developer, analysis.photo.metadata, facts.contents);
+        if (request.is_video) {
+            write_video(facts, request, analysis);
             
             return;
         }
         
-        analysis.ready = PreparedFileImport.import_file(request.make_prepared_file(facts), import_id,
-            default_raw_developer, out analysis.failed, facts.contents);
-        if (analysis.ready != null)
-            analysis.final_file = analysis.ready.final_file;
+        PhotoAnalysis photo = analysis.photo;
+        // the copy is made from the bytes that were read, not by reading the file again
+        File final_file = request.file;
+        if (request.is_copied())
+            final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true);
+        
+        analysis.final_file = final_file;
+        photo.row.master.filepath = final_file.get_path();
+        // the row has the modification time of the file in the library, whatever the copy gave it
+        photo.row.master.timestamp = query_file_modified(final_file);
+        
+        // the camera JPEG of a pair, the same way, and its row
+        if (request.associated != null) {
+            File camera_file = request.associated;
+            if (request.is_copied()) {
+                camera_file = (photo.camera_contents != null)
+                    ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true)
+                    : LibraryFiles.duplicate(request.associated, null, true);
+            }
+            
+            analysis.final_associated_file = camera_file;
+            if (photo.camera_backing != null) {
+                photo.camera_backing.filepath = camera_file.get_path();
+                photo.camera_backing.timestamp = query_file_modified(camera_file);
+            }
+        }
+        
+        // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
+        // thread (the default developer decides what is made)
+        if (photo.row.master.file_format == PhotoFileFormat.RAW) {
+            photo.raw_development = Photo.prepare_raw_development_for_import(final_file,
+                analysis.final_associated_file != null, default_raw_developer, photo.metadata, facts.contents);
+            
+            // a pair whose photo shows a development of the RAW file has the thumbnails of that image
+            PreparedRawDevelopment? development = photo.raw_development;
+            if (analysis.final_associated_file != null && photo.camera_backing == null && development != null
+                && development.row != null && development.readable)
+                PhotoAnalyzer.make_development_thumbnails(photo, development.row, development.developer);
+        }
+    }
+    
+    private void write_video(FileFacts facts, ImportRequest request, ImportAnalysis analysis) throws Error {
+        File final_file = request.file;
+        if (request.is_copied()) {
+            final_file = LibraryFiles.duplicate(request.file, null, true);
+            if (final_file == null)
+                throw new FileError.FAILED("Unable to copy %s".printf(request.file.get_path()));
+        }
+        
+        analysis.final_file = final_file;
+        analysis.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
+            request.job.get_exposure_time_override());
+        analysis.write_result = VideoReader.prepare_for_import(analysis.video);
+        if (analysis.write_result != ImportResult.SUCCESS && final_file != request.file) {
+            debug("Deleting failed imported copy %s", final_file.get_path());
+            try {
+                final_file.delete(null);
+            } catch (Error err) {
+                // don't let this file error cause a failure
+                warning("Unable to delete copy of imported file %s: %s", final_file.get_path(), err.message);
+            }
+        }
     }
 }

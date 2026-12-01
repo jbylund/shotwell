@@ -1209,9 +1209,7 @@ public class BatchImport : Object {
             }
         }
         
-        if (analysis.ready != null) {
-            analysis.ready.abort();
-        } else if (analysis.final_file != null && !analysis.final_file.equal(request.file)) {
+        if (analysis.final_file != null && request.is_copied()) {
             try {
                 analysis.final_file.delete(null);
             } catch (Error err) {
@@ -1231,46 +1229,55 @@ public class BatchImport : Object {
         
         if (abort_result != ImportResult.SUCCESS && outcome.error == null) {
             // the import has been stopped by a failure: the files that are left are failures of it
-            discard_written(request, analysis);
+            if (analysis != null)
+                discard_written(request, analysis);
             report_outcome_failure(request, new BatchImportResult(job, file, job.get_source_identifier(), path,
                 null, abort_result));
             
             return;
         }
         
-        if (outcome.error != null) {
-            // not read (the failure of the reader), or the analysis or the copy failed
-            BatchImportResult failure;
-            if (outcome.facts == null) {
-                ImportResult result = outcome.error.matches(IOError.quark(), IOError.CANCELLED)
-                    ? ImportResult.USER_ABORT : ImportResult.FILE_ERROR;
-                if (result != ImportResult.USER_ABORT)
-                    warning("Unable to read file %s: %s", path, outcome.error.message);
-                
-                failure = new BatchImportResult(job, file, job.get_source_identifier(), path,
-                    null, result);
-            } else {
-                warning("Import error %s: %s", path, outcome.error.message);
-                
-                failure = new BatchImportResult.from_error(job, file, job.get_source_identifier(),
-                    path, outcome.error, ImportResult.FILE_ERROR);
-            }
+        // in the order the library has always decided: a file that could not be read, or has a name that is
+        // refused, is a failure; then what the library has to say about the contents (a duplicate is reported as
+        // one, whatever else is wrong with it); then what is wrong with the file
+        if (outcome.error != null && outcome.facts == null) {
+            ImportResult result = outcome.error.matches(IOError.quark(), IOError.CANCELLED)
+                ? ImportResult.USER_ABORT : ImportResult.FILE_ERROR;
+            if (result != ImportResult.USER_ABORT)
+                warning("Unable to read file %s: %s", path, outcome.error.message);
             
-            report_outcome_failure(request, failure);
+            report_outcome_failure(request, new BatchImportResult(job, file, job.get_source_identifier(), path,
+                null, result));
             
             return;
         }
         
-        if (analysis.result != ImportResult.SUCCESS) {
-            report_outcome_failure(request, new BatchImportResult(job, file,
-                analysis.refused_by_name ? job.get_source_identifier() : path, path, null, analysis.result));
+        if (analysis != null && analysis.refused_by_name) {
+            report_outcome_failure(request, new BatchImportResult(job, file, job.get_source_identifier(), path,
+                null, analysis.result));
             
             return;
         }
         
         PreparedFile prepared_file = request.make_prepared_file(outcome.facts);
         if (!check_prepared_file(prepared_file)) {
-            discard_written(request, analysis);
+            if (analysis != null)
+                discard_written(request, analysis);
+            
+            return;
+        }
+        
+        if (outcome.error != null) {
+            // the analysis or the copy failed
+            warning("Import error %s: %s", path, outcome.error.message);
+            report_outcome_failure(request, new BatchImportResult.from_error(job, file, path, path, outcome.error,
+                ImportResult.FILE_ERROR));
+            
+            return;
+        }
+        
+        if (analysis.result != ImportResult.SUCCESS) {
+            report_outcome_failure(request, new BatchImportResult(job, file, path, path, null, analysis.result));
             
             return;
         }
@@ -1286,17 +1293,21 @@ public class BatchImport : Object {
             return;
         }
         
-        if (analysis.failed != null) {
-            report_outcome_failure(request, analysis.failed);
+        BatchImportResult success = new BatchImportResult(job, analysis.final_file, analysis.final_file.get_path(),
+            analysis.final_file.get_path(), null, ImportResult.SUCCESS);
+        ReadyForImport ready;
+        if (request.is_video) {
+            if (analysis.write_result != ImportResult.SUCCESS) {
+                report_outcome_failure(request, new BatchImportResult(job, analysis.final_file,
+                    analysis.final_file.get_path(), analysis.final_file.get_path(), null, analysis.write_result));
+                
+                return;
+            }
             
-            return;
-        }
-        
-        ReadyForImport ready = analysis.ready;
-        if (ready == null) {
-            ready = new ReadyForImport.from_analysis(analysis.final_file, prepared_file, analysis.photo,
-                new BatchImportResult(job, analysis.final_file, analysis.final_file.get_path(),
-                analysis.final_file.get_path(), null, ImportResult.SUCCESS));
+            ready = new ReadyForImport.from_video(analysis.final_file, prepared_file, analysis.video, success);
+        } else {
+            ready = new ReadyForImport.from_analysis(analysis.final_file, analysis.final_associated_file,
+                prepared_file, analysis.photo, success);
         }
         
         report_progress(0);
