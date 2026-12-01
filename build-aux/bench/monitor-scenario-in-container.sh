@@ -96,6 +96,9 @@ for launch in $(seq 0 $((launches - 1))); do
     echo "launch $launch: quiet after $t s" >&2
     # the bytes the application has read since it started, which is what a scan and a reimport cost the disk
     awk '/^rchar/ {printf "launch '"$launch"': rchar %.1f MB\n", $2 / 1048576}' "/proc/$pid/io" >&2 || true
+    # CPU of the main thread (the thread whose id is the process id) and of the whole process, in seconds
+    awk -v hz="$(getconf CLK_TCK)" '{printf "launch '"$launch"': main thread cpu %.2f s\n", ($14 + $15) / hz}' "/proc/$pid/task/$pid/stat" >&2 || true
+    awk -v hz="$(getconf CLK_TCK)" '{printf "launch '"$launch"': process cpu %.2f s\n", ($14 + $15) / hz}' "/proc/$pid/stat" >&2 || true
     kill -TERM "$pid" || true
     for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     if kill -0 "$pid" 2>/dev/null; then echo "launch $launch: did not close on TERM, killed" >&2; kill -KILL "$pid"; fi
