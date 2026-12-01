@@ -2,7 +2,7 @@
 
 Left open at the end of the work in `library-sync-report.md` (branch `joe/library-sync`, pushed at `b4895181`). Nothing here blocks the branch; each is a choice about scope or behavior. The goal text (`library-sync-goal.md`) was cleared before they were answered.
 
-**Status (2026-12-02):** 1 is being decided from a measurement (below); **2 is decided: keep `MoveIndex` and `FileStampIndex` in addition to `ImportIndex`**; 3 is open and is to be talked through.
+**Status (2026-12-02):** 1 is being decided from a measurement (below); **2 is decided: keep `MoveIndex` and `FileStampIndex` in addition to `ImportIndex`**; **3 is decided: keep the new behavior on this branch (thumbnails follow the new file's dimensions), and the old path is to be fixed as a patch for mainline, tracked in fork issue #63.**
 
 ## 1. Should a reimport read every file once, for every format?
 
