@@ -16,12 +16,13 @@ jfif_support_test = executable('jfif-support-test',
                                 'jfif/string.vala',
                                 'jfif/file.vala',
                                 'jfif/ContentHash.vala',
+                                'jfif/BlockReader.vala',
                                 'jfif/util_core-stub.vala',
                                 'jfif/ProgressMonitor-stub.vala',
                                 'jfif/PhotoMetadata-stub.vala',
                                 'jfif/PhotoFileFormat-jfifstub.vala',
                                 'jfif/util_image-stub.vala'],
-                               dependencies : [gio, gee, gtk, gexiv2, math, glycin, libjpeg],
+                               dependencies : [gio, gee, gtk, gexiv2, math, glycin, libjpeg, posix],
                                include_directories : [vapi_incdir, xxhash_incdir],
                                vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
                                c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
@@ -40,12 +41,13 @@ raw_developer_test = executable('raw-developer-test',
                                  'raw-developer/string.vala',
                                  'raw-developer/file.vala',
                                  'raw-developer/ContentHash.vala',
+                                 'raw-developer/BlockReader.vala',
                                  'raw-developer/RawDeveloper-stubs.vala',
                                  'jfif/util_core-stub.vala',
                                  'jfif/ProgressMonitor-stub.vala',
                                  'jfif/PhotoFileFormat-jfifstub.vala',
                                  'jfif/util_image-stub.vala'],
-                                dependencies : [gio, gee, gtk, libraw, math, glycin, libjpeg],
+                                dependencies : [gio, gee, gtk, libraw, math, glycin, libjpeg, posix],
                                 include_directories : [vapi_incdir, xxhash_incdir],
                                 vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
                                 c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
@@ -76,10 +78,10 @@ byte_budget_test = executable('byte-budget-test',
 test('byte-budget', byte_budget_test)
 
 content_hash_test = executable('content-hash-test',
-  ['ContentHash-Test.vala', 'ContentHash.vala'],
+  ['ContentHash-Test.vala', 'ContentHash.vala', 'BlockReader.vala'],
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3'],
-  dependencies: [gio])
+  dependencies: [gio, posix])
 
 test('content-hash', content_hash_test)
 

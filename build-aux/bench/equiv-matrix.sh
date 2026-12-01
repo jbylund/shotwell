@@ -7,6 +7,7 @@
 # them with equiv.py (rows, developments, events, tags, the bytes of the files and of the thumbnails).
 #
 #   build-aux/bench/equiv-matrix.sh [--baseline BUILD] BUILD [CASE...]
+#   build-aux/bench/equiv-matrix.sh --invariants BUILD [CASE...]
 #
 # The old import is made with --baseline (default: BUILD itself, which has both while the old one exists), the
 # new one with BUILD.
@@ -21,11 +22,22 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 image="${SHOTWELL_BENCH_IMAGE:-shotwell-bench:latest}"
 work_volume="${SHOTWELL_BENCH_WORK_VOLUME:-shotwell-bench-work}"
 baseline=
+invariants=
 if [ "${1:-}" = --baseline ]; then baseline="$2"; shift 2; fi
+if [ "${1:-}" = --invariants ]; then invariants=1; shift; fi
 build="$1"; shift
 baseline="${baseline:-$build}"
 
 cases=("$@")
+if [ -n "$invariants" ] && [ ${#cases[@]} -eq 0 ]; then
+    # imports that are cut short at different moments (design P7): the library must be consistent whenever it is
+    cases=(
+        "real3k:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=150" "real3k:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=700"
+        "rawjpeg600:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=1500" "rawjpeg600:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=3000"
+        "raw600:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=1500" "formats-good:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=300"
+        "videos:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=500" "real3k" "rawjpeg600" "raw600" "formats-good" "formats-bad" "videos"
+    )
+fi
 if [ ${#cases[@]} -eq 0 ]; then
     cases=(
         s1-n99 s1-n99-pairs corrupt-jpeg synth-video
@@ -52,6 +64,17 @@ status=0
 for entry in "${cases[@]}"; do
     set="${entry%%:*}"; vars=""
     [ "$entry" != "$set" ] && vars="${entry#*:}"
+    if [ -n "$invariants" ]; then
+        read -r new new_json <<< "$(run_case "$set" "$vars" v2)"
+        if [ -z "$new" ]; then echo "$entry: no run kept"; status=1; continue; fi
+        result="$(docker run --rm -v "$work_volume:/work" -v "$here:/bench:ro" -v "$(dirname "$new_json"):/results:ro" "$image" \
+            python3 -I /bench/invariants.py "$new" "/results/$(basename "$new_json")" 2>&1)"
+        code=$?
+        echo "$entry: $( [ $code -eq 0 ] && echo HOLDS || echo BROKEN ) | $(echo "$result" | head -1)"
+        [ $code -ne 0 ] && { echo "$result" | tail -n +2 | head -10; status=1; }
+        docker run --rm -v "$work_volume:/work" "$image" rm -rf "$new"
+        continue
+    fi
     read -r old old_json <<< "$(run_case "$set" "$vars" old)"
     read -r new new_json <<< "$(run_case "$set" "$vars" v2)"
     if [ -z "$old" ] || [ -z "$new" ]; then

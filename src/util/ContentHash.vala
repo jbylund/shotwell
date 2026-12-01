@@ -43,30 +43,23 @@ public class ContentHasher {
     }
 }
 
+// The hash of a local file, from one read of it in large blocks (BlockReader)
 public string content_hash_file(File file, HashAlgorithm algorithm = HashAlgorithm.MD5) throws Error {
 #if BENCHMARK
     var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
 #endif
     ContentHasher hasher = new ContentHasher(algorithm);
-    uint8[] buffer = new uint8[64 * 1024];
-    
-    FileInputStream fins = file.read(null);
-    for (;;) {
-        size_t bytes_read = fins.read(buffer, null);
-        if (bytes_read <= 0)
-            break;
-        
-        hasher.update(buffer, bytes_read);
-    }
-    
-    try {
-        fins.close(null);
-    } catch (Error err) {
-        warning("Unable to close the input stream of %s after hashing it: %s", file.get_path(),
-            err.message);
-    }
+    BlockReader.read_file(get_local_path(file), (buffer, length) => { hasher.update(buffer, length); });
     
     return hasher.get_string();
+}
+
+private string get_local_path(File file) throws Error {
+    string? path = file.get_path();
+    if (path == null)
+        throw new IOError.NOT_SUPPORTED("%s is not a local file".printf(file.get_uri()));
+    
+    return path;
 }
 
 public string content_hash_data(uint8[] data, size_t length,
@@ -152,23 +145,7 @@ public ContentHashes content_hashes_file(File file, bool with_md5) throws Error 
     var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
 #endif
     ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
-    uint8[] buffer = new uint8[64 * 1024];
-    
-    FileInputStream fins = file.read(null);
-    for (;;) {
-        size_t bytes_read = fins.read(buffer, null);
-        if (bytes_read <= 0)
-            break;
-        
-        builder.update(buffer, bytes_read);
-    }
-    
-    try {
-        fins.close(null);
-    } catch (Error err) {
-        warning("Unable to close the input stream of %s after hashing it: %s", file.get_path(),
-            err.message);
-    }
+    BlockReader.read_file(get_local_path(file), (buffer, length) => { builder.update(buffer, length); });
     
     return builder.get_hashes();
 }

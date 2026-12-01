@@ -16,8 +16,10 @@ private class CompletedImportObject {
     // The files that were copied into the library for the photo
     public Gee.ArrayList<File> copies = new Gee.ArrayList<File>();
     
-    // Deletes them: the photo is not imported, and nothing else refers to them
+    // Deletes them, and the thumbnails that may have been written: the photo is not imported, and nothing else
+    // refers to them
     public void delete_copies() {
+        ThumbnailCache.remove(source);
         foreach (File copy in copies) {
             try {
                 copy.delete(null);
