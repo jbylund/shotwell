@@ -68,6 +68,8 @@ public class ReadyForImport {
     // The thumbnails as pixbufs (made from the file on disk), or as JPEG files and the picture to report for the
     // photo (made from the bytes of the file, see PhotoAnalyzer)
     public Thumbnails? thumbnails = null;
+    // the camera JPEG of a pair as its row, when the worker has read it (nothing is read again to add it)
+    public BackingPhotoRow? camera_development = null;
     public EncodedThumbnail[]? encoded = null;
     public Gdk.Pixbuf? preview = null;
     
@@ -82,6 +84,12 @@ public class ReadyForImport {
         keywords = analysis.keywords;
         hierarchical_keywords = analysis.hierarchical_keywords;
         raw_development = analysis.raw_development;
+        if (analysis.camera_backing != null) {
+            final_associated_file = File.new_for_path(analysis.camera_backing.filepath);
+            camera_development = analysis.camera_backing;
+            thumbnails_backing = analysis.camera_backing;
+            thumbnails_developer = RawDeveloper.CAMERA;
+        }
         encoded = analysis.thumbnails;
         preview = analysis.get_preview();
     }
@@ -355,6 +363,8 @@ public class ImportAnalysis {
     // made from the bytes of the file (a JPEG), and written to final_file
     public PhotoAnalysis? photo = null;
     public File? final_file = null;
+    // the copy of the camera JPEG of a pair
+    public File? final_associated_file = null;
     // made from the file on disk, the way the stages above do it (every other kind of file for now)
     public ReadyForImport? ready = null;
     public BatchImportResult? failed = null;
@@ -435,6 +445,28 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             
             if (photo.reads_bytes)
                 analysis.photo = photo;
+        } else if (!request.is_video && request.associated != null && format == PhotoFileFormat.RAW
+            && default_raw_developer != RawDeveloper.SHOTWELL) {
+            // a RAW file and the JPEG of its camera, which is what the photo shows (the developer is the
+            // camera's): its thumbnails are made from the JPEG, which is read here once. When the default
+            // developer is Shotwell's the photo shows a development that is made of the RAW file instead, and
+            // the old way imports the pair.
+            PhotoAnalysis photo = RawAnalyzer.analyze(facts, import_id, false);
+            if (photo.result != ImportResult.SUCCESS) {
+                analysis.result = photo.result;
+                
+                return analysis;
+            }
+            
+            try {
+                FileFacts jpeg = BufferedFileReader.read(facts.sequence, request.associated.get_path(), false);
+                if (PhotoAnalyzer.add_camera_jpeg(photo, jpeg))
+                    analysis.photo = photo;
+            } catch (Error err) {
+                // the old way finds out what is wrong with the file, and says so
+                debug("Not reading the camera JPEG %s from its bytes: %s", request.associated.get_path(),
+                    err.message);
+            }
         }
         
         return analysis;
@@ -453,13 +485,27 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             
             analysis.final_file = final_file;
             analysis.photo.row.master.filepath = final_file.get_path();
+            
+            // the camera JPEG of a pair, the same way, and its row
+            BackingPhotoRow? camera = analysis.photo.camera_backing;
+            if (camera != null) {
+                File camera_file = request.associated;
+                if (request.is_copied())
+                    camera_file = LibraryFiles.write_bytes(request.associated, analysis.photo.camera_metadata,
+                        analysis.photo.camera_contents, true);
+                
+                analysis.final_associated_file = camera_file;
+                camera.filepath = camera_file.get_path();
+                camera.timestamp = query_file_modified(camera_file);
+            }
             // the row has the modification time of the file in the library, whatever the copy gave it
             analysis.photo.row.master.timestamp = query_file_modified(final_file);
             
             // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the
             // main thread (the default developer decides what is made)
             if (analysis.photo.row.master.file_format == PhotoFileFormat.RAW)
-                analysis.photo.raw_development = Photo.prepare_raw_development_for_import(final_file, false,
+                analysis.photo.raw_development = Photo.prepare_raw_development_for_import(final_file,
+                    analysis.photo.camera_backing != null,
                     default_raw_developer, analysis.photo.metadata, facts.contents);
             
             return;

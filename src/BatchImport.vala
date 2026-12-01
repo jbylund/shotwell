@@ -989,16 +989,26 @@ public class BatchImport : Object {
             Photo photo = source as Photo;
             
             if (ready.final_associated_file != null) {
-                // Associate RAW+JPEG in database.
-                BackingPhotoRow bpr = new BackingPhotoRow();
-                bpr.file_format = PhotoFileFormat.JFIF;
-                bpr.filepath = ready.final_associated_file.get_path();
+                // Associate RAW+JPEG in database. A JPEG that the worker has read is added as it is; any other is
+                // read from its file
+                PreparedRawDevelopment? prepared_camera = null;
+                BackingPhotoRow bpr = ready.camera_development;
+                if (bpr != null) {
+                    prepared_camera = new PreparedRawDevelopment();
+                    prepared_camera.developer = RawDeveloper.CAMERA;
+                    prepared_camera.row = bpr;
+                    prepared_camera.readable = true;
+                } else {
+                    bpr = new BackingPhotoRow();
+                    bpr.file_format = PhotoFileFormat.JFIF;
+                    bpr.filepath = ready.final_associated_file.get_path();
+                }
                 debug("Associating %s with sibling %s", ((Photo) source).get_file().get_path(),
                     bpr.filepath);
                 try {
                     // no notification, which would regenerate the thumbnails; see below
                     ((Photo) source).add_backing_photo_for_development(RawDeveloper.CAMERA, bpr,
-                        false);
+                        false, prepared_camera);
                 } catch (Error e) {
                     warning("Unable to associate JPEG with RAW. File: %s Error: %s", 
                         bpr.filepath, e.message);
@@ -1189,6 +1199,15 @@ public class BatchImport : Object {
     private void discard_written(ImportRequest request, ImportAnalysis analysis) {
         if (analysis.photo != null && analysis.photo.raw_development != null)
             analysis.photo.raw_development.delete_if_unused();
+        
+        if (analysis.final_associated_file != null && request.is_copied()) {
+            try {
+                analysis.final_associated_file.delete(null);
+            } catch (Error err) {
+                warning("Unable to delete copy of file that is not imported %s: %s",
+                    analysis.final_associated_file.get_path(), err.message);
+            }
+        }
         
         if (analysis.ready != null) {
             analysis.ready.abort();

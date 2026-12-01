@@ -22,6 +22,12 @@ public class PhotoAnalysis {
     // The development of a RAW file that the writer made (null for any other photo, and when the developer is
     // the camera's)
     public PreparedRawDevelopment? raw_development = null;
+    // For a RAW file that was imported with the JPEG its camera made: the JPEG (its bytes, its metadata, and the row
+    // that is its development, which the writer completes once the JPEG is in the library). The thumbnails are
+    // of that JPEG, as the photo shows it
+    public Bytes? camera_contents = null;
+    public PhotoMetadata? camera_metadata = null;
+    public BackingPhotoRow? camera_backing = null;
     // False for a photo whose format, or whose thumbnails, PhotoAnalyzer does not make from the bytes: the
     // writer then makes the row and the thumbnails from the file it has written, as the old import did
     public bool reads_bytes = false;
@@ -114,6 +120,58 @@ public class PhotoAnalyzer {
         analysis.metadata = metadata;
     }
 
+    // The sizes of the thumbnails of the image of a photo that has no transformation, by the rule of
+    // ThumbnailCache.generate_for_untransformed_photo(): each from the dimensions of the image as it is shown.
+    public static void thumbnail_sizes_of_image(int width, int height, out int[] widths, out int[] heights) {
+        widths = new int[ThumbnailCache.ALL_SIZES.length];
+        heights = new int[ThumbnailCache.ALL_SIZES.length];
+        for (int ctr = 0; ctr < ThumbnailCache.ALL_SIZES.length; ctr++) {
+            Dimensions dim = ThumbnailCache.ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(Dimensions(width, height));
+            widths[ctr] = dim.width;
+            heights[ctr] = dim.height;
+        }
+    }
+    
+    // Gives the analysis of a RAW file the JPEG that its camera made with it (a RAW+JPEG pair): the thumbnails
+    // are made from the JPEG, which is the image the photo shows (its developer is the camera), and its row is
+    // made from what the bytes tell. Returns false if the JPEG cannot be used that way; the analysis is then
+    // left as it was and the old way imports the pair.
+    public static bool add_camera_jpeg(PhotoAnalysis analysis, FileFacts jpeg) {
+        unowned uint8[] data = jpeg.contents.get_data();
+        int width, height;
+        if (!JpegScaled.dimensions(data, out width, out height))
+            return false;
+        
+        PhotoMetadata? metadata = new PhotoMetadata();
+        try {
+            metadata.read_from_buffer(data);
+        } catch (Error err) {
+            metadata = null;
+        }
+        Orientation orientation = (metadata != null) ? metadata.get_orientation() : Orientation.TOP_LEFT;
+        
+        try {
+            JpegAnalysis made = JpegAnalyzer.analyze(jpeg.contents, thumbnail_sizes_of_image, (int) orientation);
+            analysis.thumbnails = made.thumbnails;
+        } catch (Error err) {
+            debug("Not reading the camera JPEG %s from its bytes: %s", jpeg.path, err.message);
+            
+            return false;
+        }
+        
+        BackingPhotoRow backing = new BackingPhotoRow();
+        backing.file_format = PhotoFileFormat.JFIF;
+        backing.dim = Dimensions(width, height);
+        backing.filesize = jpeg.size;
+        backing.original_orientation = orientation;
+        analysis.camera_backing = backing;
+        analysis.camera_contents = jpeg.contents;
+        analysis.camera_metadata = metadata;
+        analysis.reads_bytes = true;
+        
+        return true;
+    }
+    
     // Never throws: a file that is not a photo is a PhotoAnalysis with the result the old import gave it.
     //
     // NOTE: This method is thread-safe.

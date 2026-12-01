@@ -11,7 +11,7 @@ public class RawAnalyzer {
     // sniffer; one that it opens and cannot read the sizes of is a DECODE_ERROR.
     //
     // NOTE: This method is thread-safe.
-    public static PhotoAnalysis analyze(FileFacts facts, ImportID import_id) {
+    public static PhotoAnalysis analyze(FileFacts facts, ImportID import_id, bool with_thumbnails = true) {
         PhotoAnalysis analysis = new PhotoAnalysis();
         
         GRaw.Processor processor = new GRaw.Processor();
@@ -39,6 +39,9 @@ public class RawAnalyzer {
         PhotoAnalyzer.describe(analysis, facts, import_id, metadata, dim, PhotoFileFormat.RAW);
         
         // the thumbnails are of the embedded JPEG; any other kind of preview, or none, is left to the old way
+        if (!with_thumbnails)
+            return analysis;
+        
         try {
             processor.unpack_thumb();
             unowned LibRaw.Thumbnail thumbnail = processor.get_thumbnail();
