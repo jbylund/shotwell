@@ -37,3 +37,17 @@ All three lose about half of their speed by 100,000 photos (v2 -55%, old import 
 2. Sidebar: add the rows of an import batch once per batch, and do not keep one `Gtk.TreeRowReference` per entry (or defer the update until the batch is committed). UI code; probably also a mainline patch.
 3. Folders branch: one update per batch.
 4. Sorted collections and views: what is left after steps 1 to 3.
+
+## Step 2 done first: the sidebar keeps a tree iterator per row (2026-12-01)
+
+Branch `joe/sidebar-iters` (commit 917f29d9, based on upstream master, one file, +16 -14): `EntryWrapper` holds the `Gtk.TreeIter` of its row, not a `Gtk.TreeRowReference`. The model updates every live row reference when a row is inserted or deleted, so adding N events cost N times the number of sidebar rows. Tested as `v2c` (`joe/import-v2` as it is) against `v2sb` (the same plus the change), seeded libraries, monitor on, same test files, 3 interleaved runs, medians; corpus is 3,000 JPEGs of 357x233 and 27 KB (small files: the import is bound by the main thread, so the numbers are not JPEG throughput).
+
+| Photos | v2 as it is | v2 + change | Main thread callbacks, before to after |
+|---:|---:|---:|---|
+| 0 | 1,735 files/s | 1,772 | 1.49 s to 1.47 s |
+| 100,000 | 1,269 | 1,585 (+25%) | 2.39 s to 1.66 s |
+| 500,000 | 786 | 1,435 (+83%) | 5.26 s to 1.89 s |
+
+From 0 to 500,000 photos v2 loses 19% with the change (55% before). Upstream with the change (`up-sb`), 3 runs, 0 and 100,000 photos: 340 to 353 and 177 to 189 files/s (+4%, +7%): the benefit is smaller there because upstream's per-file cost is elsewhere.
+
+**Not tested:** the behaviour of the sidebar in a window (selection, drag and drop, rename, reorder, a branch that is hidden and shown). The benchmark is headless; it shows speed and no crash. Someone has to click through it, or a test of the tree has to be written, before this goes upstream.
