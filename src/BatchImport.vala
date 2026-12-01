@@ -637,10 +637,10 @@ public class BatchImport : Object {
         }
     }
     
-    private bool report_failures(BackgroundImportJob background_job) {
+    private bool report_failures(Gee.List<BatchImportResult> failures) {
         bool proceed = true;
         
-        foreach (BatchImportResult import_result in background_job.failed) {
+        foreach (BatchImportResult import_result in failures) {
             if (!report_failure(import_result))
                 proceed = false;
         }
@@ -685,15 +685,14 @@ public class BatchImport : Object {
         
         starting();
         
-        // fire off a background job to generate all FileToPrepare work
-        feeder_workers.enqueue(new WorkSniffer(this, jobs, on_work_sniffed_out, cancellable,
-            on_sniffer_cancelled, skipset));
+        // fire off a background job to list the files of the import
+        feeder_workers.enqueue(new ImportListJob(this, jobs, skipset, on_work_sniffed_out, cancellable,
+            on_sniffer_cancelled));
         throbber_id = Timeout.add(WORK_SNIFFER_THROBBER_MSEC, on_sniffer_working);
     }
     
     //
-    // WorkSniffer stage
-    //
+    // Listing the files
     
     private bool on_sniffer_working() {
         report_progress(0);
@@ -704,19 +703,19 @@ public class BatchImport : Object {
     private void on_work_sniffed_out(BackgroundJob j) {
         assert(!completed);
         
-        WorkSniffer sniffer = (WorkSniffer) j;
+        ImportList source = ((ImportListJob) j).source;
         
         log_status("on_work_sniffed_out");
         
-        if (!report_failures(sniffer) || sniffer.files_to_prepare.size == 0) {
+        if (!report_failures(source.failures) || source.requests.size == 0) {
             report_completed("work sniffed out: nothing to do");
             
             return;
         }
         
-        total_bytes = sniffer.total_bytes;
+        total_bytes = source.total_bytes;
         
-        start_import(sniffer.files_to_prepare);
+        start_import(source.requests);
         
         if (throbber_id > 0) {
             Source.remove(throbber_id);
@@ -727,11 +726,11 @@ public class BatchImport : Object {
     private void on_sniffer_cancelled(BackgroundJob j) {
         assert(!completed);
         
-        WorkSniffer sniffer = (WorkSniffer) j;
+        ImportList source = ((ImportListJob) j).source;
         
         log_status("on_sniffer_cancelled");
         
-        report_failures(sniffer);
+        report_failures(source.failures);
         report_completed("work sniffer cancelled");
         
         if (throbber_id > 0) {
@@ -1079,17 +1078,12 @@ public class BatchImport : Object {
         return (count >= 1 && count <= 64) ? count : default_count;
     }
     
-    private void start_import(Gee.List<FileToPrepare> files) {
+    private void start_import(Gee.List<ImportRequest> requests) {
         // every file is made by its job when its turn comes, on the thread that orders the files: a camera
         // gives its files one at a time, and a file that is there is given as it is
         Gee.ArrayList<ImportItem> items = new Gee.ArrayList<ImportItem>();
-        foreach (FileToPrepare file_to_prepare in files) {
-            ImportRequest request = new ImportRequest(file_to_prepare.job, file_to_prepare.file,
-                (file_to_prepare.associated != null) ? file_to_prepare.associated.file : null,
-                (file_to_prepare.associated != null) ? file_to_prepare.associated.job : null,
-                file_to_prepare.copy_to_library);
+        foreach (ImportRequest request in requests)
             items.add(new ImportItem.lazy(request.prepare, request));
-        }
         
         file_imports_to_perform = items.size;
         
@@ -1551,242 +1545,6 @@ public class DuplicatedFile : Object {
     }
 }
 
-//
-// The order of the background jobs is important, both for how feedback is presented to the user
-// and to protect certain subsystems which don't work well in a multithreaded situation (i.e.
-// gPhoto).
-//
-// 1. WorkSniffer builds a list of all the work to do.  If the BatchImportJob is a file, there's
-// not much more to do.  If it represents a directory, the directory is traversed, with more work
-// generated for each file.  Very little processing is done here on each file, however, and the
-// BatchImportJob.prepare is only called when a directory.
-//
-// 2. PrepareFilesJob walks the list WorkSniffer generated, preparing each file and examining it
-// for any obvious problems.  This in turn generates a list of prepared files (i.e. downloaded from
-// camera).
-//
-// 3. Each file ready for importing is a separate background job.  It is responsible for copying
-// the file (if required), examining it, and generating a pixbuf for preview and thumbnails.
-//
-
-private abstract class BackgroundImportJob : BackgroundJob {
-    public ImportResult abort_flag = ImportResult.SUCCESS;
-    public Gee.List<BatchImportResult> failed = new Gee.ArrayList<BatchImportResult>();
-    
-    protected BackgroundImportJob(BatchImport owner, CompletionCallback callback,
-        Cancellable cancellable, CancellationCallback? cancellation) {
-        base (owner, callback, cancellable, cancellation);
-    }
-    
-    // Subclasses should call this every iteration, and if the result is not SUCCESS, consider the
-    // operation (and therefore all after) aborted
-    protected ImportResult abort_check() {
-        if (abort_flag == ImportResult.SUCCESS && is_cancelled())
-            abort_flag = ImportResult.USER_ABORT;
-        
-        return abort_flag;
-    }
-    
-    protected void abort(ImportResult result) {
-        // only update the abort flag if not already set
-        if (abort_flag == ImportResult.SUCCESS)
-            abort_flag = result;
-    }
-    
-    protected void report_failure(BatchImportJob job, File? file, string src_identifier, 
-        string dest_identifier, ImportResult result) {
-        assert(result != ImportResult.SUCCESS);
-        
-        // if fatal but the flag is not set, set it now
-        if (result.is_abort())
-            abort(result);
-        else
-            warning("Import failure %s: %s", src_identifier, result.to_string());
-        
-        lock (failed) {
-            failed.add(new BatchImportResult(job, file, src_identifier, dest_identifier, null,
-                result));
-        }
-    }
-    
-    protected void report_error(BatchImportJob job, File? file, string src_identifier, 
-        string dest_identifier, Error err, ImportResult default_result) {
-        ImportResult result = ImportResult.convert_error(err, default_result);
-        
-        warning("Import error %s: %s (%s)", src_identifier, err.message, result.to_string());
-        
-        if (result.is_abort())
-            abort(result);
-        
-        lock (failed) {
-            failed.add(new BatchImportResult.from_error(job, file, src_identifier, dest_identifier,
-                err, default_result));
-        }
-    }
-}
-
-private class FileToPrepare {
-    public BatchImportJob job;
-    public File? file;
-    public bool copy_to_library;
-    public FileToPrepare? associated = null;
-    
-    public FileToPrepare(BatchImportJob job, File? file = null, bool copy_to_library = true) {
-        this.job = job;
-        this.file = file;
-        this.copy_to_library = copy_to_library;
-    }
-
-    public void set_associated(FileToPrepare? a) {
-        associated = a;
-    }
-    
-    public string get_parent_path() {
-        return file != null ? file.get_parent().get_path() : job.get_path();
-    }
-    
-    public string get_path() {
-        return file != null ? file.get_path() : (File.new_for_path(job.get_path()).get_child(
-            job.get_basename())).get_path();
-    }
-    
-    public string get_basename() {
-        return file != null ? file.get_basename() : job.get_basename();
-    }
-    
-    public bool is_directory() {
-        return file != null ? (file.query_file_type(FileQueryInfoFlags.NONE) == FileType.DIRECTORY) :
-            job.is_directory();
-    }
-}
-
-private class WorkSniffer : BackgroundImportJob {
-    public Gee.List<FileToPrepare> files_to_prepare = new Gee.ArrayList<FileToPrepare>();
-    public uint64 total_bytes = 0;
-    
-    private Gee.Iterable<BatchImportJob> jobs;
-    private Gee.HashSet<File>? skipset;
-    
-    public WorkSniffer(BatchImport owner, Gee.Iterable<BatchImportJob> jobs, CompletionCallback callback, 
-        Cancellable cancellable, CancellationCallback cancellation, Gee.HashSet<File>? skipset = null) {
-        base (owner, callback, cancellable, cancellation);
-        
-        this.jobs = jobs;
-        this.skipset = skipset;
-    }
-    
-    public override void execute() {
-        // walk the list of jobs accumulating work for the background jobs; if submitted job
-        // is a directory, recurse into the directory picking up files to import (also creating
-        // work for the background jobs)
-        foreach (BatchImportJob job in jobs) {
-            ImportResult result = abort_check();
-            if (result != ImportResult.SUCCESS) {
-                report_failure(job, null, job.get_source_identifier(), job.get_dest_identifier(),
-                    result);
-                
-                continue;
-            }
-            
-            try {
-                sniff_job(job);
-            } catch (Error err) {
-                report_error(job, null, job.get_source_identifier(), job.get_dest_identifier(), err, 
-                    ImportResult.FILE_ERROR);
-            }
-            
-            if (is_cancelled())
-                break;
-        }
-        
-        // Time to handle RAW+JPEG pairs: a pair is imported as the RAW file, with the JPEG as its association
-        Gee.List<FileToPrepare> candidates = new Gee.ArrayList<FileToPrepare>();
-        Gee.List<string> paths = new Gee.ArrayList<string>();
-        foreach (FileToPrepare ftp in files_to_prepare) {
-            if (!ftp.is_directory()) {
-                candidates.add(ftp);
-                paths.add(ftp.get_path());
-            }
-        }
-        
-        Gee.Map<int, int> pairs = RawJpegPairing.find_pairs(paths,
-            (extension) => { return RawFileFormatProperties.get_instance().is_recognized_extension(extension); },
-            (extension) => { return JfifFileFormatProperties.get_instance().is_recognized_extension(extension); },
-            compare_paths);
-        foreach (Gee.Map.Entry<int, int> pair in pairs.entries) {
-            FileToPrepare associated_file = candidates.get(pair.value);
-            files_to_prepare.remove(associated_file);
-            candidates.get(pair.key).set_associated(associated_file);
-        }
-    }
-    
-    // The order the files of an import are paired in: their paths as the locale sorts them (a path that is not
-    // UTF-8 as it is escaped)
-    private static int compare_paths(string a, string b) {
-        return utf8_cs_compare(get_sort_key(a), get_sort_key(b));
-    }
-    
-    private static string get_sort_key(string path) {
-        return path.validate() ? path : Uri.escape_string(path, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-    }
-    
-    private void sniff_job(BatchImportJob job) throws Error {
-        uint64 size;
-        File file_or_dir;
-        bool determined_size = job.determine_file_size(out size, out file_or_dir);
-        if (determined_size)
-            total_bytes += size;
-        
-        if (job.is_directory()) {
-            // safe to call job.prepare without it invoking extra I/O; this is merely a directory
-            // to search
-            File dir;
-            bool copy_to_library;
-            if (!job.prepare(out dir, out copy_to_library)) {
-                report_failure(job, null, job.get_source_identifier(), job.get_dest_identifier(),
-                     ImportResult.FILE_ERROR);
-                
-                return;
-            }
-            assert(query_is_directory(dir));
-            
-            try {
-                search_dir(job, dir, copy_to_library, job.recurse());
-            } catch (Error err) {
-                report_error(job, dir, job.get_source_identifier(), dir.get_path(), err,    
-                    ImportResult.FILE_ERROR);
-            }
-        } else {
-            // if did not get the file size, do so now
-            if (!determined_size)
-                total_bytes += query_total_file_size(file_or_dir, get_cancellable());
-            
-            // job is a direct file, so no need to search, prepare it directly
-            if ((file_or_dir != null) && skipset != null && skipset.contains(file_or_dir))
-                return;  /* do a short-circuit return and don't enqueue if this file is to be
-                            skipped */
-            
-            files_to_prepare.add(new FileToPrepare(job));
-        }
-    }
-    
-    public void search_dir(BatchImportJob job, File dir, bool copy_to_library, bool recurse) throws Error {
-        FolderWalk.walk(dir, recurse,
-            (file) => {
-                return (Photo.is_file_image(file) && PhotoFileFormat.is_file_supported(file))
-                    || VideoReader.is_supported_video_file(file);
-            },
-            (file, size) => {
-                total_bytes += size;
-                files_to_prepare.add(new FileToPrepare(job, file, copy_to_library));
-            },
-            (folder, err) => {
-                report_error(job, folder, folder.get_path(), folder.get_path(), err, ImportResult.FILE_ERROR);
-            },
-            skipset, get_cancellable());
-    }
-}
-
 private class CompletedImportObject {
     public Thumbnails? thumbnails;
     public BatchImportResult batch_result;
@@ -1826,7 +1584,7 @@ private class CompletedImportObject {
     }
 }
 
-private class ThumbnailWriterJob : BackgroundImportJob {
+private class ThumbnailWriterJob : BackgroundJob {
     public CompletedImportObject completed_import_source;
     
     public ThumbnailWriterJob(BatchImport owner, CompletedImportObject completed_import_source,

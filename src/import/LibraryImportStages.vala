@@ -180,6 +180,12 @@ public class ImportRequest : Object {
         return file.get_path();
     }
     
+    // The path of the file, also while the job has not made it: where the job says it is
+    public string get_path() {
+        return (file != null) ? file.get_path()
+            : File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path();
+    }
+    
     // never copy a file that is in the library directory already
     public bool is_copied() {
         return copy_to_library && !file.has_prefix(AppDirs.get_import_dir());
