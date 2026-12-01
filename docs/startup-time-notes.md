@@ -32,3 +32,9 @@ What it is: seconds from the start of the process to the start of the benchmark 
 
 1. Profile the start-up window at 1,000,000 photos and list the items by inclusive time; look first at the folders branch (one tree entry per folder, rebuilt on each change of the collection) and at how the views are filled (one `add_many` or per photo).
 2. Re-measure after PR 66 on upstream alone (`up-sb` against `up-base50284cf0`, sizes 100,000 and 500,000), since the user-visible gain of PR 66 is probably the start-up and not the import.
+
+## Ideas, not justified by a profile yet (2026-12-01)
+
+- **Lazy loading by date partition.** Start-up is about 18 microseconds per photo because every photo becomes an object in every collection and view. Loading the newest years first and the older ones when the user scrolls to them or searches could take the start-up of a large library from seconds to almost nothing. Tags, events, search, counts and the sidebar all assume that every photo is in memory, so this is a deep change; decide it after the profile of the start-up window shows which share is rows, objects, views and pages.
+- **Partitioning in SQLite** (a table per year or `ATTACH`ed files): no native support; every query, id and relation of Shotwell assumes one `PhotoTable`. The database is 6% to 9% of the main thread of an import at 1,000,000 photos, of which the key compares are about 2%, so it would recover a few percent of the import. Not worth it for the import; for start-up the reads are better served by lazy loading than by the layout of the file.
+- **Context for the import curve:** the seeded test uses 27 KB files, where the main thread is the limit (1,550 files/s at 1,000,000 photos). Real photos are limited earlier by the decode (about 600 files/s for JPEGs, about 130 for RAW), so a user at that library size sees the start-up and the responsiveness of the window, not the import rate. The size of real libraries is not measured here.
