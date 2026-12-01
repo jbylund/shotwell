@@ -1267,6 +1267,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         public PhotoMetadata? metadata;
         public string[] alterations;
         public bool metadata_only = false;
+        // the thumbnails of the file as it is now, when they were made with the file (see prepare_for_reimport_master())
+        public EncodedThumbnail[]? thumbnails = null;
         
         public ReimportMasterStateImpl(PhotoRow row, PhotoMetadata? metadata, string[] alterations) {
             this.row = row;
@@ -1327,7 +1329,11 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         
         // what the file is now: the same facts as the import has of a file, from one read
         DetectedPhotoInformation? detected;
-        PhotoAnalysis? analysis = PhotoAnalyzer.identify_for_reimport(file, out detected);
+        // A JPEG that is shown as it is (no editable) has the thumbnails of its bytes: they are made now, from the
+        // read of the file, in place of by the regeneration that a reimport schedules and that reads it again
+        bool with_thumbnails = get_master_file_format() == PhotoFileFormat.JFIF && get_editable_id().is_invalid()
+            && get_preferred_thumbnail_format() == PhotoFileFormat.JFIF;
+        PhotoAnalysis? analysis = PhotoAnalyzer.identify_for_reimport(file, out detected, with_thumbnails);
         if (analysis == null)
             return false;
         
@@ -1395,12 +1401,24 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             updated_row.rating = detected.metadata.get_rating();
         }
         
-        reimport_state = new ReimportMasterStateImpl(updated_row, metadata, list);
+        ReimportMasterStateImpl state = new ReimportMasterStateImpl(updated_row, metadata, list);
+        if (with_thumbnails && detected.file_format == PhotoFileFormat.JFIF)
+            state.thumbnails = analysis.thumbnails;
+        reimport_state = state;
         
         return true;
     }
     
     protected abstract void apply_user_metadata_for_reimport(PhotoMetadata metadata);
+    
+    // A photo that keeps thumbnails of its own says here that it is given the thumbnails of a reimported file: it
+    // makes none by itself when it is altered (begin) and writes these when it has been (end). False if it does not.
+    protected virtual bool begin_reimported_thumbnails() {
+        return false;
+    }
+    
+    protected virtual void end_reimported_thumbnails(EncodedThumbnail[] thumbnails) {
+    }
     
     // This method is not thread-safe and should be called in the main thread.
     public void finish_reimport_master(ReimportMasterState state) throws DatabaseError {
@@ -1427,8 +1445,12 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
                 reimport_state.alterations += "image:baseline";
         }
         
+        bool has_thumbnails = reimport_state.thumbnails != null && !reimport_state.metadata_only
+            && begin_reimported_thumbnails();
         if (reimport_state.alterations.length > 0)
             notify_altered(new Alteration.from_array(reimport_state.alterations));
+        if (has_thumbnails)
+            end_reimported_thumbnails(reimport_state.thumbnails);
         
         notify_master_reimported(reimport_state.metadata);
         
@@ -5244,6 +5266,27 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     public void clear_import_keywords() {
         import_keywords = null;
         import_hierarchical_keywords = null;
+    }
+    
+    protected override bool begin_reimported_thumbnails() {
+        block_thumbnail_generation = true;
+        
+        return true;
+    }
+    
+    protected override void end_reimported_thumbnails(EncodedThumbnail[] thumbnails) {
+        block_thumbnail_generation = false;
+        try {
+            ThumbnailCache.import_encoded(this, thumbnails, true);
+        } catch (Error err) {
+            warning("Unable to write the thumbnails of the reimported %s: %s", to_string(), err.message);
+            
+            thumbnail_scheduler.at_priority_idle(Priority.LOW);
+            
+            return;
+        }
+        
+        notify_thumbnail_altered();
     }
     
     public override void notify_altered(Alteration alteration) {

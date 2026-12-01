@@ -252,12 +252,17 @@ public class PhotoAnalyzer {
     // Reads the file at `path` once and says what it is now, for a photo of the library whose file has changed
     // (PhotoMonitor): the same facts as the import has of a file. Null, with a warning, if it is no longer a photo
     // that can be imported. Reads at most MAX_REIMPORT_BYTES of files at a time, and throws if the file cannot be read.
+    // With `with_jpeg_thumbnails`, the thumbnails of a JPEG are made from the same bytes (analysis.thumbnails), so that
+    // the file is not read again for them.
     //
     // NOTE: This method is thread-safe.
-    public static PhotoAnalysis? identify_for_reimport(File file, out DetectedPhotoInformation? detected) throws Error {
+    public static PhotoAnalysis? identify_for_reimport(File file, out DetectedPhotoInformation? detected,
+        bool with_jpeg_thumbnails = false) throws Error {
         detected = null;
         FileFacts facts = BufferedFileReader.read(0, file.get_path(), false, reimport_budget);
-        PhotoAnalysis analysis = identify(facts, ImportID(), false, out detected);
+        PhotoAnalysis analysis = identify(facts, ImportID(), with_jpeg_thumbnails, out detected);
+        if (analysis.result == ImportResult.SUCCESS && with_jpeg_thumbnails && detected.file_format == PhotoFileFormat.JFIF)
+            make_thumbnails_of_file(analysis, facts, detected, true);
         facts.release();
         if (analysis.result != ImportResult.SUCCESS) {
             warning("Not re-importing %s: %s", file.get_path(), analysis.result.to_string());
@@ -285,28 +290,39 @@ public class PhotoAnalyzer {
         if (analysis.result != ImportResult.SUCCESS)
             return analysis;
         
-        PhotoFileFormat format = detected.file_format;
-        
-        if (camera_jpeg != null && format == PhotoFileFormat.RAW)
+        if (camera_jpeg != null && detected.file_format == PhotoFileFormat.RAW)
             add_camera_jpeg(analysis, camera_jpeg, shows_camera_jpeg);
         
-        if (analysis.thumbnails == null && analysis.pixbuf_thumbnails == null) {
-            if (format == PhotoFileFormat.JFIF)
-                make_jpeg_thumbnails(analysis, facts, detected);
-            else if (format == PhotoFileFormat.RAW)
-                make_raw_thumbnails(analysis, facts);
-            else
-                make_thumbnails(analysis, new DecodedPictureReader(facts.path, format, detected.decoded), format);
-        }
+        if (analysis.thumbnails == null && analysis.pixbuf_thumbnails == null)
+            make_thumbnails_of_file(analysis, facts, detected);
         
         return analysis;
     }
     
+    // The thumbnails of the photo of `facts`, by the way that suits its format.
+    // `regenerated`: of a photo that exists already, whose thumbnails LibraryPhoto.generate_thumbnails() makes from the
+    // image as it is shown, by thumbnail_sizes_of_image(), and not as the import does.
+    private static void make_thumbnails_of_file(PhotoAnalysis analysis, FileFacts facts, DetectedPhotoInformation detected,
+        bool regenerated = false) {
+        PhotoFileFormat format = detected.file_format;
+        if (format == PhotoFileFormat.JFIF)
+            make_jpeg_thumbnails(analysis, facts, detected, regenerated);
+        else if (format == PhotoFileFormat.RAW)
+            make_raw_thumbnails(analysis, facts);
+        else
+            make_thumbnails(analysis, new DecodedPictureReader(facts.path, format, detected.decoded), format);
+    }
+    
     // The thumbnails of a JPEG: at the DCT scale of the first one, or, for a picture that is smaller than its
     // thumbnails (they are scaled up) or that libjpeg cannot make RGB of, decoded whole.
-    private static void make_jpeg_thumbnails(PhotoAnalysis analysis, FileFacts facts, DetectedPhotoInformation detected) {
+    private static void make_jpeg_thumbnails(PhotoAnalysis analysis, FileFacts facts, DetectedPhotoInformation detected,
+        bool regenerated) {
         try {
-            JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) analysis.row.orientation);
+            JpegAnalysis jpeg;
+            if (regenerated)
+                jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes_of_image, (int) analysis.row.orientation);
+            else
+                jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) analysis.row.orientation);
             analysis.thumbnails = jpeg.thumbnails;
             
             return;
