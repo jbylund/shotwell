@@ -144,8 +144,8 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         assert(cmp != null);
         
         int min = 0;
-        int max = list.size;
-        for (;;) {
+        int max = list.size - 1;
+        while (min <= max) {
             int mid = min + ((max - min) / 2);
             G item = list.get(mid);
             
@@ -156,12 +156,9 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
             if (compare == 0)
                 return mid;
             else if (compare > 0)
-                max =  mid - 1;
+                max = mid - 1;
             else
                 min = mid + 1;
-            
-            if (min > max)
-                break;
         }
         
         return -1;
