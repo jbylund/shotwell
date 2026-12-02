@@ -274,3 +274,37 @@ Build `composite-v2h` (`joe/composite-v2` with TieredList and the type registrat
 ## The second pass (2026-12-02, `startup-2-notes.md` on `joe/startup2/main`)
 
 The goal of `startup-goal-2.md`, carried out. Corrections to the sections above, measured there: `import_start_s` is the time at which the window is presented (the benchmark's import starts right after `present()`), and the first frame follows 0.1 s later, so "the window is shown at about 7.0 s" is wrong and the work after the window is not in `import_start_s`; the basic properties of the page are computed before the window, not after it; the photo fields hash of the fingerprint read freed memory and was different in every run (fixed; new baseline values in the notes). Kept: the collections and the folders branch no longer connect handlers to every photo (-10% at 100,000 photos, -11% at 500,000, -4% at 1,000,000 on a disturbed machine; -0.9 GB of peak RSS at 1,000,000). The floor of the rows and objects in C: 0.6 to 0.8 s for 1,000,000 photos.
+
+## What a redesign would give: skip experiments, and the profile of what is left (2026-12-02, evening)
+
+To size the decisions about what start-up builds by wall time, not by profile shares, three throw-away builds on top of `s2-all` (the composite with the two kept changes of the second pass) each leave one part out. They are local branches `joe/startup2/x-*` (commits marked EXPERIMENT, not pushed: each breaks the part it leaves out). 1,000,000 photos, `cv2t-1000000`, monitor on, 4 interleaved rounds, no fingerprint (it differs by design), every run completed its one-file import. Raw lines: `import-measurements/startup2-2026-12-02/skip-experiments-lines.txt`, `all-three-cuts-lines.txt`.
+
+| Build | What it leaves out | Median | Against `s2-all` | Peak RSS |
+|---|---|---:|---:|---:|
+| `s2-all` | | 8.31 to 8.58 s | | 3,530 MB |
+| `x-page` | the library page's view (`Library.MainPage` does not call `monitor_source_collection`): the upper bound of a virtual page | 5.67 to 5.87 s | **-2.7 s (-32%)** | 2,945 MB |
+| `x-evbranch` | the events' sidebar rows at start-up (`Events.Branch` does not add the events): the upper bound of rows built when a year or month is opened | 7.86 s | -0.7 s (-8%) | 3,449 MB |
+| `x-events` | the views of each event: a sorted list of its media for the count, the times and the primary source; the empty `ViewCollection`s are still made | 8.44 s | -0.14 s (-2%) | 3,354 MB |
+| `x-all3` | the three together | **4.27 s** | **-4.0 s (-49%)** | 2,691 MB |
+
+The ranges are the medians of the two sessions (the first with all three experiments, the second with `s2-all`, `x-page` and `x-all3`). The host was busy for most of the first session; the second had three of four runs of every build below the cutoff. **The library page is a third of start-up at 1,000,000 photos.** The two cuts of the events give 1.4 s together on top of the page's, more than the 0.85 s they give one at a time (why is not looked at; a guess: a smaller working set, fewer cache misses in what remains). These are upper bounds: a virtual page and rows built on demand cost something of their own, so **4.5 to 5 s at 1,000,000 photos is a realistic target for the two redesigns that matter (the library page and the events' rows)**, against 8.3 to 9.0 s now. A lighter per-event structure alone is not worth a redesign.
+
+**Profile of `x-all3`** (one run, `PERF_STARTUP=1 PERF_MODE=fp`, read with `shotwell-bench:p8dbg2`, cut at `library_window_present`: `import_start_s` 4.82 s, 2,246 samples; `profile-x-all3-kids.txt`, `profile-x-all3-inclusive.txt`). What is left is almost all the loading of the photos and the events:
+
+| Part | Seconds | What it is |
+|---|---:|---|
+| `Library.Photo.init` | 3.14 | 65% of what is left |
+| of it: the rows (`PhotoTable.get_all`) | 1.14 | `sqlite3_step` 0.38, string copies 0.17; the floor in C is 0.60 (`rowfloor.c`) |
+| of it: `import_rolls` | 0.44 | `TreeMultiMap`: one `TreeSet` of 1,000,000 photos, because the seed has one import id |
+| of it: the id map | 0.26 | `DatabaseSourceCollection.notify_items_added`: `has_key` and then `set`, two lookups per photo, and the resizes |
+| of it: the search keywords | 0.26 | `MediaSource.update_indexable_keywords` for every photo (`prepare_indexable_strings` 0.15) |
+| of it: the photo objects | 0.25 | `Photo` construction; a file-format reader per photo 0.06 |
+| of it: the sorted set and membership | 0.21 | |
+| Events | 1.04 | the experiment's sort of each event's media with a `DateTime` comparator 0.24, `EventSourceCollection.init` (a view of all the events) 0.19, the media lookups 0.16, 33,325 empty `ViewCollection`s 0.15 |
+| Folders branch | 0.25 | a path lookup per photo |
+| GTK window | 0.25 | |
+| `MetadataWriter.init` | 0.19 | `force_rescan` |
+| `db_verify_database` | 0.13 | `photo_table_clean_comments`, a `LIKE` scan of `PhotoTable` at every start-up |
+| off the CPU | 0.21 | one wait at 2.75 s, probably the join of a thread that fills a map |
+
+**What it says** (read from the profile; nothing of it tried): after the two redesigns the next chunk is the photo pipeline, about 3.1 s against a floor of about 0.8 s for the rows and the objects with two maps in C. Candidates that do not change what is built: `import_rolls` as a hash map of lists (0.44 s in the seed, less in a library with many imports), one lookup instead of two in the id map with the map sized first (about 0.1 to 0.15 s), the rows nearer their floor (0.3 to 0.5 s); and one that changes when something is done: the search keywords when they are first searched (0.26 s). Smaller fixed costs: the `LIKE` scan of the comments at every start-up (0.13 s) and the rescan of `MetadataWriter` (0.19 s). With the two redesigns and those, 1,000,000 photos could start in about 3 s (an estimate from this profile, not measured); beyond that, the rows and objects are near their floor, and what is left is reading them on other threads or not loading every photo.
