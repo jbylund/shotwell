@@ -1,0 +1,16 @@
+STARTUP build=s2-all snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=9.68 copy_s=5.8 process_s=12.5 round=1 host=313
+STARTUP build=x-page snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=5.85 copy_s=5.6 process_s=8.5 round=1 host=82
+STARTUP build=x-events snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.38 copy_s=5.7 process_s=10.9 round=1 host=77
+STARTUP build=x-evbranch snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=7.76 copy_s=5.6 process_s=10.5 round=1 host=156
+STARTUP build=x-page snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=5.77 copy_s=5.4 process_s=8.5 round=2 host=128
+STARTUP build=x-events snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.50 copy_s=5.4 process_s=11.1 round=2 host=130
+STARTUP build=x-evbranch snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=7.95 copy_s=5.5 process_s=10.9 round=2 host=310
+STARTUP build=s2-all snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.40 copy_s=5.4 process_s=11.1 round=2 host=173
+STARTUP build=x-events snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.06 copy_s=5.4 process_s=10.7 round=3 host=138
+STARTUP build=x-evbranch snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.11 copy_s=5.4 process_s=10.5 round=3 host=747
+STARTUP build=s2-all snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.76 copy_s=5.6 process_s=11.4 round=3 host=547
+STARTUP build=x-page snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=5.89 copy_s=5.9 process_s=8.6 round=3 host=143
+STARTUP build=x-evbranch snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=7.73 copy_s=5.3 process_s=10.5 round=4 host=108
+STARTUP build=s2-all snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.35 copy_s=5.3 process_s=11.1 round=4 host=636
+STARTUP build=x-page snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=6.35 copy_s=5.4 process_s=9.0 round=4 host=256
+STARTUP build=x-events snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.75 copy_s=5.9 process_s=11.5 round=4 host=331

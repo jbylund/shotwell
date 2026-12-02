@@ -179,3 +179,20 @@ The raw STARTUP lines of every session, disturbed ones included, are in `docs/im
 - The sorted list and the TieredList were read, not changed (not this pass's files). No file of the import was changed; `Photo.vala` and `MediaDataRepresentation.vala` were changed only in the notifications of their collections (work package 2 needs them, as the goal says).
 - A profile of `s2-props` to confirm why `foreach` gains nothing.
 - More rounds on a quiet machine: the decisions above that rest on 1 to 3 undisturbed runs say so.
+
+## What three redesigns would give: skip experiments (2026-12-02, evening)
+
+To size the owner's decisions by wall time rather than by profile shares, three throw-away builds on top of `s2-all` each leave out one part of start-up (local branches `joe/startup2/x-*`, commits marked EXPERIMENT, not pushed: each breaks the part it leaves out). 1,000,000 photos, 4 interleaved rounds, no fingerprint (it differs by design), every run completed its one-file import. The host was busy for most of the session and all four runs of `s2-all` were above the cutoff of 150, so the table uses every run (`skip-experiments-lines.txt`); the runs of each build were made under the same mix of conditions.
+
+| Build | What it leaves out | Median | Against `s2-all` | Runs | Peak RSS |
+|---|---|---:|---:|---|---:|
+| `s2-all` | | 8.58 s | | 9.68 8.40 8.76 8.35 | 3,531 MB |
+| `x-page` | the library page's view (no `monitor_source_collection` in `Library.MainPage`): the upper bound of a virtual page | 5.87 s | **-2.7 s (-32%)** | 5.85 5.77 5.89 6.35 | 2,942 MB |
+| `x-evbranch` | the events' sidebar rows at start-up (no `add_event` loop in `Events.Branch`): the upper bound of rows built when a year or month is opened | 7.86 s | -0.7 s (-8%) | 7.76 7.95 8.11 7.73 | 3,449 MB |
+| `x-events` | the views of each event: a sorted list of its media for the count, the times and the primary source; the 33,325 empty `ViewCollection`s are still made | 8.44 s | -0.14 s (-2%) | 8.38 8.50 8.06 8.75 | 3,354 MB |
+
+Against the undisturbed runs of `s2-all` of the last session (8.62 to 9.10 s), `x-page` is 2.8 to 3.2 s less. What it says:
+
+1. **The library page is a third of start-up at 1,000,000 photos** (about 3 s). A virtual page keeps a cost of its own (the order of the photos, the thumbnails on screen), so its gain is somewhat below that, but it is the largest by far.
+2. **The events' sidebar rows are worth more than their profile share** (0.7 s against 0.29 s for the events branch in the profile; the rows' share of the tree graft and the formatting of the names are in it).
+3. **A lighter per-event structure alone is not worth a redesign**: 0.14 s measured, perhaps 0.3 to 0.5 s with the empty collections and the `DateTime` comparisons of the sort removed as well.
