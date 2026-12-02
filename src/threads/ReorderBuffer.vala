@@ -50,6 +50,25 @@ public class ReorderBuffer<G> {
         this.window = window;
     }
 
+    // Blocks while `sequence` is `room` or more ahead of the next number to be taken. For the thread that
+    // hands out the numbers, in order: then at most `room` numbers are out at a time, and put() can be used
+    // without a window, by threads that finish in any order.
+    public void wait_for_room(int64 sequence, int64 room) throws Error {
+        assert(room > 0);
+        
+        mutex.lock();
+        while (!failed && sequence >= next + room)
+            advanced.wait(mutex);
+        
+        if (failed) {
+            Error error = make_error();
+            mutex.unlock();
+            
+            throw error;
+        }
+        mutex.unlock();
+    }
+
     // Blocks while the number is `window` or more ahead of the next one to be taken.
     public void put(int64 sequence, G item) throws Error {
         place(sequence, new Slot<G>(item, false));

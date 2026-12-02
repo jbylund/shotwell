@@ -94,6 +94,8 @@ public class ImportPipeline<A> : Object {
     private BoundedQueue<ImportItem> read_queue;
     private BoundedQueue<LoadedFile> work_queue;
     private ReorderBuffer<ImportOutcome<A>> results;
+    // the most files that are out at a time, from the dispatcher to the outcomes not yet taken
+    private int64 window;
     private Cancellable cancellable;
     
     private Thread<bool> dispatcher;
@@ -122,8 +124,11 @@ public class ImportPipeline<A> : Object {
         // created here and not in a field initializer: the type of A is not known before
         read_queue = new BoundedQueue<ImportItem>(read_thread_count * 2);
         work_queue = new BoundedQueue<LoadedFile>(work_thread_count * 2);
-        // the outcomes that wait for an earlier file are at most those of the files that are being worked on
-        results = new ReorderBuffer<ImportOutcome<A>>(4 * (read_thread_count + work_thread_count) + 16);
+        // The dispatcher hands out a file only while it is less than `window` after the next outcome to be
+        // taken. The window is not in the reorder buffer: its put() would wait in a worker, and the readers
+        // finish files out of order, so the next file could be behind the workers that wait for it.
+        window = 4 * (read_thread_count + work_thread_count) + 16;
+        results = new ReorderBuffer<ImportOutcome<A>>();
         
         readers_running = read_thread_count;
         readers = new Thread<bool>[read_thread_count];
@@ -170,6 +175,7 @@ public class ImportPipeline<A> : Object {
         try {
             foreach (ImportItem item in items) {
                 item.sequence = count++;
+                results.wait_for_room(item.sequence, window);
                 
                 if (item.prepare != null) {
                     try {

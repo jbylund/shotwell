@@ -221,6 +221,22 @@ void an_empty_import_ends() throws Error {
     assert(outcomes.size == 0);
 }
 
+// A first file that takes long to read, and many small ones after it: the readers finish them out of order. The
+// small files must not fill the room of the outcomes so that the first one cannot get to a worker.
+void a_slow_first_file_does_not_stop_the_others() throws Error {
+    var items = new Gee.ArrayList<ImportItem>();
+    string big = Path.build_filename(temp_dir, "ok-big");
+    FileUtils.set_data(big, new uint8[96 * 1024 * 1024]);
+    items.add(new ImportItem(big));
+    items.add_all(make_files(400, 0, 0));
+
+    var outcomes = run(items, new FakeStages(), 3, 1, 1024 * 1024 * 1024);
+    assert(outcomes.size == 401);
+    for (int i = 0; i < 401; i++)
+        assert(outcomes[i].item == items[i] && outcomes[i].is_success());
+    FileUtils.remove(big);
+}
+
 void main(string[] args) {
     Test.init(ref args);
     try {
@@ -237,6 +253,7 @@ void main(string[] args) {
     Test.add_func("/import-pipeline/budget", () => { try { keeps_to_the_budget(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/cancel", () => { try { cancelling_leaves_an_outcome_for_every_file_and_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/empty", () => { try { an_empty_import_ends(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/slow-first-file", () => { try { a_slow_first_file_does_not_stop_the_others(); } catch (Error err) { error("%s", err.message); } });
     int result = Test.run();
 
     try {
