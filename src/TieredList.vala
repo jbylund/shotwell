@@ -57,8 +57,6 @@ public class TieredList<G> : Gee.AbstractList<G> {
     private int node_bits;
     private Node<G> root;
     private int count = 0;
-    // for turning an item into an owned raw pointer and back
-    private G[] scratch = new G[1];
     private Gee.EqualDataFunc<G> equal_func;
     
     public TieredList(owned Gee.EqualDataFunc<G>? equal_func = null) {
@@ -138,20 +136,16 @@ public class TieredList<G> : Gee.AbstractList<G> {
         return (void **) &array[0];
     }
 
+    // An item as an owned pointer: the reference (or copy) that a slot holds
     private void *acquire(G? item) {
-        scratch[0] = item;
-        void *pointer = raw(scratch)[0];
-        raw(scratch)[0] = null;
+        G copy = item;
 
-        return pointer;
+        return (void *) (owned) copy;
     }
 
+    // An owned pointer back as an item, whose reference goes to the caller
     private G release(void *pointer) {
-        raw(scratch)[0] = pointer;
-        G item = scratch[0];
-        scratch[0] = null;
-
-        return item;
+        return (G) (owned) pointer;
     }
 
     // Moves length slots of a leaf of size slots from logical position from to logical position
