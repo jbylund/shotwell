@@ -114,3 +114,35 @@ Same snapshots, monitor on, 3 runs each, medians of `import_start_s` in seconds.
 - **The seven commits give 28% to 30% of start-up on their own** (16.2 to 11.7 s, 38.0 to 26.6 s), which is nearly all of the composite's 32% to 34%; PR 60 (the batch insert) contributes nothing to start-up. They are the commits that sort the collections the library builds for its pages, so start-up pays for sorting 1,000,000 photos with a comparator. **Which of the seven it is has not been bisected**; the likely ones are the sort by integer key and by plain pointers, and the `DataSet` that is not sorted again.
 - **The effects add up roughly:** upstream 38.0 s, minus about 8 s from PR 66, minus about 11 s from the seven commits, is about 19 s, which is v2's 18.9 s. So v2's start-up gain is these two things (the sidebar and the sorting), not the import pipeline.
 - **For the channels** (the folders branch, the views, the objects), the baseline that matters is upstream with PR 66 and these seven commits: the sort is a cost that is already solved on a branch, and what is left on top of it is what the channels have to attack. That build has not been measured yet (`up-g1` + PR 66); it should be about 17 to 19 s at 1,000,000 photos.
+
+## The bisect of the seven commits, and the baseline for the channels (2026-12-02)
+
+Same method as above (snapshots made by upstream, monitor on, medians of 3 interleaved runs; raw lines in `import-measurements/startup-2026-12-02/bisect-and-channel-baseline-lines.txt`). Cells are `import_start_s` in seconds; groups are built on upstream master 50284cf0, branches `joe/tmp/startup-gA`, `-gB`, `-gC` (local).
+
+| Build | 500,000 photos | 1,000,000 photos | Open PRs holding it |
+|---|---:|---:|---|
+| Upstream | 16.2 | 38.0 | |
+| **A**: the `DataSet` is not sorted again when it is in order | 14.5 | 34.3 (-10%) | 44 |
+| **B**: A and the sorting chain (plain pointers, integer compare, integer key) | 12.8 | 30.1 (a further -12% on A) | 46, 47, 48 |
+| **C**: the collation key of the file name, and the search refresh | 14.9 | 34.8 (-8%) | 45, 43 |
+| All seven | 11.7 | 26.6 (-30%) | 43 to 48 |
+
+The three groups are roughly additive (3.7 + 4.2 + 3.2 = 11.1 s against 11.4 s for all seven) and none is dominant. The members of B (PRs 46, 47, 48) and of C (PRs 45, 43) were not measured one by one. A comment with the figure that applies is on each of the six PRs.
+
+**The baseline for the start-up work: upstream + PR 66 + the seven commits** (branch `joe/startup/base`, on the fork): **1.83 s at 100,000 photos, 9.25 s at 500,000 and 19.1 s at 1,000,000** (v2 with PR 66 is 1.82, 9.07 and 18.9 s, so the import pipeline of v2 adds only about 5% to start-up).
+
+## Where the rest of the window is (profile of the baseline at 1,000,000 photos, 2026-12-02)
+
+- **The main thread is on the CPU all the time.** Sampling `/proc/PID/task/*/stat` once a second (`PERF_STARTUP=1` does it; raw file `startup-2026-12-02/threads-up-g1sb-1000000.txt`): the main thread runs at 98% to 107% of a CPU in every second of the 19 s before the import (state `R` each time) and every other thread (24 of them) uses no CPU until the import starts. **Start-up is single threaded and CPU bound; 17 of the 18 processors are idle.** Nothing in it waits.
+- The profile of the main thread holds 63% of the possible samples (6,206 of 9,840 at 499 Hz); the rest are samples that `perf` lost with the DWARF stacks, not time spent waiting. Shares are of the samples there are.
+- **The unattributed 20% was libgee** (no debug symbols in the image). With `libgee-0.8-2-dbgsym` (image `shotwell-bench:p8dbg2`): libgee is 19.9% of the samples, of which `gee_hash_map_lookup_node` 3.8%, `gee_tree_map_real_has_key` 1.4%, `gee_tree_set_fix_up` and `gee_tree_set_add_to_node` 1.9%, `gee_hash_map_resize` 1.0%, `gee_hash_set_resize` 0.7%, `gee_hash_set_real_add` 0.7%, `gee_hash_map_real_set` 0.7%, iterators 2.5%; nearly all called from `data_collection_real_add_many` (the photos added to a collection) and `folders_branch_on_media_contents_altered`. By library, the leaf samples: glib 27.5%, libgee 21.5%, libc 16.8% (malloc and free), the application 11.0%, inlined code 9.7%, SQLite 5.4%, the kernel 3.1%, GTK 3.0% (`gtk_tree_store_get_path` 3.1% of all samples is in the sidebar).
+- Inclusive shares of the baseline (they nest): `data_collection_real_add_many` 22.1% (views of the collections: `view_collection_monitor_source_collection` 11.4%, `view_collection_filter_altered_items` 6.1%, `view_collection_add_sources` 5.2%); `folders_branch_on_media_contents_altered` 15.2% (`g_canonicalize_filename` 2.0% of all samples is in it); `library_photo_init` 10.0%; `event_construct` 5.2%; `g_hash_table_lookup` 5.3%; `library_window_construct` 4.3% and the first page 3.1%; the database read (`sqlite3`) 5.4% of the leaf samples.
+- Parallelism is **possible in principle** (17 idle processors, and the database read and the object construction do not need the main thread), but the owner's decision for this pass is that **the work done at start-up must not change**, only its cost; running the same work on more threads is allowed if the result is identical (check with the fingerprint) and GTK objects stay on the main thread.
+
+## The fingerprint: "the same work" can be checked (2026-12-02)
+
+Branch `joe/bench-fingerprint` (on the fork, on top of `joe/bench`): with `FINGERPRINT=1` the benchmark build prints, when the library is ready, the counts of photos, videos, events and tags, the number of sidebar rows and a hash of them (depth and name of each row, in tree order), and for the page that is open the size of its view and a hash of the order of its photos. Overlay it on a build with `build.sh --overlay joe/bench-fingerprint NAME REF`. **Check:** upstream master and upstream + PR 66 + the seven commits print the same fingerprint at 100,000 photos (10,373 sidebar rows, hash `4737d6f999842ae7`, view hash `ad3f7ea76f9f6d65`; 3,325 events), so those changes build the same thing, faster (2.89 s and 1.83 s). A change that makes start-up faster has to leave the fingerprint of its snapshot unchanged.
+
+## Deferred by the owner (2026-12-02)
+
+Lazy loading (building the folders tree rows, views or objects when they are needed), partitioning by date and any other change of **what** is built at start-up are not part of this pass; they stay in the ideas above.
