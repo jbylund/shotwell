@@ -4935,6 +4935,14 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
         return PhotoTable.get_instance().get_event_source_ids(event_id);
     }
 
+    public override EventMediaIndex create_event_media_index() {
+        int64[] event_ids;
+        int64[] ids;
+        PhotoTable.get_instance().get_event_ids_of_all(out event_ids, out ids);
+        
+        return new EventMediaIndex(this, (owned) event_ids, (owned) ids);
+    }
+
     public LibraryPhoto fetch(PhotoID photo_id) {
         return (LibraryPhoto) fetch_by_key(photo_id.id);
     }

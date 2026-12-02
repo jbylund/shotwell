@@ -93,6 +93,14 @@ public class VideoSourceCollection : MediaSourceCollection {
         return VideoTable.get_instance().get_event_source_ids(event_id);
     }
 
+    public override EventMediaIndex create_event_media_index() {
+        int64[] event_ids;
+        int64[] ids;
+        VideoTable.get_instance().get_event_ids_of_all(out event_ids, out ids);
+        
+        return new EventMediaIndex(this, (owned) event_ids, (owned) ids);
+    }
+
     public Video? get_state_by_file(File file, out State state) {
         Video? video = (Video?) fetch_by_master_file(file);
         if (video != null) {

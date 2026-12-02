@@ -809,6 +809,40 @@ public class PhotoTable : DatabaseTable {
         return count;
     }
     
+    // The ids of all the rows with the events they are in, ordered by event and then id, which is the
+    // order get_event_source_ids() returns the rows of one event in. One scan of the index on event_id.
+    public void get_event_ids_of_all(out int64[] event_ids, out int64[] ids) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT event_id, id FROM PhotoTable ORDER BY event_id, id", -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        event_ids = new int64[1024];
+        ids = new int64[1024];
+        int count = 0;
+        for (;;) {
+            res = stmt.step();
+            if (res == Sqlite.DONE) {
+                break;
+            } else if (res != Sqlite.ROW) {
+                fatal("get_event_ids_of_all", res);
+                
+                break;
+            }
+            
+            if (count == event_ids.length) {
+                event_ids.resize(count * 2);
+                ids.resize(count * 2);
+            }
+            
+            event_ids[count] = stmt.column_int64(0);
+            ids[count] = stmt.column_int64(1);
+            count++;
+        }
+        
+        event_ids.length = count;
+        ids.length = count;
+    }
+    
     public Gee.ArrayList<string> get_event_source_ids(EventID event_id) {
         Sqlite.Statement stmt;
         int res = db.prepare_v2("SELECT id FROM PhotoTable WHERE event_id = ?", -1, out stmt);
