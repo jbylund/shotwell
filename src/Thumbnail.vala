@@ -33,6 +33,7 @@ public class Thumbnail : MediaSourceItem {
     private const int HQ_IMPROVEMENT_MSEC = 100;
     
     private MediaSource media;
+    private string? filename_collation_key = null;
     private int scale;
     private Dimensions original_dim;
     private Dimensions dim;
@@ -127,6 +128,8 @@ public class Thumbnail : MediaSourceItem {
     }
 
     protected override void notify_altered(Alteration alteration) {
+        if (alteration.has_detail("backing", "master"))
+            filename_collation_key = null;
         if (exposure && alteration.has_detail("metadata", "name"))
             update_title();
         if (exposure && alteration.has_detail("metadata", "comment"))
@@ -157,12 +160,17 @@ public class Thumbnail : MediaSourceItem {
     }
     
     public static int64 exposure_time_ascending_comparator(void *a, void *b) {
-        var time_a = (((Thumbnail *) a)->media.get_exposure_time());
-        var time_b = (((Thumbnail *) b)->media.get_exposure_time());
+        int64 time_a = ((Thumbnail *) a)->media.get_exposure_time_unix();
+        int64 time_b = ((Thumbnail *) b)->media.get_exposure_time_unix();
 
-        var result = nullsafe_date_time_comperator(time_a, time_b);
+        if (time_a != time_b)
+            return (time_a < time_b) ? -1 : 1;
         
-        return (result != 0) ? result : filename_ascending_comparator(a, b);
+        return filename_ascending_comparator(a, b);
+    }
+    
+    public static int64 exposure_time_sort_key(void *a) {
+        return ((Thumbnail *) a)->media.get_exposure_time_unix();
     }
     
     public static bool exposure_time_comparator_predicate(DataObject object, Alteration alteration) {
@@ -173,18 +181,23 @@ public class Thumbnail : MediaSourceItem {
         return alteration.has_detail("metadata", "filename");
     }
 
+    // The collation key of the lower case file name, which the file name sort compares. It is made
+    // when first needed and kept until the file of the photo is replaced (backing:master).
+    private unowned string get_filename_collation_key() {
+        if (filename_collation_key == null) {
+            string name = media.get_file().get_basename().down();
+            if (!name.validate())
+                name = Uri.escape_string(name, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
+            
+            filename_collation_key = name.collate_key_for_filename();
+        }
+        
+        return filename_collation_key;
+    }
+
     public static int64 filename_ascending_comparator(void *a, void *b) {
-        string path_a = ((Thumbnail *) a)->media.get_file().get_basename().down();
-        string path_b = ((Thumbnail *) b)->media.get_file().get_basename().down();
-        if (!path_a.validate()) {
-            path_a = Uri.escape_string(path_a, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-        }
-
-        if (!path_b.validate()) {
-            path_b = Uri.escape_string(path_b, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-        }
-
-        int64 result = strcmp(path_a.collate_key_for_filename(), path_b.collate_key_for_filename());
+        int64 result = strcmp(((Thumbnail *) a)->get_filename_collation_key(),
+            ((Thumbnail *) b)->get_filename_collation_key());
         return (result != 0) ? result : photo_id_ascending_comparator(a, b);
     }
 
@@ -192,6 +205,17 @@ public class Thumbnail : MediaSourceItem {
         int64 result = ((Thumbnail *) a)->media.get_rating() - ((Thumbnail *) b)->media.get_rating();
         
         return (result != 0) ? result : photo_id_ascending_comparator(a, b);
+    }
+
+    // The rating, then the id of the photo, which is how rating_ascending_comparator() orders
+    // thumbnails. Rating.REJECTED is -1. An id too large for 48 bits is cut off, which only makes
+    // equal keys that the comparator orders.
+    public static int64 rating_sort_key(void *a) {
+        MediaSource media = ((Thumbnail *) a)->media;
+        int64 rating = int64.max((int64) media.get_rating() + 1, 0);
+        int64 id = int64.min(media.get_instance_id(), ((int64) 1 << 48) - 1);
+        
+        return (rating << 48) | id;
     }
 
     public static bool rating_comparator_predicate(DataObject object, Alteration alteration) {

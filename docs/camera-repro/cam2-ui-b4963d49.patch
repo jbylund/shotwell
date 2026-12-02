@@ -1,0 +1,128 @@
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index d4bbe29e..0c511bec 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -963,18 +963,60 @@ public class ImportPage : CheckerboardPage {
+     // BENCH-ONLY
+     private int bench_items_at_cancel = -1;
+ 
++    private StringBuilder bench_timeline = new StringBuilder("ms,count\n");
++    private string bench_ui = "";
++
++    private void bench_screenshot(string path) {
++        // weston (started with --debug) takes the picture of the whole output, so it shows what the
++        // user would see. The call blocks the main loop; the last committed frame is what is captured.
++        string dir = "/tmp/bench-shots";
++        DirUtils.create_with_parents(dir, 0755);
++        try {
++            string[] argv = { "weston-screenshooter" };
++            int status;
++            Process.spawn_sync(dir, argv, null, SpawnFlags.SEARCH_PATH, null, null, null, out status);
++            var d = Dir.open(dir);
++            string? name;
++            while ((name = d.read_name()) != null) {
++                if (name.has_prefix("wayland-screenshot")) {
++                    var src = File.new_for_path(Path.build_filename(dir, name));
++                    src.copy(File.new_for_path(path), FileCopyFlags.OVERWRITE);
++                    src.delete();
++                    bench_ui += "screenshot %s: ok\n".printf(path);
++                }
++            }
++        } catch (Error e) {
++            bench_ui += "screenshot %s: %s\n".printf(path, e.message);
++        }
++    }
++
+     private void bench_arm_cancel() {
++        int64 t0 = get_monotonic_time();
++        bool timeline = Environment.get_variable("SHOTWELL_BENCH_UI") != null;
+         string? after = Environment.get_variable("SHOTWELL_BENCH_CANCEL_AFTER");
+-        if (after == null)
++        int n = (after != null) ? int.parse(after) : int.MAX;
++        string? shots = Environment.get_variable("SHOTWELL_BENCH_SHOTS");
++        bool shot_taken = false;
++        if (after == null && !timeline)
+             return;
+ 
+-        int n = int.parse(after);
+         Timeout.add(1, () => {
+             if (refresh_cancellable == null)
+                 return false;
+-            if (import_sources.get_count() >= n) {
+-                bench_items_at_cancel = import_sources.get_count();
+-                on_cancel_refresh();
++            int count = import_sources.get_count();
++            if (timeline)
++                bench_timeline.append_printf("%d,%d\n", (int) ((get_monotonic_time() - t0) / 1000), count);
++            if (shots != null && !shot_taken && count >= 300) {
++                shot_taken = true;
++                bench_screenshot(shots + "-mid.png");
++            }
++            if (count >= n) {
++                bench_items_at_cancel = count;
++                if (Environment.get_variable("SHOTWELL_BENCH_UI_BUTTON") != null) {
++                    bench_ui += "before click: button visible=%s sensitive=%s busy=%s\n".printf(
++                        cancel_refresh_button.visible.to_string(), cancel_refresh_button.sensitive.to_string(),
++                        busy.to_string());
++                    if (shots != null)
++                        bench_screenshot(shots + "-before-cancel.png");
++                    cancel_refresh_button.activate();
++                    bench_ui += "after click: button sensitive=%s cancelled=%s\n".printf(
++                        cancel_refresh_button.sensitive.to_string(),
++                        refresh_cancellable.is_cancelled().to_string());
++                } else {
++                    on_cancel_refresh();
++                }
+ 
+                 return false;
+             }
+@@ -983,11 +1025,49 @@ public class ImportPage : CheckerboardPage {
+         });
+     }
+ 
++    private void bench_ui_checks() {
++        if (Environment.get_variable("SHOTWELL_BENCH_UI") == null)
++            return;
++
++        var view = get_view();
++        bench_ui += "end: view=%d unfiltered=%d busy=%s progress_visible=%s\n".printf(view.get_count(),
++            view.get_unfiltered_count(), busy.to_string(), progress_bar.visible.to_string());
++        string? shots = Environment.get_variable("SHOTWELL_BENCH_SHOTS");
++        if (shots != null)
++            bench_screenshot(shots + "-end.png");
++
++        string? text = Environment.get_variable("SHOTWELL_BENCH_UI_SEARCH");
++        if (text != null) {
++            search_filter.set_search_filter(text);
++            search_filter.refresh();
++            bench_ui += "search '%s': view=%d unfiltered=%d\n".printf(text, view.get_count(), view.get_unfiltered_count());
++            if (shots != null)
++                bench_screenshot(shots + "-search.png");
++            search_filter.clear_search_filter();
++            search_filter.refresh();
++            bench_ui += "search cleared: view=%d\n".printf(view.get_count());
++        }
++
++        get_action("HideImported").change_state(new Variant.boolean(true));
++        bench_ui += "hide imported on: view=%d unfiltered=%d\n".printf(view.get_count(), view.get_unfiltered_count());
++        get_action("HideImported").change_state(new Variant.boolean(false));
++        bench_ui += "hide imported off: view=%d\n".printf(view.get_count());
++        bench_ui += "select all: sensitive=%s\n".printf(get_action("CommonSelectAll").enabled.to_string());
++    }
++
+     private void bench_report(int64 t0, int64 pass0, int64 pass1, bool was_cancelled) {
+         string? path = Environment.get_variable("SHOTWELL_BENCH_REPORT");
+         if (path == null)
+             return;
+ 
++        bench_ui_checks();
++        try {
++            FileUtils.set_contents(path + ".ui", bench_ui);
++            FileUtils.set_contents(path + ".timeline", bench_timeline.str);
++        } catch (Error e) {
++            warning("bench ui: %s", e.message);
++        }
++
+         string? dump_path = Environment.get_variable("SHOTWELL_BENCH_DUMP");
+         if (dump_path != null) {
+             var lines = new Gee.ArrayList<string>();

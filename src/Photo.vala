@@ -36,6 +36,13 @@ public class PhotoImportParams {
     // OUT:
     public PhotoRow row = new PhotoRow();
     public Gee.Collection<string>? keywords = null;
+    public PreparedRawDevelopment? raw_development = null;
+    
+    // OUT, for a RAW+JPEG pair: the developed image that the thumbnails were made from and its
+    // developer, see Photo.prepare_pair_thumbnails_for_import(). Null if the thumbnails were
+    // made from the RAW file.
+    public BackingPhotoRow? thumbnails_backing = null;
+    public RawDeveloper thumbnails_developer = RawDeveloper.CAMERA;
     
     public PhotoImportParams(File file, File? final_associated_file, ImportID import_id, 
         PhotoFileSniffer.Options sniffer_options, string? exif_md5, string? thumbnail_md5, string? full_md5, 
@@ -59,6 +66,42 @@ public class PhotoImportParams {
         this.thumbnail_md5 = null;
         this.full_md5 = null;
         this.thumbnails = null;
+    }
+}
+
+// The development of a RAW file that the import worker made before the Photo exists, see
+// Photo.prepare_raw_development_for_import(). Photo.set_raw_developer() uses it in place of
+// developing the photo itself.
+public class PreparedRawDevelopment {
+    // The developer it was made for
+    public RawDeveloper developer;
+    
+    // Whether the largest embedded preview is large enough for the EMBEDDED developer
+    public bool embedded_available = false;
+    
+    // The development, or null if no image was written
+    public BackingPhotoRow? row = null;
+    
+    // The result of Photo.read_developed_backing_photo() on row
+    public bool readable = false;
+    public Error? read_error = null;
+    
+    // Set once Photo.set_raw_developer() has used it
+    public bool used = false;
+    
+    // Deletes the development if set_raw_developer() has not used it, for example because the
+    // import was cancelled first
+    public void delete_if_unused() {
+        if (used || row == null)
+            return;
+        
+        try {
+            File.new_for_path(row.filepath).delete(null);
+        } catch (Error err) {
+            warning("Unable to delete unused RAW development %s: %s", row.filepath, err.message);
+        }
+        
+        row = null;
     }
 }
 
@@ -213,6 +256,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // need to know it. This is initially set in the constructor, and updated whenever
     // the exposure time is set (please see set_exposure_time() for details).
     private DateTime? cached_exposure_time;
+    private int64 cached_exposure_unix = int64.MIN;
     
     public enum Exception {
         NONE            = 0,
@@ -466,6 +510,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
 
         cached_exposure_time = this.row.exposure_time;
+        cached_exposure_unix = (cached_exposure_time != null) ? cached_exposure_time.to_unix() : int64.MIN;
     }
     
     protected static void init_photo() {
@@ -573,6 +618,21 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
     }
     
+    // Whether this photo shows the image in backing, developed by d, without any transformation.
+    // Then thumbnails made from backing by prepare_pair_thumbnails_for_import() are the ones
+    // LibraryPhoto.generate_thumbnails() would make.
+    public bool is_untransformed_development(RawDeveloper d, BackingPhotoRow backing) {
+        if (has_editable())
+            return false;
+        
+        lock (row) {
+            return row.developer == d && backing_photo_row.filepath == backing.filepath
+                && backing_photo_row.file_format == backing.file_format
+                && backing_photo_row.dim.equals(backing.dim)
+                && row.orientation == backing.original_orientation && row.transformations == null;
+        }
+    }
+    
     // Determines whether a given RAW developer is available for this photo.
     public bool is_raw_developer_available(RawDeveloper d) {
         lock (developments) {
@@ -588,45 +648,53 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
                 return false;
             
             case RawDeveloper.EMBEDDED:
-                try {
-                    PhotoMetadata meta = get_master_metadata();
-                    uint num_previews = meta.get_preview_count();
-                    
-                    if (num_previews > 0) {
-                        PhotoPreview? prev = meta.get_preview(num_previews - 1);
-
-                        // Embedded preview could not be fetched?
-                        if (prev == null)
-                            return false;
-                        
-                        Dimensions dims = prev.get_pixel_dimensions();
-                        
-                        // Largest embedded preview was an unacceptable size?
-                        int preview_major_axis = (dims.width > dims.height) ? dims.width : dims.height;
-                        if (preview_major_axis < MIN_EMBEDDED_SIZE)
-                            return false;
-                        
-                        // Preview was a supported size, use it.
-                        return true;
-                    }
-                    
-                    // Image has no embedded preview at all.
-                    return false;
-                } catch (Error e) {
-                    debug("Error accessing embedded preview. Message: %s", e.message);
-                }
-                return false;
+                return is_embedded_development_available(get_master_reader());
             
             default:
                 assert_not_reached();
         }
     }
     
+    // Whether the largest preview embedded in the RAW file that master_reader reads is large
+    // enough to be used as the EMBEDDED development. This does not touch any Photo, so it can
+    // run on any thread.
+    public static bool is_embedded_development_available(PhotoFileReader master_reader) {
+        try {
+            PhotoMetadata meta = master_reader.read_metadata();
+            uint num_previews = meta.get_preview_count();
+            
+            if (num_previews > 0) {
+                PhotoPreview? prev = meta.get_preview(num_previews - 1);
+
+                // Embedded preview could not be fetched?
+                if (prev == null)
+                    return false;
+                
+                Dimensions dims = prev.get_pixel_dimensions();
+                
+                // Largest embedded preview was an unacceptable size?
+                int preview_major_axis = (dims.width > dims.height) ? dims.width : dims.height;
+                if (preview_major_axis < MIN_EMBEDDED_SIZE)
+                    return false;
+                
+                // Preview was a supported size, use it.
+                return true;
+            }
+            
+            // Image has no embedded preview at all.
+            return false;
+        } catch (Error e) {
+            debug("Error accessing embedded preview. Message: %s", e.message);
+        }
+        return false;
+    }
+    
     // Reads info on a backing photo and adds it.
     // Note: this function was created for importing new photos.  It will not
     // notify of changes to the developments.
-    public void add_backing_photo_for_development(RawDeveloper d, BackingPhotoRow bpr, bool notify = true) throws Error {
-        import_developed_backing_photo(row, d, bpr);
+    public void add_backing_photo_for_development(RawDeveloper d, BackingPhotoRow bpr, bool notify = true,
+        PreparedRawDevelopment? prepared = null) throws Error {
+        import_developed_backing_photo(row, d, bpr, prepared);
         lock (developments) {
             developments.set(d, bpr);
         }
@@ -635,8 +703,34 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             notify_altered(new Alteration("image", "developer"));
     }
     
+    // If prepared is not null, the import worker has already read bpr from its file.
     public static void import_developed_backing_photo(PhotoRow row, RawDeveloper d, 
-        BackingPhotoRow bpr) throws Error {
+        BackingPhotoRow bpr, PreparedRawDevelopment? prepared = null) throws Error {
+        bool readable;
+        if (prepared != null) {
+            if (prepared.read_error != null)
+                throw prepared.read_error.copy();
+            
+            readable = prepared.readable;
+        } else {
+            readable = read_developed_backing_photo(bpr);
+        }
+        
+        if (!readable) {
+            // TODO: Probably should remove from database, but simply exiting for now (prior code
+            // didn't even do this check)
+            return;
+        }
+        
+        // Add to DB.
+        BackingPhotoTable.get_instance().add(bpr);
+        PhotoTable.get_instance().update_raw_development(row, d, bpr.id);
+    }
+    
+    // Fills in the size, timestamp, dimensions and original orientation of a developed backing
+    // photo from its file. Returns false if the file cannot be read as a photo. This does not
+    // touch the database, so it can run on any thread.
+    public static bool read_developed_backing_photo(BackingPhotoRow bpr) throws Error {
         File file = File.new_for_path(bpr.filepath);
         FileInfo info = file.query_info(DirectoryMonitor.SUPPLIED_ATTRIBUTES,
             FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
@@ -651,9 +745,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         
         DetectedPhotoInformation? detected = interrogator.get_detected_photo_information();
         if (detected == null || interrogator.get_is_photo_corrupted()) {
-            // TODO: Probably should remove from database, but simply exiting for now (prior code
-            // didn't even do this check)
-            return;
+            return false;
         }
         
         bpr.dim = detected.image_dim;
@@ -662,143 +754,26 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         bpr.original_orientation = detected.metadata != null ? detected.metadata.get_orientation() : 
             Orientation.TOP_LEFT;
         
-        // Add to DB.
-        BackingPhotoTable.get_instance().add(bpr);
-        PhotoTable.get_instance().update_raw_development(row, d, bpr.id);
+        return true;
     }
     
     // "Develops" a raw photo
     // Not thread-safe.
-    private void develop_photo(RawDeveloper d, bool notify) {
-        bool wrote_img_to_disk = false;
-        BackingPhotoRow bps = null;
+    // If prepared is not null, it is the development of this photo with d that the import
+    // worker has already made.
+    private void develop_photo(RawDeveloper d, bool notify, PreparedRawDevelopment? prepared = null) {
+        BackingPhotoRow? bps = (prepared != null) ? prepared.row : d.develop(get_master_reader());
+        if (bps == null)
+            return;
         
-        switch (d) {
-            case RawDeveloper.SHOTWELL:
-                try {
-                    // Create file and prep.
-                    bps = d.create_backing_row_for_development(row.master.filepath);
-                    Gdk.Pixbuf? pix = null;
-                    lock (readers) {
-                        // Don't rotate this pixbuf before writing it out. We don't
-                        // need to because we'll display it using the orientation
-                        // from the parent raw file, so rotating it here would cause
-                        // portrait images to rotate _twice_...
-                        pix = get_master_pixbuf(Scaling.for_original(), false);
-                    }
-                    
-                    if (pix == null) {
-                        debug("Could not get preview pixbuf");
-                        return;
-                    }
-                    
-                    // Write out the JPEG.
-                    PhotoFileWriter writer = PhotoFileFormat.JFIF.create_writer(bps.filepath);
-                    writer.write(pix, Jpeg.Quality.HIGH);
-                    
-                    // Remember that we wrote it (we'll only get here if writing
-                    // the jpeg doesn't throw an exception).  We do this because
-                    // some cameras' output has non-spec-compliant exif segments
-                    // larger than 64k (exiv2 can't cope with this), so saving
-                    // metadata to the development could fail, but we want to use
-                    // it anyway since the image portion is still valid...
-                    wrote_img_to_disk = true;
-                    
-                    // Write out metadata. An exception could get thrown here as
-                    // well, hence the separate check for being able to save the
-                    // image above...
-                    PhotoMetadata meta = get_master_metadata();
-                    PhotoFileMetadataWriter mwriter = PhotoFileFormat.JFIF.create_metadata_writer(bps.filepath);
-                    mwriter.write_metadata(meta);
-                } catch (Error err) {
-                    debug("Error developing photo: %s", err.message);
-                } finally {
-                    if (wrote_img_to_disk) {
-                        try {
-                            // Read in backing photo info, add to DB.
-                            add_backing_photo_for_development(d, bps, notify);
-                            
-                            notify_raw_development_modified();
-                        } catch (Error e) {
-                            debug("Error adding backing photo as development. Message: %s",
-                                e.message);
-                        }
-                    }
-                }
-                
-                break;
-                
-            case RawDeveloper.CAMERA:
-                // No development needed.
-                break;
-                
-            case RawDeveloper.EMBEDDED:
-                try {
-                    // Read in embedded JPEG.
-                    PhotoMetadata meta = get_master_metadata();
-                    uint c = meta.get_preview_count();
-                    if (c <= 0)
-                        return;
-                    PhotoPreview? prev = meta.get_preview(c - 1);
-                    if (prev == null) {
-                        debug("Could not get preview from metadata");
-                        return;
-                    }
-                    
-                    var pix = prev.flatten();
-                    if (pix == null) {
-                        debug("Could not get preview pixbuf");
-                        return;
-                    }
-
-                    // Write out file.
-                    bps = d.create_backing_row_for_development(row.master.filepath);
-
-                    // Peek at data. If we really have a JPEG image, just use it,
-                    // otherwise do GdkPixbuf roundtrip
-                    if (Jpeg.is_jpeg_bytes(pix)) {
-                        var outfile = File.new_for_path(bps.filepath);
-                        outfile.replace_contents(pix.get_data(), null,
-                                false, FileCreateFlags.NONE, null);
-                    } else {
-                        var pixbuf = prev.get_pixbuf();
-                        if (pixbuf == null) {
-                            debug("Could not get preview pixbuf");
-                            return;
-                        }
-
-                        var writer = PhotoFileFormat.JFIF.create_writer(bps.filepath);
-                        writer.write(pixbuf, Jpeg.Quality.HIGH);
-                    }
-
-
-                    // Remember that we wrote it (see above
-                    // case for why this is necessary).
-                    wrote_img_to_disk = true;
-                    
-                    // Write out metadata
-                    PhotoFileMetadataWriter mwriter = PhotoFileFormat.JFIF.create_metadata_writer(bps.filepath);
-                    mwriter.write_metadata(meta);
-                } catch (Error e) {
-                    debug("Error accessing embedded preview. Message: %s", e.message);
-                    return;
-                } finally {
-                    if (wrote_img_to_disk) {
-                        try {
-                            // Read in backing photo info, add to DB.
-                            add_backing_photo_for_development(d, bps, notify);
-                            
-                            notify_raw_development_modified();
-                        } catch (Error e) {
-                            debug("Error adding backing photo as development. Message: %s",
-                                e.message);
-                        }
-                    }
-                }
-                break;
+        try {
+            // Read in backing photo info, add to DB.
+            add_backing_photo_for_development(d, bps, notify, prepared);
             
-            default:
-                assert_not_reached();
+            notify_raw_development_modified();
+        } catch (Error e) {
+            debug("Error adding backing photo as development. Message: %s",
+                e.message);
         }
     }
     
@@ -814,7 +789,12 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // If prefetch is true, the developed image is loaded once to check that it can be
     // displayed. The import passes false: nothing displays the photo at that point, and the
     // image would be decoded only to be discarded again at the end of this method.
-    public void set_raw_developer(RawDeveloper d, bool notify = true, bool prefetch = true) {
+    //
+    // At import, prepared is what the import worker found and made for this photo, see
+    // prepare_raw_development_for_import(). It is used if it was made for the developer chosen
+    // here; otherwise the caller deletes it.
+    public void set_raw_developer(RawDeveloper d, bool notify = true, bool prefetch = true,
+        PreparedRawDevelopment? prepared = null) {
         if (get_master_file_format() != PhotoFileFormat.RAW)
             return;
         
@@ -826,7 +806,9 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             
         // If the embedded preview is too small to be used in the PhotoPage, don't
         // allow EMBEDDED to be chosen.
-        if (!is_raw_developer_available(RawDeveloper.EMBEDDED) && d != RawDeveloper.CAMERA)
+        bool embedded_available = (prepared != null) ? prepared.embedded_available
+            : is_raw_developer_available(RawDeveloper.EMBEDDED);
+        if (!embedded_available && d != RawDeveloper.CAMERA)
             d = RawDeveloper.SHOTWELL;
             
         lock (developments) {
@@ -834,7 +816,12 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             
             // Perform development, bail out if it doesn't work.
             if (!is_raw_developer_complete(d)) {
-                develop_photo(d, notify);
+                if (prepared != null && prepared.developer == d) {
+                    prepared.used = true;
+                    develop_photo(d, notify, prepared);
+                } else {
+                    develop_photo(d, notify);
+                }
             }
             if (!developments.has_key(d))
                 return; // we tried!
@@ -1294,21 +1281,131 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         params.row.rating = rating;
         
         if (params.thumbnails != null) {
-            PhotoFileReader reader = params.row.master.file_format.create_reader(
-                params.row.master.filepath);
-            reader.set_role (PhotoFileReader.Role.THUMBNAIL);
-            try {
-                ThumbnailCache.generate_for_photo(params.thumbnails, reader, params.row.orientation, 
-                    params.row.master.dim);
-            } catch (Error err) {
-                return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
-            }
+            ImportResult result = generate_master_thumbnails_for_import(params);
+            if (result != ImportResult.SUCCESS)
+                return result;
         }
         
 #if MEASURE_IMPORT
         debug("IMPORT: total=%lf", total_time.elapsed());
 #endif
         return ImportResult.SUCCESS;
+    }
+    
+    // Makes params.thumbnails from the master file (for a RAW file, from its embedded thumbnail).
+    private static ImportResult generate_master_thumbnails_for_import(PhotoImportParams params) {
+        PhotoFileReader reader = params.row.master.file_format.create_reader(
+            params.row.master.filepath);
+        reader.set_role (PhotoFileReader.Role.THUMBNAIL);
+        try {
+            ThumbnailCache.generate_for_photo(params.thumbnails, reader, params.row.orientation, 
+                params.row.master.dim);
+        } catch (Error err) {
+            return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
+        }
+        
+        return ImportResult.SUCCESS;
+    }
+    
+    // Makes the thumbnails of a RAW+JPEG pair, after prepare_for_import() (called without
+    // thumbnails) and prepare_raw_development_for_import(). They are made once, from the image
+    // that the photo will show after set_raw_developer(): the camera JPEG if the developer will
+    // be CAMERA, otherwise the development in params.raw_development. These are the thumbnails
+    // that LibraryPhoto.generate_thumbnails() would make after the import, so the camera JPEG
+    // can be attached on the main thread without regenerating them there. The image and its
+    // developer are returned in params.thumbnails_backing and params.thumbnails_developer, for
+    // is_untransformed_development().
+    //
+    // If that image cannot be read, the thumbnails are made from the RAW file as for any other
+    // photo, and params.thumbnails_backing stays null.
+    //
+    // NOTE: This method is thread-safe.
+    public static ImportResult prepare_pair_thumbnails_for_import(PhotoImportParams params) {
+        params.thumbnails = new Thumbnails();
+        params.thumbnails_backing = null;
+        
+        BackingPhotoRow? backing = null;
+        RawDeveloper d = RawDeveloper.CAMERA;
+        if (params.row.master.file_format == PhotoFileFormat.RAW && params.final_associated_file != null) {
+            if (params.raw_development == null) {
+                // the developer will be CAMERA; read the camera JPEG as
+                // import_developed_backing_photo() will
+                backing = new BackingPhotoRow();
+                backing.file_format = PhotoFileFormat.JFIF;
+                backing.filepath = params.final_associated_file.get_path();
+                try {
+                    if (!read_developed_backing_photo(backing))
+                        backing = null;
+                } catch (Error err) {
+                    backing = null;
+                }
+            } else if (params.raw_development.row != null && params.raw_development.readable) {
+                backing = params.raw_development.row;
+                d = params.raw_development.developer;
+            }
+        }
+        
+        if (backing != null) {
+            try {
+                ThumbnailCache.generate_for_untransformed_photo(params.thumbnails,
+                    backing.file_format.create_reader(backing.filepath), backing.original_orientation,
+                    backing.dim);
+                params.thumbnails_backing = backing;
+                params.thumbnails_developer = d;
+                
+                return ImportResult.SUCCESS;
+            } catch (Error err) {
+                debug("Unable to make thumbnails of %s from %s: %s", params.file.get_path(),
+                    backing.filepath, err.message);
+                params.thumbnails = new Thumbnails();
+            }
+        }
+        
+        return generate_master_thumbnails_for_import(params);
+    }
+    
+    // Develops an imported RAW file as BatchImport's on_import_files_completed() and then
+    // set_raw_developer() will ask for, so that this work is done by the import worker and not
+    // by the main thread. The database is not touched; set_raw_developer() adds the result.
+    //
+    // has_camera_development tells whether a camera JPEG will be attached (RAW+JPEG pair).
+    // Returns null if the developer will be CAMERA, as the camera's JPEG needs no development.
+    // If the main thread then chooses a different developer (for example because attaching the
+    // camera JPEG failed, or the default developer was changed meanwhile), set_raw_developer()
+    // develops the photo itself and the caller deletes this development.
+    //
+    // NOTE: This method is thread-safe.
+    public static PreparedRawDevelopment? prepare_raw_development_for_import(File master,
+        bool has_camera_development, RawDeveloper default_developer) {
+        // The choice that on_import_files_completed() makes...
+        RawDeveloper d = default_developer;
+        if (d == RawDeveloper.CAMERA && !has_camera_development)
+            d = RawDeveloper.EMBEDDED;
+        
+        // ...and then set_raw_developer()
+        if (has_camera_development && d == RawDeveloper.EMBEDDED)
+            d = RawDeveloper.CAMERA;
+        
+        if (d == RawDeveloper.CAMERA)
+            return null;
+        
+        PhotoFileReader reader = PhotoFileFormat.RAW.create_reader(master.get_path());
+        PreparedRawDevelopment prepared = new PreparedRawDevelopment();
+        prepared.embedded_available = is_embedded_development_available(reader);
+        if (!prepared.embedded_available)
+            d = RawDeveloper.SHOTWELL;
+        
+        prepared.developer = d;
+        prepared.row = d.develop(reader);
+        if (prepared.row != null) {
+            try {
+                prepared.readable = read_developed_backing_photo(prepared.row);
+            } catch (Error err) {
+                prepared.read_error = err;
+            }
+        }
+        
+        return prepared;
     }
     
     public static void create_pre_import(PhotoImportParams params) {
@@ -2364,6 +2461,10 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     public override DateTime? get_exposure_time() {
         return cached_exposure_time;
     }
+
+    public override int64 get_exposure_time_unix() {
+        return cached_exposure_unix;
+    }
    
     public override string get_basename() {
         lock (row) {
@@ -2522,6 +2623,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             if (committed) {
                 row.exposure_time = time;
                 cached_exposure_time = time;
+                cached_exposure_unix = time.to_unix();
             }
         }
         
@@ -5327,6 +5429,9 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     }
     
     private void generate_thumbnails() {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.LIBRARY_PHOTO_GENERATE_THUMBNAILS); bench_scope.start();
+#endif
         try {
             ThumbnailCache.import_from_source(this, true);
         } catch (Error err) {

@@ -1,0 +1,9 @@
+screenshot /out/A-q8-button-mid.png: ok
+before click: button visible=true sensitive=true busy=true
+screenshot /out/A-q8-button-before-cancel.png: ok
+after click: button sensitive=true cancelled=false
+end: view=0 unfiltered=0 busy=false progress_visible=false
+screenshot /out/A-q8-button-end.png: ok
+hide imported on: view=0 unfiltered=0
+hide imported off: view=0
+select all: sensitive=false
