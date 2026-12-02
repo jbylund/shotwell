@@ -317,12 +317,17 @@ private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, o
     out uint64 event_order, out int event_media) {
     photo_sum = 0;
     photo_order = (uint64) 0xcbf29ce484222325;
+    // SHOTWELL_BENCHMARK_FINGERPRINT_DUMP names a file that gets the line of each photo and event
+    string? dump_path = Environment.get_variable("SHOTWELL_BENCHMARK_FINGERPRINT_DUMP");
+    FileStream? dump = (dump_path != null) ? FileStream.open(dump_path, "w") : null;
     foreach (DataObject object in LibraryPhoto.global.get_all()) {
         LibraryPhoto photo = (LibraryPhoto) object;
         DateTime? timestamp = photo.get_timestamp();
         DateTime? exposure = photo.get_exposure_time();
         Dimensions dim = photo.get_dimensions();
         GpsCoords gps = photo.get_gps_coords();
+        // held in a variable: a field of the temporary would be read after the object is freed
+        ContentHashes hashes = photo.get_master_hashes();
         string text = "%" + int64.FORMAT + "|%s|%s|%" + uint64.FORMAT + "|%" + int64.FORMAT + "|%"
             + int64.FORMAT + "|%" + int64.FORMAT + "|%" + int64.FORMAT + "|%d|%" + uint64.FORMAT
             + "|%d|%d|%d|%d|%s|%s|%s|%s|%s|%d|%d|%d|%f|%f|%s|%s";
@@ -332,12 +337,14 @@ private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, o
             (exposure != null) ? exposure.to_unix() : int64.MIN, photo.get_event_id().id,
             photo.get_import_id().id, (int) photo.get_rating(), photo.get_flags(),
             (int) photo.get_orientation(), dim.width, dim.height,
-            (int) photo.get_master_file_format(), photo.get_master_hashes().xxh3 ?? "(null)", photo.get_title() ?? "(null)",
+            (int) photo.get_master_file_format(), hashes.xxh3 ?? "(null)", photo.get_title() ?? "(null)",
             photo.get_comment() ?? "(null)", photo.get_indexable_keywords() ?? "(null)",
             photo.get_basename(), photo.is_trashed() ? 1 : 0, photo.is_offline() ? 1 : 0,
             gps.has_gps, gps.latitude, gps.longitude, photo.get_editable_file() != null ? "e" : "-",
             photo.get_exposure_time() != null ? "x" : "-");
         photo_sum += fnv1a((uint64) 0xcbf29ce484222325, line);
+        if (dump != null)
+            dump.printf("P %s\n", line);
         photo_order = fnv1a(photo_order, photo.get_source_id());
     }
 
@@ -356,6 +363,8 @@ private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, o
             (start != null) ? start.to_unix() : int64.MIN, (end != null) ? end.to_unix() : int64.MIN,
             event.get_indexable_keywords() ?? "(null)");
         event_sum += fnv1a(event.get_view_order_hash_for_benchmark(), text);
+        if (dump != null)
+            dump.printf("E %s\n", text);
         event_order = fnv1a(event_order, event.get_source_id());
         event_media += event.get_media_count();
     }

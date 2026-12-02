@@ -7,7 +7,8 @@
 #
 # Environment: OUT (results folder, default ./startup-results), IMAGE (shotwell-bench:p8; use
 # shotwell-bench:p8dbg with PERF_STARTUP=1), MONITOR, SETTLE_MS, PERF_STARTUP, PERF_MODE, FINGERPRINT (1: print
-# what start-up built, for builds that have the fingerprint of joe/bench-fingerprint).
+# what start-up built, for builds that have the fingerprint of joe/bench-fingerprint), WINDOW_PROBE
+# (1: the time at which the window is shown, by uprobes; see startup.sh).
 set -euo pipefail
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 image="${IMAGE:-shotwell-bench:p8}"
@@ -26,10 +27,10 @@ sys.exit(subprocess.call(sys.argv[2:]))' "$lock" "$@"
     fi
 }
 
-priv=(); [ "${PERF_STARTUP:-0}" = 1 ] && priv=(--privileged)
+priv=(); [ "${PERF_STARTUP:-0}" = 1 ] || [ "${WINDOW_PROBE:-0}" = 1 ] && priv=(--privileged)
 docker_run() {
     locked docker run --rm ${priv[@]+"${priv[@]}"} \
-        -e MONITOR="${MONITOR:-1}" -e SETTLE_MS="${SETTLE_MS:-2000}" -e PERF_STARTUP="${PERF_STARTUP:-0}" -e PERF_MODE="${PERF_MODE:-dwarf}" -e FINGERPRINT="${FINGERPRINT:-0}" \
+        -e MONITOR="${MONITOR:-1}" -e SETTLE_MS="${SETTLE_MS:-2000}" -e PERF_STARTUP="${PERF_STARTUP:-0}" -e PERF_MODE="${PERF_MODE:-dwarf}" -e FINGERPRINT="${FINGERPRINT:-0}" -e WINDOW_PROBE="${WINDOW_PROBE:-0}" -e FINGERPRINT_DUMP="${FINGERPRINT_DUMP:-}" \
         -v shotwell-bench-builds:/builds -v shotwell-bench-corpus:/corpus:ro -v shotwell-bench-work:/work \
         -v "$here:/scenario:ro" -v "$out:/out" "$image" "$@"
 }

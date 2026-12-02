@@ -18,7 +18,11 @@
 # import, the library being ready. FINGERPRINT=1 adds what start-up built (see below). Environment:
 # MONITOR (1), SETTLE_MS (2000), FINGERPRINT (0), PERF_STARTUP (1:
 # record the main thread from the start of the process to the start of the import; needs
-# --privileged and an image with perf), PERF_MODE (dwarf or fp).
+# --privileged and an image with perf), PERF_MODE (dwarf or fp), WINDOW_PROBE (1: uprobes on
+# main, bench_counters_init, library_window_present and GTK's gsk_renderer_render, recorded
+# system-wide with the exec of the process; adds window_s, the time from BenchCounters.init, the
+# clock of import_start_s, to the call of present(), first_frame_s, to the first frame rendered
+# after it, and exec_to_main_s; needs --privileged; the probes are removed after the run).
 set -euo pipefail
 mode="$1"; build="$2"; name="$3"
 shotwell="/builds/$build/build/src/shotwell"
@@ -41,6 +45,7 @@ environment() {
     export GSETTINGS_BACKEND=memory GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1
     export SHOTWELL_BENCHMARK_SETTLE_MS="${SETTLE_MS:-2000}"
     export SHOTWELL_BENCHMARK_FINGERPRINT="${FINGERPRINT:-0}"
+    [ -n "${FINGERPRINT_DUMP:-}" ] && export SHOTWELL_BENCHMARK_FINGERPRINT_DUMP="/out/$FINGERPRINT_DUMP"
     data_dir="$HOME_DIR/data"
 }
 
@@ -100,8 +105,24 @@ run)
         start_display
         mon=(); [ "${MONITOR:-1}" = 0 ] && mon=(--no-runtime-monitoring)
         tag="startup-$name-$build-$i"
+        rm -f "$out/$tag.win.txt"
         t2=$(date +%s.%N)
-        if [ "${PERF_STARTUP:-0}" = 1 ]; then
+        if [ "${WINDOW_PROBE:-0}" = 1 ]; then
+            mountpoint -q /sys/kernel/tracing || mount -t tracefs nodev /sys/kernel/tracing
+            group="win$(date +%N)"
+            gtk="$(ldd "$shotwell" | grep -o '/[^ ]*libgtk-4[^ ]*')"
+            perf probe -q -f -x "$shotwell" -a "$group:main=main" -a "$group:bench_init=bench_counters_init" \
+                -a "$group:present=library_window_present"
+            perf probe -q -f -x "$gtk" -a "$group:render=gsk_renderer_render"
+            perf record -a -e "$group:*" -e sched:sched_process_exec -o "$HOME_DIR/win.data" > "$out/$tag.win.log" 2>&1 &
+            rec=$!
+            sleep 1
+            dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress "${mon[@]}" \
+                --benchmark-import="$stage" > "$out/$tag.json" 2> "$out/$tag.log" || true
+            kill -INT $rec; wait $rec || true
+            perf script -i "$HOME_DIR/win.data" -F comm,pid,time,event > "$out/$tag.win.txt" 2>> "$out/$tag.win.log" || true
+            perf probe -q -d "$group:*" || true
+        elif [ "${PERF_STARTUP:-0}" = 1 ]; then
             dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress "${mon[@]}" \
                 --benchmark-import="$stage" > "$out/$tag.json" 2> "$out/$tag.log" &
             app=$!
@@ -129,9 +150,9 @@ run)
         fi
         t3=$(date +%s.%N)
         stop_display
-        python3 -I - "$out/$tag.json" "$build" "$name" "$i" "$t0" "$t1" "$t2" "$t3" "${MONITOR:-1}" <<'EOF'
-import json, sys
-path, build, name, i, t0, t1, t2, t3, monitor = sys.argv[1:]
+        python3 -I - "$out/$tag.json" "$build" "$name" "$i" "$t0" "$t1" "$t2" "$t3" "${MONITOR:-1}" "$out/$tag.win.txt" <<'EOF'
+import json, os, sys
+path, build, name, i, t0, t1, t2, t3, monitor, win = sys.argv[1:]
 try:
     d = json.load(open(path)); d = d.get("shotwell", d)
     start = d["import_start_s"]
@@ -141,6 +162,22 @@ except Exception as e:
 fingerprint = d.get("startup_fingerprint")
 line = "STARTUP build=%s snapshot=%s run=%s monitor=%s import_start_s=%.2f copy_s=%.1f process_s=%.1f" % (
     build, name, i, monitor, start, float(t1) - float(t0), float(t3) - float(t2))
+if os.path.exists(win):
+    # perf script lines: COMM PID TIME: EVENT: ; keep the events of the shotwell process
+    ev = []
+    for l in open(win):
+        p = l.split()
+        if len(p) >= 4 and p[0] == "shotwell":
+            ev.append((float(p[2].rstrip(":")), p[3].rstrip(":").split(":")[-1]))
+    first = lambda e, after=0.0: next((t for t, n in ev if n == e and t >= after), None)
+    t_exec, t_main, t_init, t_present = first("sched_process_exec"), first("main"), first("bench_init"), first("present")
+    t_frame = first("render", t_present) if t_present is not None else None
+    if t_init is not None and t_present is not None:
+        line += " window_s=%.2f" % (t_present - t_init)
+    if t_init is not None and t_frame is not None:
+        line += " first_frame_s=%.2f" % (t_frame - t_init)
+    if t_exec is not None and t_main is not None:
+        line += " exec_to_main_s=%.3f" % (t_main - t_exec)
 if fingerprint:
     line += " fingerprint=" + json.dumps(fingerprint, sort_keys=True, separators=(",", ":"))
 print(line, flush=True)
