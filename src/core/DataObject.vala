@@ -72,6 +72,10 @@ public abstract class DataObject : Object {
         return member_of;
     }
     
+    public inline bool is_member_of(DataCollection collection) {
+        return member_of == collection;
+    }
+    
     public bool has_membership() {
         return member_of != null;
     }
