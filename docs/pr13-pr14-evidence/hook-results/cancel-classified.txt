@@ -1,0 +1,16 @@
+cancel-d-masterh-EMBEDDED-1500 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-14h-EMBEDDED-1500 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-masterh-EMBEDDED-3000 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-14h-EMBEDDED-3000 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-masterh-EMBEDDED-5000 {"photos": 32, "backing_rows": 70, "files": 168, "dev_file_no_row": 14, "master_copy_no_row": 52, "backing_row_no_photo": 43, "photos_without_file": 0}
+cancel-d-14h-EMBEDDED-5000 {"photos": 83, "backing_rows": 70, "files": 175, "dev_file_no_row": 18, "master_copy_no_row": 4, "backing_row_no_photo": 1, "photos_without_file": 0}
+cancel-d-masterh-EMBEDDED-8000 {"photos": 84, "backing_rows": 70, "files": 171, "dev_file_no_row": 14, "master_copy_no_row": 3, "backing_row_no_photo": 0, "photos_without_file": 0}
+cancel-d-14h-EMBEDDED-8000 {"photos": 99, "backing_rows": 81, "files": 198, "dev_file_no_row": 18, "master_copy_no_row": 0, "backing_row_no_photo": 0, "photos_without_file": 0}
+cancel-d-masterh-SHOTWELL-1500 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-14h-SHOTWELL-1500 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-masterh-SHOTWELL-3000 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-14h-SHOTWELL-3000 no tables (no such table: BackingPhotoTable); library files: 0
+cancel-d-masterh-SHOTWELL-5000 {"photos": 0, "backing_rows": 43, "files": 95, "dev_file_no_row": 0, "master_copy_no_row": 52, "backing_row_no_photo": 43, "photos_without_file": 0}
+cancel-d-14h-SHOTWELL-5000 {"photos": 0, "backing_rows": 22, "files": 46, "dev_file_no_row": 0, "master_copy_no_row": 24, "backing_row_no_photo": 22, "photos_without_file": 0}
+cancel-d-masterh-SHOTWELL-8000 {"photos": 0, "backing_rows": 44, "files": 96, "dev_file_no_row": 0, "master_copy_no_row": 52, "backing_row_no_photo": 44, "photos_without_file": 0}
+cancel-d-14h-SHOTWELL-8000 {"photos": 7, "backing_rows": 56, "files": 105, "dev_file_no_row": 0, "master_copy_no_row": 42, "backing_row_no_photo": 47, "photos_without_file": 0}

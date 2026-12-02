@@ -1,0 +1,70 @@
+    15.59%     0.00%  [.] data_collection_real_add_many
+    15.35%     0.00%  [.] data_collection_internal_add_many (inlined)
+    15.32%     0.00%  [.] data_set_add_many
+    15.02%     0.00%  [.] sorted_list_real_add_all
+    14.37%     1.06%  [.] sorted_list_merge_sort
+    14.07%     2.74%  [.] _sorted_list_merge_sort.isra.0
+    13.53%     0.46%  [.] library_photo_source_collection_compare_backing
+    12.04%     0.00%  [.] view_collection_add_sources
+    11.96%     0.00%  [.] view_collection_real_add_many
+     9.98%     0.43%  [.] _data_set_comparator_wrapper_comparator
+     9.87%     0.00%  [.] data_set_comparator_wrapper (inlined)
+     9.71%     0.00%  [.] 0x0005aaaab3eb57e3
+     9.68%     0.00%  [.] library_exec
+     9.68%     0.00%  [.] 0x002bffffa2000e7f
+     9.68%     0.00%  [.] 0x005fffffa22a773f
+     9.60%     2.93%  [.] thumbnail_exposure_time_ascending_comparator
+     9.46%     0.00%  [.] 0x0034ffffa2000d33
+     9.30%     0.00%  [.] 0x007bffffa1fff737
+     8.41%     0.00%  [.] photo_monitor_real_candidates_for_unknown_file
+     6.81%     0.14%  [.] library_photo_source_collection_fetch_by_matching_backing
+     6.78%     0.00%  [.] directory_monitor_query_info_queue_element_on_completed (inlined)
+     6.78%     0.00%  [.] 0x001affffa22712fb
+     6.75%     0.00%  [.] 0x0000ffffa22712b7
+     6.72%     0.05%  [.] directory_monitor_process_query_queue
+     6.59%     0.00%  [.] directory_monitor_on_monitor_notification_ready (inlined)
+     6.56%     0.00%  [.] directory_monitor_internal_notify_file_created
+     6.51%     0.00%  [.] library_monitor_real_notify_file_created
+     5.78%     3.99%  [.] media_source_get_exposure_time_unix
+     5.69%     5.67%  [.] g_type_check_instance_is_a
+     5.67%     0.00%  [.] _directory_monitor_query_info_queue_element_on_completed_gasync_ready_callback
+     5.61%     0.00%  [.] sorted_list_merge (inlined)
+     5.34%     0.00%  [.] el0t_64_sync
+     5.34%     0.00%  [.] el0t_64_sync_handler
+     5.26%     0.24%  [.] el0_svc
+     4.96%     0.00%  [.] do_el0_svc
+     4.93%     0.05%  [.] invoke_syscall.constprop.0
+     4.31%     0.00%  [.] media_source_collection_real_import_many
+     4.26%     0.00%  [.] library_photo_import_create
+     4.12%     0.00%  [.] _batch_import_display_imported_timer_gsource_func
+     4.07%     0.00%  [.] batch_import_flush_ready_sources
+     3.63%     0.00%  [.] 0x0043ffffa1e13d6f
+     3.63%     0.00%  [.] 0x0075aaaab3ca5b4f
+     3.52%     0.00%  [.] batch_import_display_imported_timer (inlined)
+     2.98%     1.19%  [.] photo_get_master_photo_row
+     2.71%     2.71%  [.] g_time_zone_get_offset
+     2.68%     0.00%  [.] 0x0000ffffa01e843f
+     2.58%     0.00%  [.] 0x0000ffffa01f5aec
+     2.28%     0.00%  [.] ____do_softirq
+     2.28%     0.00%  [.] __do_softirq
+     2.28%     0.00%  [.] __irq_exit_rcu
+     2.28%     0.00%  [.] call_on_irq_stack
+     2.28%     0.00%  [.] do_softirq_own_stack
+     2.28%     0.00%  [.] irq_exit_rcu
+     2.25%     1.22%  [.] handle_softirqs
+     2.22%     2.17%  [k] _raw_spin_unlock_irqrestore
+     2.11%     0.00%  [.] __el0_irq_handler_common
+     2.11%     0.00%  [.] el0_interrupt
+     2.11%     0.00%  [.] el0t_64_irq
+     2.11%     0.00%  [.] el0t_64_irq_handler
+     2.11%     0.00%  [.] 0x007aaaaab3cab07b
+     2.09%     0.00%  [.] 0x001dffffa2157497
+     2.09%     0.00%  [.] 0x0037ffffa21573eb
+     2.09%     0.00%  [.] 0x0075ffffa200144b
+     2.01%     0.00%  [.] 0x002effffa1e106db
+     2.01%     0.00%  [.] 0x0074ffffa21572b7
+     1.98%     1.95%  [.] pthread_mutex_unlock
+     1.95%     0.03%  [.] syscall
+     1.95%     0.00%  [.] __arm64_sys_futex
+     1.93%     0.00%  [.] do_futex
+     1.87%     0.14%  [.] futex_wake

@@ -1,0 +1,36 @@
+d-master CAMERA exit 0
+d-master2 CAMERA exit 0
+d-13 CAMERA exit 0
+d-14 CAMERA exit 0
+d-master EMBEDDED exit 0
+d-master2 EMBEDDED exit 0
+d-13 EMBEDDED exit 0
+d-14 EMBEDDED exit 0
+d-master SHOTWELL exit 0
+d-master2 SHOTWELL exit 0
+d-13 SHOTWELL exit 0
+d-14 SHOTWELL exit 0
+=== CAMERA: d-master vs d-master2
+exit 0
+=== CAMERA: d-master vs d-13
+exit 0
+=== CAMERA: d-master vs d-14
+exit 1
+=== CAMERA: d-13 vs d-14
+exit 1
+=== EMBEDDED: d-master vs d-master2
+exit 0
+=== EMBEDDED: d-master vs d-13
+exit 0
+=== EMBEDDED: d-master vs d-14
+exit 1
+=== EMBEDDED: d-13 vs d-14
+exit 1
+=== SHOTWELL: d-master vs d-master2
+exit 1
+=== SHOTWELL: d-master vs d-13
+exit 1
+=== SHOTWELL: d-master vs d-14
+exit 1
+=== SHOTWELL: d-13 vs d-14
+exit 1

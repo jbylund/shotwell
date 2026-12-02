@@ -1,0 +1,646 @@
+{
+ "mode": "sd-uhs2",
+ "build": "d-13",
+ "corpus_set": "s1-n99",
+ "exit_status": 0,
+ "ok": true,
+ "t_import_s": 16.830806,
+ "t_process_s": 19.567,
+ "lower_bound": {
+  "t_read_s": 9.14,
+  "read_mb_s": 265.3152912472647,
+  "t_decode_all_s": null,
+  "t_decode_shotwell_subset_s": null,
+  "bound_s": 9.14
+ },
+ "efficiency": 0.5430518300787259,
+ "counters_per_file": {
+  "libraw_open": 1.533,
+  "libraw_unpack": 0.067,
+  "libraw_process": 0.067,
+  "libraw_unpack_thumb": 0.733,
+  "raw_unscaled_read": 0.067,
+  "raw_scaled_read": 0.733,
+  "glycin_decode_library": 0.267,
+  "glycin_encode_jpeg": 3.067,
+  "exiv2_read_file": 4.578,
+  "exiv2_write_file": 0.333,
+  "exiv2_preview_extract": 0.533,
+  "md5_source": 0.733,
+  "library_copy": 1.0,
+  "main_process_prepared_file": 0.733,
+  "main_import_files_completed": 0.733,
+  "main_thumbnail_writer_completed": 0.733,
+  "main_flush_ready_sources": 0.059,
+  "main_display_imported_timer": 0.393,
+  "worker_prepare_files_job": 0.007,
+  "worker_prepare_file": 0.733,
+  "worker_prepared_file_import": 0.733,
+  "worker_thumbnail_writer": 0.733,
+  "worker_feeder_notify_wait": 0.03,
+  "library_photo_generate_thumbnails": 0.267,
+  "thumbnail_import_from_source": 0.267
+ },
+ "cgroup": {
+  "io_max": "254:0 rbps=262144000 wbps=max riops=max wiops=max;",
+  "memory_max": "max",
+  "import_device_io": {
+   "rbytes": 2425282560,
+   "wbytes": 2592305152,
+   "rios": 1156,
+   "wios": 4580
+  },
+  "import_device_read_per_corpus_byte": 1.0001240413452643,
+  "read_bound_device_io": {
+   "rbytes": 2425282560,
+   "wbytes": 0,
+   "rios": 1185,
+   "wios": 0
+  },
+  "container_cpu_s_during_import": 33.333963
+ },
+ "decode": {},
+ "shotwell": {
+  "benchmark": "shotwell-import",
+  "version": "34.alpha",
+  "git_version": "34.alpha",
+  "source_dir": "/corpus/sets/s1-n99/photos",
+  "library_dir": "/work/run.s1ie3G/home/Pictures",
+  "threads": 18,
+  "import_workers": 17,
+  "default_raw_developer": "CAMERA",
+  "wall_s": 16.830806,
+  "import_start_s": 0.092811,
+  "first_imported_s": 6.950987,
+  "corpus_files": 135,
+  "corpus_bytes": 2424981762,
+  "imported_files": 99,
+  "associated_files": 36,
+  "imported_bytes": 2336120541,
+  "imported_signals": 99,
+  "results": {
+   "success": 99,
+   "failed": 0,
+   "camera_failed": 0,
+   "write_failed": 0,
+   "skipped_photos": 0,
+   "skipped_files": 0,
+   "aborted": 0,
+   "already_imported": 0,
+   "corrupt_files": 0
+  },
+  "failures": 0,
+  "ok": true,
+  "throughput_mb_s": 144.08,
+  "main_thread_callbacks_s": 5.685507,
+  "main_thread_busy_fraction": 0.3378,
+  "main_loop_lag": {
+   "tick_ms": 5,
+   "ticks": 1035,
+   "max_s": 2.425239,
+   "max_end_s": 10.712902,
+   "stalls_over_20ms": 11,
+   "stall_total_over_20ms_s": 11.147202,
+   "lag_total_s": 11.642264
+  },
+  "main_loop_lag_after_completion": {
+   "tick_ms": 5,
+   "ticks": 363,
+   "max_s": 0.022539,
+   "max_end_s": 16.853689,
+   "stalls_over_20ms": 1,
+   "stall_total_over_20ms_s": 0.022539,
+   "lag_total_s": 0.185745
+  },
+  "process_cpu_s": {
+   "user": 16.98,
+   "system": 4.46
+  },
+  "peak_rss_mb": 1920.4,
+  "proc_self_io": {
+   "rchar": 6633599788,
+   "wchar": 3202029365,
+   "syscr": 716553,
+   "syscw": 645370,
+   "read_bytes": 2425282560,
+   "write_bytes": 2856452325,
+   "cancelled_write_bytes": 264503296
+  },
+  "counters": {
+   "libraw_open": {
+    "count": 207,
+    "bytes": 0,
+    "total_s": 0.057838,
+    "max_s": 0.003754,
+    "first_start_s": 3.174383,
+    "active_s": 8.994743
+   },
+   "libraw_unpack": {
+    "count": 9,
+    "bytes": 0,
+    "total_s": 2.185172,
+    "max_s": 0.305525,
+    "first_start_s": 3.215588,
+    "active_s": 9.165853
+   },
+   "libraw_process": {
+    "count": 9,
+    "bytes": 0,
+    "total_s": 1.084923,
+    "max_s": 0.205027,
+    "first_start_s": 3.504726,
+    "active_s": 8.989425
+   },
+   "libraw_unpack_thumb": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 0.044253,
+    "max_s": 0.001913,
+    "first_start_s": 3.175276,
+    "active_s": 8.994497
+   },
+   "raw_unscaled_read": {
+    "count": 9,
+    "bytes": 0,
+    "total_s": 3.511722,
+    "max_s": 0.522569,
+    "first_start_s": 3.215456,
+    "active_s": 9.303811
+   },
+   "raw_scaled_read": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 12.423225,
+    "max_s": 0.349286,
+    "first_start_s": 3.175162,
+    "active_s": 9.107905
+   },
+   "glycin_decode_library": {
+    "count": 36,
+    "bytes": 0,
+    "total_s": 3.000986,
+    "max_s": 0.106534,
+    "first_start_s": 5.141033,
+    "active_s": 9.313852
+   },
+   "glycin_decode_source": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "glycin_decode_other": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "glycin_sniff": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "glycin_encode_jpeg": {
+    "count": 414,
+    "bytes": 0,
+    "total_s": 2.135413,
+    "max_s": 0.161769,
+    "first_start_s": 3.740638,
+    "active_s": 10.799964
+   },
+   "glycin_encode_other": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "exiv2_read_file": {
+    "count": 618,
+    "bytes": 0,
+    "total_s": 2.238515,
+    "max_s": 0.087622,
+    "first_start_s": 0.142556,
+    "active_s": 16.780383
+   },
+   "exiv2_read_buffer": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "exiv2_write_file": {
+    "count": 45,
+    "bytes": 0,
+    "total_s": 0.11916,
+    "max_s": 0.005581,
+    "first_start_s": 3.902438,
+    "active_s": 8.88577
+   },
+   "exiv2_preview_extract": {
+    "count": 72,
+    "bytes": 0,
+    "total_s": 0.037952,
+    "max_s": 0.001917,
+    "first_start_s": 3.909192,
+    "active_s": 10.265533
+   },
+   "md5_source": {
+    "count": 99,
+    "bytes": 2336120541,
+    "total_s": 9.12213,
+    "max_s": 0.253353,
+    "first_start_s": 0.101863,
+    "active_s": 10.981904
+   },
+   "md5_library": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "md5_other": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "library_copy": {
+    "count": 135,
+    "bytes": 2424981762,
+    "total_s": 2.834898,
+    "max_s": 0.122469,
+    "first_start_s": 3.165086,
+    "active_s": 9.001825
+   },
+   "main_process_prepared_file": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 0.001276,
+    "max_s": 0.000132,
+    "first_start_s": 3.158568,
+    "active_s": 8.991485
+   },
+   "main_import_files_completed": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 5.505465,
+    "max_s": 0.69201,
+    "first_start_s": 3.214444,
+    "active_s": 10.963975
+   },
+   "main_thumbnail_writer_completed": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 0.000149,
+    "max_s": 8e-06,
+    "first_start_s": 5.137704,
+    "active_s": 9.407992
+   },
+   "main_flush_ready_sources": {
+    "count": 8,
+    "bytes": 0,
+    "total_s": 0.079429,
+    "max_s": 0.019225,
+    "first_start_s": 7.169684,
+    "active_s": 9.753928
+   },
+   "main_display_imported_timer": {
+    "count": 53,
+    "bytes": 0,
+    "total_s": 0.099188,
+    "max_s": 0.019872,
+    "first_start_s": 0.218035,
+    "active_s": 16.5785
+   },
+   "worker_prepare_files_job": {
+    "count": 1,
+    "bytes": 0,
+    "total_s": 12.005652,
+    "max_s": 12.005652,
+    "first_start_s": 0.101794,
+    "active_s": 12.005652
+   },
+   "worker_prepare_file": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 9.331656,
+    "max_s": 0.254878,
+    "first_start_s": 0.1018,
+    "active_s": 10.982609
+   },
+   "worker_prepared_file_import": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 17.972311,
+    "max_s": 0.523791,
+    "first_start_s": 3.16212,
+    "active_s": 9.128039
+   },
+   "worker_thumbnail_writer": {
+    "count": 99,
+    "bytes": 0,
+    "total_s": 0.573443,
+    "max_s": 0.011878,
+    "first_start_s": 3.906471,
+    "active_s": 10.27747
+   },
+   "worker_feeder_notify_wait": {
+    "count": 4,
+    "bytes": 0,
+    "total_s": 2.673513,
+    "max_s": 1.023033,
+    "first_start_s": 3.158508,
+    "active_s": 8.948937
+   },
+   "library_photo_generate_thumbnails": {
+    "count": 36,
+    "bytes": 0,
+    "total_s": 5.66481,
+    "max_s": 0.204765,
+    "first_start_s": 5.140998,
+    "active_s": 9.399611
+   },
+   "thumbnail_import_from_source": {
+    "count": 36,
+    "bytes": 0,
+    "total_s": 5.664696,
+    "max_s": 0.204762,
+    "first_start_s": 5.140998,
+    "active_s": 9.399608
+   }
+  },
+  "counters_after_completion": {
+   "libraw_open": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.003754,
+    "first_start_s": 3.174383,
+    "active_s": 0.0
+   },
+   "libraw_unpack": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.305525,
+    "first_start_s": 3.215588,
+    "active_s": 0.0
+   },
+   "libraw_process": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.205027,
+    "first_start_s": 3.504726,
+    "active_s": 0.0
+   },
+   "libraw_unpack_thumb": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.001913,
+    "first_start_s": 3.175276,
+    "active_s": 0.0
+   },
+   "raw_unscaled_read": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.522569,
+    "first_start_s": 3.215456,
+    "active_s": 0.0
+   },
+   "raw_scaled_read": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.349286,
+    "first_start_s": 3.175162,
+    "active_s": 0.0
+   },
+   "glycin_decode_library": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.106534,
+    "first_start_s": 5.141033,
+    "active_s": 0.0
+   },
+   "glycin_decode_source": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "glycin_decode_other": {
+    "count": 20,
+    "bytes": 0,
+    "total_s": 0.058026,
+    "max_s": 0.003498,
+    "first_start_s": 16.962715,
+    "active_s": 0.003836
+   },
+   "glycin_sniff": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "glycin_encode_jpeg": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.161769,
+    "first_start_s": 3.740638,
+    "active_s": 0.0
+   },
+   "glycin_encode_other": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "exiv2_read_file": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.087622,
+    "first_start_s": 0.142556,
+    "active_s": 0.0
+   },
+   "exiv2_read_buffer": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "exiv2_write_file": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.005581,
+    "first_start_s": 3.902438,
+    "active_s": 0.0
+   },
+   "exiv2_preview_extract": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.001917,
+    "first_start_s": 3.909192,
+    "active_s": 0.0
+   },
+   "md5_source": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.253353,
+    "first_start_s": 0.101863,
+    "active_s": 0.0
+   },
+   "md5_library": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "md5_other": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.0,
+    "first_start_s": 0.0,
+    "active_s": 0.0
+   },
+   "library_copy": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.122469,
+    "first_start_s": 3.165086,
+    "active_s": 0.0
+   },
+   "main_process_prepared_file": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.000132,
+    "first_start_s": 3.158568,
+    "active_s": 0.0
+   },
+   "main_import_files_completed": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.69201,
+    "first_start_s": 3.214444,
+    "active_s": 0.0
+   },
+   "main_thumbnail_writer_completed": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 8e-06,
+    "first_start_s": 5.137704,
+    "active_s": 0.0
+   },
+   "main_flush_ready_sources": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.019225,
+    "first_start_s": 7.169684,
+    "active_s": 0.0
+   },
+   "main_display_imported_timer": {
+    "count": 2,
+    "bytes": 0,
+    "total_s": 0.025921,
+    "max_s": 0.02592,
+    "first_start_s": 0.218035,
+    "active_s": 16.832397
+   },
+   "worker_prepare_files_job": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 12.005652,
+    "first_start_s": 0.101794,
+    "active_s": 0.0
+   },
+   "worker_prepare_file": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.254878,
+    "first_start_s": 0.1018,
+    "active_s": 0.0
+   },
+   "worker_prepared_file_import": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.523791,
+    "first_start_s": 3.16212,
+    "active_s": 0.0
+   },
+   "worker_thumbnail_writer": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.011878,
+    "first_start_s": 3.906471,
+    "active_s": 0.0
+   },
+   "worker_feeder_notify_wait": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 1.023033,
+    "first_start_s": 3.158508,
+    "active_s": 0.0
+   },
+   "library_photo_generate_thumbnails": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.204765,
+    "first_start_s": 5.140998,
+    "active_s": 0.0
+   },
+   "thumbnail_import_from_source": {
+    "count": 0,
+    "bytes": 0,
+    "total_s": 0.0,
+    "max_s": 0.204762,
+    "first_start_s": 5.140998,
+    "active_s": 0.0
+   }
+  }
+ }
+}

@@ -1,0 +1,16 @@
+    16.71%  libgdk_pixbuf-2.0.so.0.4400.5
+     5.32%  [kernel.kallsyms]            
+     2.56%  libc.so.6                    
+     2.40%  libjpeg.so.8.2.2             
+     1.13%  libexiv2.so.0.28.8           
+     0.58%  libglib-2.0.so.0.8800.0      
+     0.41%  libglycin-2.so.0             
+     0.36%  libgio-2.0.so.0.8800.0       
+     0.28%  libgobject-2.0.so.0.8800.0   
+     0.24%  libstdc++.so.6.0.35          
+     0.14%  libexpat.so.1.11.2           
+     0.10%  shotwell                     
+     0.04%  [vdso]                       
+     0.04%  libgee-0.8.so.2.6.1          
+     0.02%  libgexiv2-0.16.so.4.16.2     
+     0.01%  libgtk-4.so.1.2200.4         

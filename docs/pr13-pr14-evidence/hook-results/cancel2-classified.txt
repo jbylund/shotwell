@@ -1,0 +1,14 @@
+cancel2-d-masterh-SHOTWELL-10000 {"photos": 0, "backing_rows": 44, "files": 97, "dev_file_no_row": 0, "master_copy_no_row": 53, "backing_row_no_photo": 44, "photos_without_file": 0}
+cancel2-d-14h-SHOTWELL-10000 {"photos": 38, "backing_rows": 94, "files": 170, "dev_file_no_row": 0, "master_copy_no_row": 38, "backing_row_no_photo": 41, "photos_without_file": 0}
+cancel2-d-masterh-SHOTWELL-15000 {"photos": 0, "backing_rows": 45, "files": 97, "dev_file_no_row": 0, "master_copy_no_row": 52, "backing_row_no_photo": 45, "photos_without_file": 0}
+cancel2-d-14h-SHOTWELL-15000 {"photos": 99, "backing_rows": 135, "files": 234, "dev_file_no_row": 0, "master_copy_no_row": 0, "backing_row_no_photo": 0, "photos_without_file": 0}
+cancel2-d-masterh-SHOTWELL-25000 {"photos": 32, "backing_rows": 113, "files": 195, "dev_file_no_row": 0, "master_copy_no_row": 50, "backing_row_no_photo": 69, "photos_without_file": 0}
+cancel2-d-14h-SHOTWELL-25000 {"photos": 99, "backing_rows": 135, "files": 234, "dev_file_no_row": 0, "master_copy_no_row": 0, "backing_row_no_photo": 0, "photos_without_file": 0}
+cancel2-d-masterh-SHOTWELL-40000 {"photos": 26, "backing_rows": 113, "files": 195, "dev_file_no_row": 0, "master_copy_no_row": 56, "backing_row_no_photo": 76, "photos_without_file": 0}
+cancel2-d-14h-SHOTWELL-40000 {"photos": 99, "backing_rows": 135, "files": 234, "dev_file_no_row": 0, "master_copy_no_row": 0, "backing_row_no_photo": 0, "photos_without_file": 0}
+cancel2-d-masterh-EMBEDDED-4000 {"photos": 0, "backing_rows": 28, "files": 87, "dev_file_no_row": 6, "master_copy_no_row": 53, "backing_row_no_photo": 28, "photos_without_file": 0}
+cancel2-d-14h-EMBEDDED-4000 {"photos": 5, "backing_rows": 17, "files": 74, "dev_file_no_row": 14, "master_copy_no_row": 38, "backing_row_no_photo": 13, "photos_without_file": 0}
+cancel2-d-masterh-EMBEDDED-6000 {"photos": 24, "backing_rows": 59, "files": 148, "dev_file_no_row": 12, "master_copy_no_row": 53, "backing_row_no_photo": 39, "photos_without_file": 0}
+cancel2-d-14h-EMBEDDED-6000 {"photos": 84, "backing_rows": 70, "files": 175, "dev_file_no_row": 18, "master_copy_no_row": 3, "backing_row_no_photo": 0, "photos_without_file": 0}
+cancel2-d-masterh-EMBEDDED-7000 {"photos": 28, "backing_rows": 60, "files": 151, "dev_file_no_row": 12, "master_copy_no_row": 51, "backing_row_no_photo": 36, "photos_without_file": 0}
+cancel2-d-14h-EMBEDDED-7000 {"photos": 82, "backing_rows": 70, "files": 175, "dev_file_no_row": 18, "master_copy_no_row": 5, "backing_row_no_photo": 2, "photos_without_file": 0}
