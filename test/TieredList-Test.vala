@@ -7,6 +7,8 @@
 
 public class Item : Object {
     public int id;
+    // what the searches sort by
+    public int key;
     
     public static int live = 0;
     
@@ -715,6 +717,75 @@ void test_layouts() {
     assert(Item.live == before);
 }
 
+int64 key_cmp(void *a, void *b) {
+    return ((Item *) a)->key - ((Item *) b)->key;
+}
+
+Item keyed(int key) {
+    Item item = new_item();
+    item.key = key;
+    
+    return item;
+}
+
+// The first position from low on whose key is greater, in the mirror
+int expected_upper_bound(Gee.ArrayList<Item> mirror, int key, int low) {
+    int position = low;
+    while (position < mirror.size && mirror[position].key <= key)
+        position++;
+    
+    return position;
+}
+
+// A sorted list in every layout, with keys that repeat, built from both ends so that the offsets
+// wrap, and changed between the searches
+TieredList<Item>[] sorted_lists() {
+    TieredList<Item>[] lists = {};
+    for (int layout = 0; layout < LAYOUTS.length / LAYOUT_FIELDS; layout++)
+        lists += new_layout(layout);
+    lists += new TieredList<Item>.with_width_bits(1);
+    lists += new TieredList<Item>.with_width_bits(2);
+    lists += new TieredList<Item>();
+    
+    return lists;
+}
+
+void test_upper_bound() {
+    TieredList<Item>[] lists = sorted_lists();
+    for (int which = 0; which < lists.length; which++) {
+        TieredList<Item> list = lists[which];
+        Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+        Rand rand = new Rand.with_seed(600 + which);
+        for (int round = 0; round < 300; round++) {
+            // a few changes, kept sorted: in at the place of the key, or out anywhere
+            for (int change = rand.int_range(0, 8); change > 0; change--) {
+                if (mirror.size < 20 || rand.int_range(0, 100) < (round < 200 ? 75 : 30)) {
+                    Item item = keyed(rand.int_range(0, 400));
+                    int at = expected_upper_bound(mirror, item.key, 0);
+                    list.insert(at, item);
+                    mirror.insert(at, item);
+                } else {
+                    int at = rand.int_range(0, mirror.size);
+                    list.remove_at(at);
+                    mirror.remove_at(at);
+                }
+            }
+            
+            for (int search = 0; search < 20; search++) {
+                Item probe = keyed(rand.int_range(-2, 403));
+                int low = rand.int_range(0, 3) == 0 ? 0 : rand.int_range(0, mirror.size + 1);
+                int found = list.upper_bound(probe, key_cmp, low);
+                int expected = expected_upper_bound(mirror, probe.key, low);
+                if (found != expected) {
+                    error("list %d, size %d: upper_bound(%d, low %d) is %d, expected %d", which,
+                        mirror.size, probe.key, low, found, expected);
+                }
+            }
+        }
+        check_same(list, mirror, "upper_bound");
+    }
+}
+
 void bench() {
     Rand rand = new Rand.with_seed(7);
     print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
@@ -924,6 +995,7 @@ void main(string[] args) {
     Test.add_func("/tiered-list/scattered", test_scattered);
     Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);
     Test.add_func("/tiered-list/layouts", test_layouts);
+    Test.add_func("/tiered-list/upper-bound", test_upper_bound);
     if (Environment.get_variable("TIERED_LIST_BENCH") != null) {
         Test.add_func("/tiered-list/bench", bench);
         Test.add_func("/tiered-list/bench-batch", bench_batch);

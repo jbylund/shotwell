@@ -28,6 +28,10 @@
 //
 // The items are owned references.  They are moved between slots as raw pointers, without taking
 // and dropping a reference, so every slot holds either nothing or exactly one reference.
+// How a search of a sorted TieredList compares two items, as plain pointers: less than 0, 0 or more
+// than 0 as the first is before, the same as or after the second
+public delegate int64 TieredListCompare(void *a, void *b);
+
 public class TieredList<G> : Gee.AbstractList<G> {
     // The levels of the tree, the leaves included
     private const int TIERS = 3;
@@ -327,6 +331,103 @@ public class TieredList<G> : Gee.AbstractList<G> {
     // The slot of position in_leaf of a leaf
     private inline int leaf_slot(Node<G> holder, int leaf, int in_leaf) {
         return (leaf << leaf_bits) | ((in_leaf + holder.leaf_offsets[leaf]) & ((1 << leaf_bits) - 1));
+    }
+    
+    // The path of the last search from the root to a leaf: at each height (0, the leaf, up to
+    // top) the node (at height 0, the node above the leaf, and the number of the leaf in
+    // finger_leaf), and the positions of the list finger_lo .. finger_hi - 1 that are in it one
+    // after the other, from the position finger_at of the node on.  It holds while the list does
+    // not change and finger_valid is set.
+    private void *[] finger_node = new void *[TIERS];
+    private int[] finger_lo = new int[TIERS];
+    private int[] finger_hi = new int[TIERS];
+    private int[] finger_at = new int[TIERS];
+    private int finger_leaf = 0;
+    private bool finger_valid = false;
+    private int finger_stamp = 0;
+    
+    // The item at position, for a comparison (an unowned pointer).  The descent starts at the
+    // lowest node of the finger that holds the position, and the finger follows it.
+    private void *probe(int position) {
+        int height = 0;
+        if (finger_valid && finger_stamp == stamp) {
+            while (height < top && (position < finger_lo[height] || position >= finger_hi[height]))
+                height++;
+        } else {
+            height = top;
+            finger_node[top] = root;
+            finger_lo[top] = 0;
+            finger_hi[top] = count;
+            finger_at[top] = 0;
+            finger_leaf = 0;
+            finger_valid = true;
+            finger_stamp = stamp;
+        }
+        
+        unowned Node<G> node = (Node<G>) finger_node[height];
+        int index = finger_at[height] + (position - finger_lo[height]);
+        while (height > 0) {
+            int child_bits = child_bits(height);
+            int slot = (index + node.offset) & ((1 << (child_bits + node_bits)) - 1);
+            index = slot & ((1 << child_bits) - 1);
+            if (height > 1)
+                node = node.children[slot >> child_bits];
+            else
+                finger_leaf = slot >> child_bits;
+            // the positions of the child, as far as they are in the node above
+            int lo = int.max(position - index, finger_lo[height]);
+            int hi = int.min(position + (1 << child_bits) - index, finger_hi[height]);
+            height--;
+            finger_node[height] = node;
+            finger_lo[height] = lo;
+            finger_hi[height] = hi;
+            finger_at[height] = index - (position - lo);
+        }
+        
+        return raw(node.items)[leaf_slot(node, finger_leaf, index)];
+    }
+    
+    // The first position from low on whose item is after item by cmp (or the size), for a list that
+    // is sorted by cmp: the place a new item goes after the items equal to it.  The search starts
+    // at low and steps further each time (galloping), so that an item that is close to low costs
+    // little, then bisects.
+    private int gallop_upper_bound(void *item, TieredListCompare cmp, int low) {
+        int high = count;
+        if (low >= high || cmp(probe(low), item) > 0)
+            return low;
+        
+        int known_le = low;
+        int step = 1;
+        int probe_at = low + step;
+        while (probe_at < high && cmp(probe(probe_at), item) <= 0) {
+            known_le = probe_at;
+            step <<= 1;
+            probe_at = low + step;
+        }
+        if (probe_at > high)
+            probe_at = high;
+        
+        int lo = known_le + 1;
+        int hi = probe_at;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (cmp(probe(mid), item) > 0)
+                hi = mid;
+            else
+                lo = mid + 1;
+        }
+        
+        return lo;
+    }
+    
+    // The first position from low on whose item is after item by cmp, or the size: where item goes
+    // in a list sorted by cmp, after the items equal to it.  It reads the items in the tree, without
+    // taking references, and does not go down from the root for each.
+    public int upper_bound(G item, TieredListCompare cmp, int low = 0) {
+        assert(low >= 0 && low <= count);
+        finger_valid = false;
+        
+        return gallop_upper_bound((void *) item, cmp, low);
     }
     
     public override G get(int index) {
