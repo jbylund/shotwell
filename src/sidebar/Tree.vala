@@ -553,10 +553,13 @@ public class Sidebar.Tree : Gtk.TreeView {
         assert(!entry_map.has_key(entry));
         entry_map.set(entry, wrapper);
         
-        store.set(assoc_iter, Columns.NAME, get_name_for_entry(entry));
-        store.set(assoc_iter, Columns.TOOLTIP, guarded_markup_escape_text(entry.get_sidebar_tooltip()));
-        store.set(assoc_iter, Columns.WRAPPER, wrapper);
-        load_entry_icons(assoc_iter);
+        // one call: the model announces each call as a changed row
+        store.set(assoc_iter,
+            Columns.NAME, get_name_for_entry(entry),
+            Columns.TOOLTIP, guarded_markup_escape_text(entry.get_sidebar_tooltip()),
+            Columns.WRAPPER, wrapper,
+            Columns.ICON, get_icon_for_entry(entry),
+            -1);
         
         entry.sidebar_tooltip_changed.connect(on_sidebar_tooltip_changed);
         entry.sidebar_icon_changed.connect(on_sidebar_icon_changed);
@@ -847,21 +850,22 @@ public class Sidebar.Tree : Gtk.TreeView {
         destroying_page(entry, page);
     }
     
+    private Icon? get_icon_for_entry(Sidebar.Entry entry) {
+        try {
+            string? name = entry.get_sidebar_icon();
+            if (name != null)
+                return Icon.new_for_string(name);
+        } catch (Error e) { }
+        
+        return null;
+    }
+    
     private void load_entry_icons(Gtk.TreeIter iter) {
         EntryWrapper? wrapper = get_wrapper_at_iter(iter);
-        Icon? icon = null;
         if (wrapper == null)
             return;
-
-        try {
-            string? name = wrapper.entry.get_sidebar_icon();
-            if (name != null) {
-                icon = Icon.new_for_string (name);
-            }
-        } catch (Error e) { }
-
-
-        store.set(iter, Columns.ICON, icon);
+        
+        store.set(iter, Columns.ICON, get_icon_for_entry(wrapper.entry));
     }
     
     private bool on_selection(Gtk.TreeSelection selection, Gtk.TreeModel model, Gtk.TreePath path,

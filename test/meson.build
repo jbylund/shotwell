@@ -72,6 +72,22 @@ asyncable_background_job_test = executable('asyncable-background-job-test',
   ['testAsyncableBackgroundJob.vala'],
   dependencies: [gee, gio, threads_lib_dep])
 
+# Sidebar.Tree with a Gtk.TreeStore and fake entries; stubs.vala stands in for the rest of the
+# application. It needs a display, which xvfb-run provides when it is installed; without any
+# display the test is skipped.
+sidebar_tree_test = executable('sidebar-tree-test',
+                               ['sidebar/SidebarTree-Test.vala',
+                                'sidebar/stubs.vala',
+                                'sidebar/Tree.vala',
+                                'sidebar/Branch.vala',
+                                'sidebar/Entry.vala',
+                                'sidebar/common.vala'],
+                               dependencies : [gio, gee, gtk])
+xvfb_run = find_program('xvfb-run', required : false)
+sidebar_tree_env = environment()
+sidebar_tree_env.set('GTK_A11Y', 'none')
+sidebar_tree_env.set('GSETTINGS_BACKEND', 'memory')
+
 test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
 test('raw-developer', raw_developer_test)
@@ -170,3 +186,10 @@ folder_walk_test = executable('folder-walk-test',
   dependencies: [gee, gio])
 
 test('folder-walk', folder_walk_test)
+if xvfb_run.found()
+  sidebar_tree_env.set('GDK_BACKEND', 'x11')
+  test('sidebar-tree', xvfb_run, args : ['-a', sidebar_tree_test], env : sidebar_tree_env,
+       timeout : 900)
+else
+  test('sidebar-tree', sidebar_tree_test, env : sidebar_tree_env, timeout : 900)
+endif
