@@ -229,8 +229,13 @@ public abstract class MediaPage : CheckerboardPage {
         get_action ("ViewComment").change_state (Config.Facade.get_instance ().get_display_photo_comments ());
         get_action ("ViewRatings").change_state (Config.Facade.get_instance ().get_display_photo_ratings ());
         get_action ("ViewTags").change_state (Config.Facade.get_instance ().get_display_photo_tags ());
-        get_action ("SortBy").change_state ("%d".printf (sort_by));
-        get_action ("Sort").change_state (sort_order ? "ascending" : "descending");
+        // Both sort actions take their state from the configuration first, and then the view is
+        // sorted once, as on_sort_changed() sorts it, for the two together.
+        ((GLib.SimpleAction) get_action ("SortBy")).set_state (new Variant.string ("%d".printf (sort_by)));
+        ((GLib.SimpleAction) get_action ("Sort")).set_state (
+            new Variant.string (sort_order ? "ascending" : "descending"));
+        set_view_comparator (get_menu_sort_by (), get_menu_sort_order ());
+        set_config_photos_sort (get_menu_sort_order (), get_menu_sort_by ());
 
         var d = Config.Facade.get_instance().get_default_raw_developer();
         var action = new GLib.SimpleAction.stateful("RawDeveloper",
