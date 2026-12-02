@@ -78,3 +78,20 @@ Measured: reading all rows of the 451 MB database of 1,003,000 photos takes **0.
 First check, 50,000 photos, monitor on, two runs of each build from the same snapshot: upstream `import_start_s` 1.48 and 1.44 s; v2 with the sidebar change 0.94 and 0.93 s. The copy of the snapshot is 1.4 s and is not in those figures.
 
 **Confound in the table above:** the figures of 2026-12-01 were measured on libraries that had also had test imports of 3,000 photos with scattered dates (about 1,000 new events each), so they have more events than a snapshot of the same size. The sidebar builds a row for each event, so the events change the start-up. Re-measure the table with the snapshots before using it as a baseline.
+
+## Baseline from the snapshots (2026-12-02; supersedes the table above)
+
+Each build starts on a copy of the same snapshot (made by upstream master, 30 photos to an event, 300 real imported photos and the rest seeded; `run-startup.sh`), monitor on, headless, `import_start_s` in seconds, 3 interleaved runs (the spread is within 0.1 s at 100,000 photos and within 1.1 s at 1,000,000 for upstream, within 0.3 s for v2). Raw lines: `import-measurements/startup-2026-12-02/baseline-lines.txt`.
+
+| Photos | Upstream 50284cf0 | Upstream + sidebar change (PR 66) | v2 (`v2sb`) | v2, monitor off |
+|---:|---:|---:|---:|---:|
+| 100,000 | 2.83 s | 2.55 s | 1.82 s | not run |
+| 500,000 | 16.2 s | 13.9 s | 9.07 s | 9.12 s |
+| 1,000,000 | 38.0 s | 29.7 s | 18.9 s | 19.3 s |
+
+Per photo, in microseconds: upstream 28, 32, 38 (it grows with the size); upstream + PR 66 26, 28, 30; v2 18, 18, 19 (a straight line).
+
+- **The sidebar change alone is worth 10% at 100,000 photos, 14% at 500,000 and 22% at 1,000,000.** The "4 times" of the table above came from libraries with more events than a snapshot of that size has (see the confound there); on the clean snapshots the sidebar is one cost among several.
+- **v2 is another 29% to 36% faster than upstream + PR 66** (1.82 against 2.55 s, 9.07 against 13.9 s, 18.9 against 29.7 s). v2 carries the work of the composite (the sorted list, the "do not sort a DataSet that is already in order" change, and others); which of them it is has not been measured. For upstream based work the baseline is **upstream + PR 66: 29.7 s at 1,000,000 photos**.
+- **The monitor is not a factor in start-up:** v2 with the monitor off is 9.12 s and 19.3 s, the same as with it on (9.07 and 18.9 s; the difference is under 2%).
+- The floor estimated above is 2 to 3 s for 1,000,000 photos with every photo in memory and nothing derived; upstream is 13 to 19 times that, v2 6 to 9 times.
