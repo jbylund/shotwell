@@ -1141,7 +1141,13 @@ private void test_random() {
     int[] counts = new int[16];
     int next_checkpoint = 100;
     start = get_monotonic_time();
-    for (int op = 1; op <= operations && !h.failed; op++) {
+    int executed = 0;
+    int attempts = 0;
+    for (int op = 1; executed < operations && attempts < 6 * operations && !h.failed; op++) {
+        attempts++;
+        executed = 0;
+        foreach (int c in counts)
+            executed += c;
         int roll = (int) h.rng.int_range(0, 100);
         MBranch? mb = h.pick_branch();
         if (mb == null)
@@ -1198,6 +1204,15 @@ private void test_random() {
         } else if (roll < 97) {
             // hide and show: only branches that do not hide themselves
             MBranch? m = h.pick_branch(false);
+            if (m != null && m.in_tree && m.shown && h.rng.int_range(0, 3) != 0) {
+                // look for a branch that is hidden, to show it
+                foreach (MBranch other in h.mbranches) {
+                    if (other.in_tree && !other.shown && !other.hide_if_empty) {
+                        m = other;
+                        break;
+                    }
+                }
+            }
             if (m != null && m.in_tree && !m.hide_if_empty) {
                 counts[9]++;
                 h.set_branch_shown(m, !m.shown);
@@ -1212,15 +1227,19 @@ private void test_random() {
                     h.regraft(m);
             }
         }
-        if (op >= next_checkpoint) {
+        if (executed >= next_checkpoint) {
             next_checkpoint += 100;
             if (h.verify_structure())
                 h.verify_lookups(h.sample(40));
         }
     }
+    executed = 0;
+    foreach (int c in counts)
+        executed += c;
+    h.check(executed >= operations, "only %d of %d operations could be run".printf(executed, operations));
     stderr.printf("%d operations in %.2f s: add %d, add group %d, remove %d, reparent %d, reorder %d, "
         + "reorder children %d, change %d, select %d, lookups %d, show/hide %d, prune/graft %d\n",
-        operations, (get_monotonic_time() - start) / 1e6, counts[0], counts[1], counts[2], counts[3],
+        executed, (get_monotonic_time() - start) / 1e6, counts[0], counts[1], counts[2], counts[3],
         counts[4], counts[5], counts[6], counts[7], counts[8], counts[9], counts[10]);
 
     // everything: the structure, and every entry through the tree

@@ -30,13 +30,22 @@ MEASURED in the benchmark image (shotwell-bench:p8), the whole suite through `bu
 | new (`joe/sidebar-iters`) | 5 of 5 OK | OK, 12 s | 20000 adds 0.3 s, operations 10.6 s |
 | old (`upstream/master`) | 5 of 5 OK | OK, 100.6 s | 20000 adds 2.3 s, operations 97.3 s |
 
-(The times of the random case are from the direct valac run under xvfb, the 12 s and 100.6 s from meson.) Further seeds on the new code, direct run: seeds 1, 2 and 3 pass. Seed 3 on the old code did not finish: the machine lock was held by other benchmark runs for hours, so that run was cancelled (not measured).
+(The times of the random case are from the direct valac run under xvfb, the 12 s and 100.6 s from meson.) 
 
-Not every operation of the random case is run: an operation is skipped when no suitable entry or branch is found. MEASURED: seed 12345 runs 1906 of the 2000 draws, seed 1 only 746 (the printed "2000 operations" is the number of draws, not of executed operations; the printed counts per kind are the executed ones). A change that counts executed operations and runs on until 2000 are done was written but not run (the lock was not free), so it is not committed; it is the patch `loop-fix-unverified.patch` described in the report.
+The random loop counts executed operations and runs until 2000 have been executed (at most 6 times as many draws), and fails if it cannot. MEASURED, direct valac run under xvfb, one container per batch, under the lock. Every run executed 2001 operations (the checkpoint rounding) and passed:
+
+| Seed | new: operations executed, time | old: operations executed, time |
+| --- | --- | --- |
+| 1 | 2001, 20.8 s | 2001, 298.2 s |
+| 2 | 2001, 20.3 s | not run |
+| 3 | 2001, 15.2 s | 2001, 181.3 s (earlier run, same test) |
+| 12345 | 2001, 18.8 s | 2001, 207.3 s |
+
+Executed per kind, seed 12345 on both versions: add 460, add group 78, remove 214, reparent 239, reorder 204, reorder children 111, change 248, select 224, lookups 124, show/hide 58, prune/graft 41. The whole-suite meson runs in the table above were made with the earlier loop (about 1900 executed operations with seed 12345); the tree behaviour and the test cases are the same.
 
 ## Mutations of the new Tree.vala (not committed)
 
-Each one was compiled in place of `src/sidebar/Tree.vala` and run with the whole test (MEASURED, valac in the benchmark image, same sources as the meson build). Every one fails the test.
+Each one was compiled in place of `src/sidebar/Tree.vala` and run with the whole test (MEASURED, valac in the benchmark image, same sources as the meson build). Every one fails the test. Rerun against the fixed loop (MEASURED, valac in the benchmark image): m1 and m4 abort in `reparent` after `remove` passed; m2 fails `move_and_reorder`; m3 and m5 fail the first test; m6 fails `reparent`; m7 aborts in `remove`. The results in the table are the same as before the loop fix.
 
 | Mutation | What it breaks | Result (MEASURED) |
 | --- | --- | --- |
