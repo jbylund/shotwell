@@ -273,63 +273,70 @@ private class BasicProperties : Properties {
 
         photo_count = 0;
         video_count = 0;
-        foreach (DataView view in iter) {
-            DataSource source = view.get_source();
+        // foreach() goes through the list that holds the views itself, without an iterator
+        iter.foreach((view) => {
+            add_to_multiple_properties(view);
 
-            if (source is PhotoSource || source is PhotoImportSource) {
-                var exposure_time = (source is PhotoSource) ?
-                    ((PhotoSource) source).get_exposure_time() :
-                    ((PhotoImportSource) source).get_exposure_time();
+            return true;
+        });
+    }
 
-                if (exposure_time != null) {
-                    if (start_time == null || exposure_time.compare(start_time) < 0)
-                        start_time = exposure_time;
+    private void add_to_multiple_properties(DataView view) {
+        DataSource source = view.get_source();
 
-                    if (end_time == null || exposure_time.compare(end_time) > 0)
-                        end_time = exposure_time;
-                }
+        if (source is PhotoSource || source is PhotoImportSource) {
+            var exposure_time = (source is PhotoSource) ?
+                ((PhotoSource) source).get_exposure_time() :
+                ((PhotoImportSource) source).get_exposure_time();
 
-                photo_count++;
-            } else if (source is EventSource) {
-                EventSource event_source = (EventSource) source;
-          
-                if (event_count == -1)
-                    event_count = 0;
+            if (exposure_time != null) {
+                if (start_time == null || exposure_time.compare(start_time) < 0)
+                    start_time = exposure_time;
 
-                if ((start_time == null || event_source.get_start_time().compare(start_time) < 0) &&
-                    event_source.get_start_time() != null ) {
-                    start_time = event_source.get_start_time();
-                }
-                if ((end_time == null || event_source.get_end_time().compare(end_time) > 0) &&
-                    event_source.get_end_time() != null ) {
-                    end_time = event_source.get_end_time();
-                } else if (end_time == null || event_source.get_start_time().compare(end_time) > 0) {
-                    end_time = event_source.get_start_time();
-                }
-
-                int event_photo_count;
-                int event_video_count;
-                MediaSourceCollection.count_media(event_source.get_media(), out event_photo_count,
-                    out event_video_count);
-
-                photo_count += event_photo_count;
-                video_count += event_video_count;
-                event_count++;
-            } else if (source is VideoSource || source is VideoImportSource) {
-                var exposure_time = (source is VideoSource) ?
-                    ((VideoSource) source).get_exposure_time() :
-                    ((VideoImportSource) source).get_exposure_time();
-
-                if (exposure_time != null) {
-                    if (start_time == null || exposure_time.compare(start_time) < 0)
-                        start_time = exposure_time;
-
-                    if (end_time == null || exposure_time.compare(end_time) > 0)
-                        end_time = exposure_time;
-                }
-
-                video_count++;
+                if (end_time == null || exposure_time.compare(end_time) > 0)
+                    end_time = exposure_time;
             }
+
+            photo_count++;
+        } else if (source is EventSource) {
+            EventSource event_source = (EventSource) source;
+          
+            if (event_count == -1)
+                event_count = 0;
+
+            if ((start_time == null || event_source.get_start_time().compare(start_time) < 0) &&
+                event_source.get_start_time() != null ) {
+                start_time = event_source.get_start_time();
+            }
+            if ((end_time == null || event_source.get_end_time().compare(end_time) > 0) &&
+                event_source.get_end_time() != null ) {
+                end_time = event_source.get_end_time();
+            } else if (end_time == null || event_source.get_start_time().compare(end_time) > 0) {
+                end_time = event_source.get_start_time();
+            }
+
+            int event_photo_count;
+            int event_video_count;
+            MediaSourceCollection.count_media(event_source.get_media(), out event_photo_count,
+                out event_video_count);
+
+            photo_count += event_photo_count;
+            video_count += event_video_count;
+            event_count++;
+        } else if (source is VideoSource || source is VideoImportSource) {
+            var exposure_time = (source is VideoSource) ?
+                ((VideoSource) source).get_exposure_time() :
+                ((VideoImportSource) source).get_exposure_time();
+
+            if (exposure_time != null) {
+                if (start_time == null || exposure_time.compare(start_time) < 0)
+                    start_time = exposure_time;
+
+                if (end_time == null || exposure_time.compare(end_time) > 0)
+                    end_time = exposure_time;
+            }
+
+            video_count++;
         }
     }
 
