@@ -631,32 +631,40 @@ public class TieredList<G> : Gee.AbstractList<G> {
         }
     }
     
-    // Moves the items of positions first .. first + length - 1 of the node right by incoming.length
-    // places: the window gets the incoming items, followed by its own items, and what no longer
-    // fits is returned (as many items as came in, in order).  Owned pointers throughout.
-    private void *[] shift_right_k(Node<G> node, int height, int first, int length,
-        void *[] incoming) {
-        int k = incoming.length;
+    // A buffer for the items that a shift of more than one place carries, for as many as the
+    // largest run so far
+    private void *[] spare = new void *[0];
+    
+    private static void copy_pointers(void **to, void **from, int count) {
+        Memory.copy(to, from, (size_t) count * sizeof(void *));
+    }
+    
+    // Moves the items of positions first .. first + length - 1 of the node right by k places: the
+    // window gets the k items of carry, followed by its own items, and what no longer fits goes
+    // back in carry (k items, in order).  Owned pointers throughout; tmp has room for k.
+    private void shift_right_k(Node<G> node, int height, int first, int length, void **carry, int k,
+        void **tmp) {
         if (length == 0)
-            return incoming;
+            return;
         
         if (height == 0) {
             ensure_storage(node, 0);
             void **slots = raw(node.items);
-            int mask = (1 << leaf_bits) - 1;
+            int size = 1 << leaf_bits;
             int offset = node.offset;
-            void *[] merged = new void *[k + length];
-            for (int ctr = 0; ctr < k; ctr++)
-                merged[ctr] = incoming[ctr];
-            for (int ctr = 0; ctr < length; ctr++)
-                merged[k + ctr] = slots[(first + ctr + offset) & mask];
-            for (int ctr = 0; ctr < length; ctr++)
-                slots[(first + ctr + offset) & mask] = merged[ctr];
-            void *[] outgoing = new void *[k];
-            for (int ctr = 0; ctr < k; ctr++)
-                outgoing[ctr] = merged[length + ctr];
+            if (k <= length) {
+                copy_out(slots, size, offset, first + length - k, tmp, k, false);
+                move_slots(slots, size, offset, first, first + k, length - k);
+                copy_in(slots, size, offset, first, carry, k);
+            } else {
+                // the last k - length of carry pass through, followed by the whole window
+                copy_pointers(tmp, &carry[length], k - length);
+                copy_out(slots, size, offset, first, &tmp[k - length], length, false);
+                copy_in(slots, size, offset, first, carry, length);
+            }
+            copy_pointers(carry, tmp, k);
             
-            return outgoing;
+            return;
         }
         
         ensure_storage(node, height);
@@ -670,45 +678,46 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int last_child = end >> child_bits;
         
         if (first_child == last_child && start + length - 1 < node_capacity) {
-            return shift_right_k(child_of(node, height, first_child), height - 1, start & child_mask,
-                length, incoming);
+            shift_right_k(child_of(node, height, first_child), height - 1, start & child_mask, length,
+                carry, k, tmp);
+            
+            return;
         }
         
-        void *[] carry = shift_right_k(child_of(node, height, first_child), height - 1,
-            start & child_mask, (1 << child_bits) - (start & child_mask), incoming);
+        shift_right_k(child_of(node, height, first_child), height - 1, start & child_mask,
+            (1 << child_bits) - (start & child_mask), carry, k, tmp);
         for (int ci = (first_child + 1) & child_count_mask; ci != last_child;
             ci = (ci + 1) & child_count_mask)
-            carry = rotate_in(child_of(node, height, ci), height - 1, carry);
-        
-        return shift_right_k(child_of(node, height, last_child), height - 1, 0,
-            (end & child_mask) + 1, carry);
+            rotate_in(child_of(node, height, ci), height - 1, carry, k, tmp);
+        shift_right_k(child_of(node, height, last_child), height - 1, 0, (end & child_mask) + 1,
+            carry, k, tmp);
     }
     
-    // Moves the items of positions first .. first + length - 1 of the node left by incoming.length
-    // places: the first items of the window are returned, and the incoming ones follow its rest.
-    private void *[] shift_left_k(Node<G> node, int height, int first, int length,
-        void *[] incoming) {
-        int k = incoming.length;
+    // Moves the items of positions first .. first + length - 1 of the node left by k places: the
+    // first k items of the window go out in carry, and the k items of carry follow its rest.
+    private void shift_left_k(Node<G> node, int height, int first, int length, void **carry, int k,
+        void **tmp) {
         if (length == 0)
-            return incoming;
+            return;
         
         if (height == 0) {
             ensure_storage(node, 0);
             void **slots = raw(node.items);
-            int mask = (1 << leaf_bits) - 1;
+            int size = 1 << leaf_bits;
             int offset = node.offset;
-            void *[] merged = new void *[k + length];
-            for (int ctr = 0; ctr < length; ctr++)
-                merged[ctr] = slots[(first + ctr + offset) & mask];
-            for (int ctr = 0; ctr < k; ctr++)
-                merged[length + ctr] = incoming[ctr];
-            for (int ctr = 0; ctr < length; ctr++)
-                slots[(first + ctr + offset) & mask] = merged[k + ctr];
-            void *[] outgoing = new void *[k];
-            for (int ctr = 0; ctr < k; ctr++)
-                outgoing[ctr] = merged[ctr];
+            if (k <= length) {
+                copy_out(slots, size, offset, first, tmp, k, false);
+                move_slots(slots, size, offset, first + k, first, length - k);
+                copy_in(slots, size, offset, first + length - k, carry, k);
+            } else {
+                // the whole window goes out, followed by the first k - length of carry
+                copy_out(slots, size, offset, first, tmp, length, false);
+                copy_pointers(&tmp[length], carry, k - length);
+                copy_in(slots, size, offset, first, &carry[k - length], length);
+            }
+            copy_pointers(carry, tmp, k);
             
-            return outgoing;
+            return;
         }
         
         ensure_storage(node, height);
@@ -722,57 +731,50 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int last_child = end >> child_bits;
         
         if (first_child == last_child && start + length - 1 < node_capacity) {
-            return shift_left_k(child_of(node, height, first_child), height - 1, start & child_mask,
-                length, incoming);
+            shift_left_k(child_of(node, height, first_child), height - 1, start & child_mask, length,
+                carry, k, tmp);
+            
+            return;
         }
         
-        void *[] carry = shift_left_k(child_of(node, height, last_child), height - 1, 0,
-            (end & child_mask) + 1, incoming);
+        shift_left_k(child_of(node, height, last_child), height - 1, 0, (end & child_mask) + 1,
+            carry, k, tmp);
         for (int ci = (last_child - 1) & child_count_mask; ci != first_child;
             ci = (ci - 1) & child_count_mask)
-            carry = rotate_out(child_of(node, height, ci), height - 1, carry);
-        
-        return shift_left_k(child_of(node, height, first_child), height - 1, start & child_mask,
-            (1 << child_bits) - (start & child_mask), carry);
+            rotate_out(child_of(node, height, ci), height - 1, carry, k, tmp);
+        shift_left_k(child_of(node, height, first_child), height - 1, start & child_mask,
+            (1 << child_bits) - (start & child_mask), carry, k, tmp);
     }
     
-    // A node that the range covers completely: the incoming items go in at its start and the
-    // same number come out at its end.  With fewer than the node holds this is a change of the
-    // offset and the items that change places.
-    private void *[] rotate_in(Node<G> child, int height, void *[] incoming) {
-        int k = incoming.length;
+    // A node that the range covers completely: the k items of carry go in at its start and the
+    // same number come out at its end, into carry.  With fewer than the node holds this is a
+    // change of the offset and the items that change places.
+    private void rotate_in(Node<G> child, int height, void **carry, int k, void **tmp) {
         int child_capacity = 1 << (leaf_bits + height * node_bits);
-        void *[] outgoing = new void *[k];
         if (k < child_capacity) {
             for (int ctr = 0; ctr < k; ctr++)
-                outgoing[ctr] = swap_at(child, height, child_capacity - k + ctr, incoming[ctr]);
+                carry[ctr] = swap_at(child, height, child_capacity - k + ctr, carry[ctr]);
             child.offset = (child.offset - k) & (child_capacity - 1);
         } else {
-            for (int ctr = 0; ctr < k - child_capacity; ctr++)
-                outgoing[ctr] = incoming[child_capacity + ctr];
+            copy_pointers(tmp, &carry[child_capacity], k - child_capacity);
             for (int ctr = 0; ctr < child_capacity; ctr++)
-                outgoing[k - child_capacity + ctr] = swap_at(child, height, ctr, incoming[ctr]);
+                tmp[k - child_capacity + ctr] = swap_at(child, height, ctr, carry[ctr]);
+            copy_pointers(carry, tmp, k);
         }
-        
-        return outgoing;
     }
     
-    private void *[] rotate_out(Node<G> child, int height, void *[] incoming) {
-        int k = incoming.length;
+    private void rotate_out(Node<G> child, int height, void **carry, int k, void **tmp) {
         int child_capacity = 1 << (leaf_bits + height * node_bits);
-        void *[] outgoing = new void *[k];
         if (k < child_capacity) {
             for (int ctr = 0; ctr < k; ctr++)
-                outgoing[ctr] = swap_at(child, height, ctr, incoming[ctr]);
+                carry[ctr] = swap_at(child, height, ctr, carry[ctr]);
             child.offset = (child.offset + k) & (child_capacity - 1);
         } else {
             for (int ctr = 0; ctr < child_capacity; ctr++)
-                outgoing[ctr] = swap_at(child, height, ctr, incoming[k - child_capacity + ctr]);
-            for (int ctr = 0; ctr < k - child_capacity; ctr++)
-                outgoing[child_capacity + ctr] = incoming[ctr];
+                tmp[ctr] = swap_at(child, height, ctr, carry[k - child_capacity + ctr]);
+            copy_pointers(&tmp[child_capacity], carry, k - child_capacity);
+            copy_pointers(carry, tmp, k);
         }
-        
-        return outgoing;
     }
     
     // The items at positions lo .. hi - 1 of the node, taken out (the slots are left empty) or
@@ -853,17 +855,25 @@ public class TieredList<G> : Gee.AbstractList<G> {
         load(take_all(), needed);
     }
     
-    // Inserts the items, owned pointers, so that the first is at position index
-    private void insert_run_raw(int index, void *[] items) {
-        int k = items.length;
+    private void **spare_for(int k) {
+        if (spare.length < k)
+            spare = new void *[k];
+        
+        return spare;
+    }
+    
+    // Inserts the k items at items, owned pointers, so that the first is at position index.  The
+    // array is used as the carry of the shift and holds nothing of value after it.
+    private void insert_run_raw(int index, void **items, int k) {
         if (count + k > capacity)
             grow_for(count + k);
         
+        void **tmp = spare_for(k);
         if (index < count / 2) {
             root.offset = (root.offset - k) & (capacity - 1);
-            shift_left_k(root, top, 0, index + k, items);
+            shift_left_k(root, top, 0, index + k, items, k, tmp);
         } else {
-            shift_right_k(root, top, index, count - index + k, items);
+            shift_right_k(root, top, index, count - index + k, items, k, tmp);
         }
         
         count += k;
@@ -871,13 +881,13 @@ public class TieredList<G> : Gee.AbstractList<G> {
     
     // Takes out the items at index .. index + length - 1 and returns them (owned pointers)
     private void *[] remove_run_raw(int index, int length) {
-        void *[] removed;
-        void *[] nothing = new void *[length];
+        void *[] removed = new void *[length];
+        void **tmp = spare_for(length);
         if (index < count / 2) {
-            removed = shift_right_k(root, top, 0, index + length, nothing);
+            shift_right_k(root, top, 0, index + length, removed, length, tmp);
             root.offset = (root.offset + length) & (capacity - 1);
         } else {
-            removed = shift_left_k(root, top, index, count - index, nothing);
+            shift_left_k(root, top, index, count - index, removed, length, tmp);
         }
         
         count -= length;
@@ -900,7 +910,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         foreach (G item in items)
             pointers[ctr++] = acquire(item);
         
-        insert_run_raw(index, pointers);
+        insert_run_raw(index, pointers, pointers.length);
     }
     
     // Removes length items from index
@@ -962,7 +972,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
             while (start > 0 && positions[start - 1] == positions[end - 1])
                 start--;
             
-            insert_run_raw(positions[end - 1], pointers[start : end]);
+            if (end - start == 1)
+                insert_raw(positions[start], pointers[start]);
+            else
+                insert_run_raw(positions[start], &pointers[start], end - start);
             end = start;
         }
     }
@@ -1102,8 +1115,12 @@ public class TieredList<G> : Gee.AbstractList<G> {
             while (start > 0 && indexes[start - 1] == indexes[start] - 1)
                 start--;
             
-            foreach (void *pointer in remove_run_raw(indexes[start], end - start))
-                release(pointer);
+            if (end - start == 1) {
+                release(remove_raw(indexes[start]));
+            } else {
+                foreach (void *pointer in remove_run_raw(indexes[start], end - start))
+                    release(pointer);
+            }
             end = start;
         }
     }
