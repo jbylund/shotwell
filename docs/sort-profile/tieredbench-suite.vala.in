@@ -1,0 +1,241 @@
+// The measurements of tieredbench.vala, for one list type.  run-tieredbench.sh makes one copy for
+// each: @NS@ is the namespace (array or tiered), @LIST@ the class.  The namespace gives
+// add_batch() and remove_indexes().
+
+namespace @NS@ {
+    int64 sink = 0;
+
+    // as SortedList: get() hands out a reference, held in a local that gives it back
+    int64 compare_to_item(@LIST@ list, int index, Item item) {
+        Item at = list.get(index);
+
+        return the_cmp(at, item);
+    }
+
+    // SortedList.upper_bound: the first index in low .. high - 1 whose item is greater than item
+    int upper_bound(@LIST@ list, Item item, int low, int high) {
+        while (low < high) {
+            int mid = low + ((high - low) / 2);
+            if (compare_to_item(list, mid, item) > 0)
+                high = mid;
+            else
+                low = mid + 1;
+        }
+
+        return low;
+    }
+
+    // SortedList.gallop_upper_bound
+    int gallop_upper_bound(@LIST@ list, Item item, int low, int high) {
+        if (low >= high || compare_to_item(list, low, item) > 0)
+            return low;
+
+        int known_le = low;
+        int step = 1;
+        int probe = low + step;
+        while (probe < high && compare_to_item(list, probe, item) <= 0) {
+            known_le = probe;
+            step <<= 1;
+            probe = low + step;
+        }
+        if (probe > high)
+            probe = high;
+
+        return upper_bound(list, item, known_le + 1, probe);
+    }
+
+    // SortedList.add_sorted_batch: where each item of the sorted batch goes in the list now
+    int[] find_positions(@LIST@ list, Item[] batch) {
+        int list_count = list.size;
+        int[] positions = new int[batch.length];
+        int low = 0;
+        for (int ctr = 0; ctr < batch.length; ctr++) {
+            int pos = (ctr == 0)
+                ? upper_bound(list, batch[ctr], low, list_count)
+                : gallop_upper_bound(list, batch[ctr], low, list_count);
+            positions[ctr] = pos;
+            low = pos;
+        }
+
+        return positions;
+    }
+
+    // Where the items of the batch are, after it went in (not timed)
+    int[] find_indexes(@LIST@ list, Item[] batch) {
+        int[] indexes = new int[batch.length];
+        for (int ctr = 0; ctr < batch.length; ctr++) {
+            indexes[ctr] = upper_bound(list, batch[ctr], 0, list.size) - 1;
+            if (list.get(indexes[ctr]) != batch[ctr])
+                error("item %d of the batch is not in the list", ctr);
+        }
+
+        return indexes;
+    }
+
+    int64 checksum(@LIST@ list) {
+        int64 sum = 0;
+        for (int ctr = 0; ctr < list.size; ctr++)
+            sum = sum * 31 + list.get(ctr).id;
+
+        return sum;
+    }
+
+    @LIST@ build(Rand rnd, int n, out int64 last) {
+        int64[] keys = sorted_keys(rnd, n, out last);
+        @LIST@ list = new @LIST@();
+        for (int ctr = 0; ctr < n; ctr++)
+            list.add(new Item(keys[ctr], next_id++));
+
+        return list;
+    }
+
+    bool wanted(string[] groups, string name) {
+        foreach (string group in groups) {
+            if (group == name)
+                return true;
+        }
+
+        return false;
+    }
+
+    void run(string label, string subject, int n, string group_list, string mode = "base") {
+        string[] groups = group_list.split(",");
+        var rnd = new Rand.with_seed(1000 + n);
+        string? grow_env = Environment.get_variable("TIERED_GROW_MAX");
+        int grow_max = (grow_env != null) ? int.parse(grow_env) : 100000;
+
+        // (a) growing from 0 to n by sorted batches at random places
+        if (wanted(groups, "grow") && n > 0 && n <= grow_max) {
+            int repeats = int.max(1, 200000 / n);
+            double total = 0;
+            int batches = 0;
+            for (int rep = 0; rep < repeats; rep++) {
+                @LIST@ list = new @LIST@();
+                while (list.size < n) {
+                    Item[] batch = make_batch(rnd, (int64) 1 << 40);
+                    double t0 = now_us();
+                    add_batch(list, batch, mode);
+                    total += now_us() - t0;
+                    batches++;
+                }
+            }
+            emit(label, subject, n, "grow_batch", total / batches, "us");
+        }
+
+        int64 last;
+        @LIST@ list = build(rnd, n, out last);
+
+        // (a) at steady state: a batch in, then (e) the same batch out
+        if (wanted(groups, "batch")) {
+            int reps = FLUSHES * int.max(1, 100000 / int.max(n, 1000));
+            double t_add = 0;
+            double t_remove = 0;
+            for (int rep = -1; rep < reps; rep++) {
+                Item[] batch = make_batch(rnd, last + 1);
+                double t0 = now_us();
+                add_batch(list, batch, mode);
+                double t1 = now_us();
+                int[] indexes = find_indexes(list, batch);
+                double t2 = now_us();
+                remove_indexes(list, indexes);
+                double t3 = now_us();
+                // the first is not counted
+                if (rep >= 0) {
+                    t_add += t1 - t0;
+                    t_remove += t3 - t2;
+                }
+            }
+            if (list.size != n)
+                error("the list has %d items, not %d", list.size, n);
+            emit(label, subject, n, "batch", t_add / reps, "us");
+            emit(label, subject, n, "remove_indexes", t_remove / reps, "us");
+            emit(label, subject, n, "checksum", (double) (checksum(list) & 0xffffff), "-");
+        }
+
+        if (n == 0)
+            return;
+
+        int total_items = int.max(n, 1000000);
+        int passes = (total_items + n - 1) / n;
+
+        // (b) get in order and at random
+        if (wanted(groups, "get")) {
+            double t0 = now_us();
+            for (int pass = 0; pass < passes; pass++) {
+                for (int ctr = 0; ctr < n; ctr++)
+                    sink += list.get(ctr).key;
+            }
+            emit(label, subject, n, "get_seq", (now_us() - t0) * 1000 / ((double) passes * n), "ns");
+
+            int probes = 1000000;
+            int[] at = new int[probes];
+            for (int ctr = 0; ctr < probes; ctr++)
+                at[ctr] = rnd.int_range(0, n);
+            t0 = now_us();
+            for (int ctr = 0; ctr < probes; ctr++)
+                sink += list.get(at[ctr]).key;
+            emit(label, subject, n, "get_rand", (now_us() - t0) * 1000 / probes, "ns");
+        }
+
+        // (c) foreach, and the iterator that `foreach (... in list)` uses
+        if (wanted(groups, "foreach")) {
+            double t0 = now_us();
+            for (int pass = 0; pass < passes; pass++) {
+                list.foreach((item) => {
+                    sink += item.key;
+                    return true;
+                });
+            }
+            emit(label, subject, n, "foreach", (now_us() - t0) * 1000 / ((double) passes * n), "ns");
+        }
+        if (wanted(groups, "iter")) {
+            double t0 = now_us();
+            for (int pass = 0; pass < passes; pass++) {
+                foreach (Item item in list)
+                    sink += item.key;
+            }
+            emit(label, subject, n, "iterator", (now_us() - t0) * 1000 / ((double) passes * n), "ns");
+        }
+
+        // (d) one insert and one remove at the front, the middle and the back
+        if (wanted(groups, "ends")) {
+            int count = (n <= 100000) ? 1000 : 100;
+            Item[] extra = new Item[count];
+            for (int ctr = 0; ctr < count; ctr++)
+                extra[ctr] = new Item(0, next_id++);
+            string[] wheres = { "front", "mid", "back" };
+            foreach (string where in wheres) {
+                double t0 = now_us();
+                for (int ctr = 0; ctr < count; ctr++) {
+                    int pos = (where == "front") ? 0 : (where == "mid") ? list.size / 2 : list.size;
+                    list.insert(pos, extra[ctr]);
+                }
+                double t1 = now_us();
+                for (int ctr = 0; ctr < count; ctr++) {
+                    int pos = (where == "front") ? 0 : (where == "mid") ? list.size / 2 : list.size - 1;
+                    list.remove_at(pos);
+                }
+                double t2 = now_us();
+                emit(label, subject, n, "insert_" + where, (t1 - t0) * 1000 / count, "ns");
+                emit(label, subject, n, "remove_" + where, (t2 - t1) * 1000 / count, "ns");
+            }
+            if (list.size != n)
+                error("the list has %d items, not %d", list.size, n);
+        }
+
+        // index_of(), which SortedList.remove() and contains() use
+        if (wanted(groups, "indexof")) {
+            int count = int.max(3, int.min(1000, 1000000 / n));
+            Item[] wanted_items = new Item[count];
+            for (int ctr = 0; ctr < count; ctr++)
+                wanted_items[ctr] = list.get(rnd.int_range(0, n));
+            double t0 = now_us();
+            for (int ctr = 0; ctr < count; ctr++)
+                sink += list.index_of(wanted_items[ctr]);
+            emit(label, subject, n, "index_of", (now_us() - t0) / count, "us");
+        }
+
+        if (sink == 42)
+            printerr("\n");
+    }
+}
