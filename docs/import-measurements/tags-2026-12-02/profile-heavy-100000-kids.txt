@@ -1,0 +1,93 @@
+cut at library_window_present: 3923 of 4946 samples, 7.88 s of samples
+== library_exec: 100.0%   7.99 s (3923)
+     81.3%   6.50 s  library_window_construct
+     13.5%   1.08 s  tag_init
+      3.3%   0.26 s  library_photo_init
+      1.6%   0.13 s  event_init
+      0.2%   0.02 s  metadata_writer_init
+      0.0%   0.00 s  video_init
+== library_window_construct:  81.3%   6.50 s (3191)
+     76.8%   6.13 s  sidebar_simple_page_entry_real_get_page
+      1.7%   0.14 s  app_window_construct
+      1.0%   0.08 s  sidebar_tree_graft
+      1.0%   0.08 s  library_window_create_layout
+      0.7%   0.06 s  library_window_load_configuration
+      0.0%   0.00 s  sidebar_tree_construct
+      0.0%   0.00 s  search_filter_toolbar_construct
+== tag_init:  13.5%   1.08 s (529)
+     10.8%   0.86 s  tag_new
+      1.5%   0.12 s  tag_get_hierarchical_children
+      0.8%   0.07 s  tag_table_get_all_rows
+      0.1%   0.01 s  tag_get_hierarchical_parent
+      0.1%   0.00 s  tag_prep_tag_name
+      0.1%   0.00 s  hierarchical_tag_utilities_enumerate_parent_paths
+      0.1%   0.00 s  data_collection_real_add_many
+      0.1%   0.00 s  [unknown]
+      0.0%   0.00 s  gee_tree_map_real_has_key.lto_priv.0
+      0.0%   0.00 s  gee_tree_map_real_get.lto_priv.0
+== tag_construct:  10.8%   0.86 s (423)
+      4.7%   0.38 s  tag_source_collection_real_notify_container_contents_added
+      2.1%   0.17 s  view_collection_real_add_many
+      1.7%   0.13 s  media_collection_registry_fetch_media
+      1.0%   0.08 s  data_view_construct
+      0.3%   0.02 s  g_object_unref
+      0.2%   0.01 s  gee_array_list_real_add
+      0.2%   0.01 s  gee_iterator_next
+      0.2%   0.01 s  tag_update_indexable_keywords
+      0.1%   0.01 s  tag_prep_tag_name
+      0.1%   0.01 s  [unknown]
+      0.1%   0.00 s  data_collection_construct
+      0.1%   0.00 s  gee_hash_set_iterator_real_next
+      0.1%   0.00 s  thumbnail_view_construct
+      0.0%   0.00 s  g_signal_connect_closure
+== thumbnail_construct:  74.8%   5.98 s (2934)
+     74.0%   5.91 s  thumbnail_update_tags.isra.0
+      0.6%   0.05 s  thumbnail_construct_with_values
+      0.1%   0.01 s  photo_real_get_dimensions
+      0.1%   0.00 s  media_source_real_get_name
+      0.0%   0.00 s  [unknown]
+      0.0%   0.00 s  photo_real_get_comment
+== tag_make_user_visible_tag_list:  71.4%   5.70 s (2800)
+     62.0%   4.95 s  tag_get_terminal_tags
+      4.9%   0.39 s  gee_list_real_sort
+      2.9%   0.23 s  tag_get_user_visible_name
+      0.4%   0.03 s  gee_hash_set_new
+      0.3%   0.03 s  g_object_unref
+      0.3%   0.02 s  gee_hash_set_real_add
+      0.2%   0.02 s  gee_array_list_real_iterator
+      0.2%   0.01 s  gee_array_list_construct
+      0.1%   0.01 s  [unknown]
+      0.0%   0.00 s  gee_abstract_collection_contains
+      0.0%   0.00 s  gee_collection_get_type@plt
+      0.0%   0.00 s  gee_iterator_next
+      0.0%   0.00 s  gee_abstract_collection_iterator
+== tag_get_terminal_tags:  62.0%   4.95 s (2432)
+     49.6%   3.96 s  tag_get_hierarchical_parent
+      5.0%   0.40 s  tag_for_path
+      3.1%   0.25 s  tag_source_collection_exists
+      0.7%   0.06 s  g_object_unref
+      0.7%   0.06 s  gee_hash_set_real_add
+      0.7%   0.05 s  g_strdup
+      0.4%   0.03 s  gee_hash_set_new
+      0.3%   0.02 s  gee_hash_set_real_iterator
+      0.3%   0.02 s  [unknown]
+      0.2%   0.02 s  gee_array_list_construct
+      0.2%   0.01 s  gee_hash_set_real_remove
+      0.2%   0.01 s  data_object_get_name
+      0.1%   0.01 s  g_object_ref
+      0.1%   0.01 s  g_free
+== tag_get_hierarchical_parent:  49.9%   3.99 s (1959)
+     24.9%   1.99 s  tag_for_path
+      9.9%   0.79 s  hierarchical_tag_utilities_enumerate_path_components
+      9.6%   0.76 s  tag_source_collection_exists
+      2.8%   0.22 s  g_object_unref
+      0.6%   0.04 s  cfree@GLIBC_2.17
+      0.5%   0.04 s  g_strdup
+      0.3%   0.03 s  g_strconcat
+      0.3%   0.03 s  [unknown]
+      0.3%   0.03 s  gee_collection_get_size
+      0.2%   0.02 s  data_object_get_name
+      0.1%   0.01 s  gee_list_get
+      0.1%   0.01 s  (self)
+      0.1%   0.01 s  __strlen_asimd
+      0.1%   0.00 s  free@plt

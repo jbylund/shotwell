@@ -23,7 +23,8 @@
 # system-wide with the exec of the process; adds window_s, the time from BenchCounters.init, the
 # clock of import_start_s, to the call of present(), first_frame_s, to the first frame rendered
 # after it, and exec_to_main_s; needs --privileged; the probes are removed after the run), SHIM
-# (1: log the registrations of fundamental types and their threads, see below).
+# (1: log the registrations of fundamental types and their threads, see below), SEED_TAGS (light or
+# heavy: a snapshot whose photos have tags, see seed-library.py).
 set -euo pipefail
 mode="$1"; build="$2"; name="$3"
 shotwell="/builds/$build/build/src/shotwell"
@@ -79,14 +80,14 @@ snapshot)
     dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress --no-runtime-monitoring \
         --benchmark-import="$stage" > "$out/snapshot-$name.import.json" 2> "$out/snapshot-$name.import.log"
     python3 -I /scenario/seed-library.py "$data_dir/data/photo.db" "$HOME/Pictures" \
-        "/corpus/sets/$(head -n 1 /tmp/fill.list)" "$size"
+        "/corpus/sets/$(head -n 1 /tmp/fill.list)" "$size" "${SEED_TAGS:-}"
     sync
     stop_display
     rm -rf "$snap"; mkdir -p "$snap"
     mv "$HOME/Pictures" "$snap/Pictures"
     mv "$data_dir" "$snap/data"
     rows="$(python3 -I -c "import sqlite3,sys; print(sqlite3.connect('file:%s?mode=ro' % sys.argv[1], uri=True).execute('select count(*) from PhotoTable').fetchone()[0])" "$snap/data/data/photo.db")"
-    printf 'build=%s\nsize=%s\nrows=%s\ndate=%s\n' "$build" "$size" "$rows" "$(date -u +%FT%TZ)" > "$snap/info.txt"
+    printf 'build=%s\nsize=%s\nrows=%s\ntags=%s\ndate=%s\n' "$build" "$size" "$rows" "${SEED_TAGS:-none}" "$(date -u +%FT%TZ)" > "$snap/info.txt"
     rm -rf "$HOME_DIR"
     echo "snapshot $name: $rows photos made by $build" >&2
     ;;
