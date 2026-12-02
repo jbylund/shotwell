@@ -574,23 +574,28 @@ void test_other_types() {
         assert(strings.get(ctr) == string_mirror[ctr]);
 }
 
-// The layouts a list can take: one leaf while it is small, then a tree whose leaves are as wide as
-// the nodes or of a width of their own.  Small widths, so that every change of layout happens
-// with a few hundred items.
+// The layouts a list can take: one leaf while it is small, then a tree of two levels, then of
+// three, whose leaves are as wide as the nodes or of a width of their own.  Small widths, so that
+// every change of layout happens with a few hundred items.
 const int[] LAYOUTS = {
-    // flat_bits, leaf_bits, start_bits
-    3, 0, 1,
-    4, 2, 1,
-    2, 3, 1,
-    0, 1, 1,
-    0, 3, 2,
-    6, 0, 2,
-    5, 1, 3
+    // flat_bits, short_bits, leaf_bits, start_bits
+    3, 0, 0, 1,
+    4, 0, 2, 1,
+    2, 0, 3, 1,
+    0, 0, 1, 1,
+    0, 0, 3, 2,
+    6, 0, 0, 2,
+    5, 0, 1, 3,
+    3, 7, 0, 1,
+    0, 6, 0, 1,
+    4, 8, 2, 1
 };
 
+const int LAYOUT_FIELDS = 4;
+
 TieredList<Item> new_layout(int layout) {
-    return new TieredList<Item>.with_layout(LAYOUTS[layout * 3], LAYOUTS[layout * 3 + 1],
-        LAYOUTS[layout * 3 + 2]);
+    return new TieredList<Item>.with_layout(LAYOUTS[layout * 4], LAYOUTS[layout * 4 + 1],
+        LAYOUTS[layout * 4 + 2], LAYOUTS[layout * 4 + 3]);
 }
 
 int[] sorted_positions(Rand rand, int total, int upper) {
@@ -616,7 +621,7 @@ int[] sorted_positions(Rand rand, int total, int upper) {
 // layouts and shrinks again
 void test_layouts() {
     int before = Item.live;
-    for (int layout = 0; layout < LAYOUTS.length / 3; layout++) {
+    for (int layout = 0; layout < LAYOUTS.length / LAYOUT_FIELDS; layout++) {
         Rand rand = new Rand.with_seed(4000 + layout);
         TieredList<Item> list = new_layout(layout);
         Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();

@@ -19,7 +19,7 @@
 //
 // The tree is built when it is needed and grows by rebuilding with a larger layout when it is
 // full, so the cost of that is spread over the inserts that fill it: one leaf while the list
-// holds up to 2^FLAT_BITS items, then a tree of TIERS levels.  Nodes that have been emptied are
+// holds up to 2^FLAT_BITS items, then a tree of two levels up to 2^SHORT_BITS, then of TIERS.  Nodes that have been emptied are
 // not freed until the list is cleared.
 //
 // The items are whatever Gee.ArrayList would hold for G: a reference for an object, a copy for a
@@ -32,7 +32,9 @@ public class TieredList<G> : Gee.AbstractList<G> {
     // The levels of the tree, the leaves included
     private const int TIERS = 3;
     // Up to 2^FLAT_BITS items the list is one leaf (0: it is a tree from the start)
-    private const int FLAT_BITS = 0;
+    private const int FLAT_BITS = 16;
+    // Up to 2^SHORT_BITS items the tree has two levels, and TIERS above (0: always TIERS)
+    private const int SHORT_BITS = 20;
     // The leaves of the tree hold 2^LEAF_BITS items and the nodes grow (0: leaves and nodes are as
     // wide and grow together)
     private const int LEAF_BITS = 0;
@@ -54,6 +56,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
 
     // the layouts this list takes
     private int flat_bits;
+    private int short_bits;
     private int fixed_leaf_bits;
     private int start_bits;
     // the layout it has
@@ -68,24 +71,25 @@ public class TieredList<G> : Gee.AbstractList<G> {
     private Gee.EqualDataFunc<G> equal_func;
     
     public TieredList(owned Gee.EqualDataFunc<G>? equal_func = null) {
-        this.with_layout(FLAT_BITS, LEAF_BITS, START_BITS, (owned) equal_func);
+        this.with_layout(FLAT_BITS, SHORT_BITS, LEAF_BITS, START_BITS, (owned) equal_func);
     }
     
     // A tree from the start whose leaves and nodes are 2^width_bits wide and grow together.  A
     // small width is for tests
     public TieredList.with_width_bits(int width_bits, owned Gee.EqualDataFunc<G>? equal_func = null) {
-        this.with_layout(0, 0, width_bits, (owned) equal_func);
+        this.with_layout(0, 0, 0, width_bits, (owned) equal_func);
     }
     
-    // One leaf up to 2^flat_bits items (0: never), then a tree whose leaves hold 2^leaf_bits items
-    // (0: as wide as the nodes, growing with them), starting at 2^start_bits.  For tests and
-    // measurements
-    public TieredList.with_layout(int flat_bits, int leaf_bits, int start_bits,
+    // One leaf up to 2^flat_bits items (0: never), then a tree of two levels up to 2^short_bits items
+    // (0: never) and of TIERS above, whose leaves hold 2^leaf_bits items (0: as wide as the nodes,
+    // growing with them), starting at 2^start_bits.  For tests and measurements
+    public TieredList.with_layout(int flat_bits, int short_bits, int leaf_bits, int start_bits,
         owned Gee.EqualDataFunc<G>? equal_func = null) {
         assert(start_bits >= 1 && start_bits * TIERS <= MAX_BITS);
         assert(flat_bits >= 0 && flat_bits <= MAX_BITS);
         assert(leaf_bits >= 0 && leaf_bits + TIERS - 1 <= MAX_BITS);
         this.flat_bits = flat_bits;
+        this.short_bits = short_bits;
         this.fixed_leaf_bits = leaf_bits;
         this.start_bits = start_bits;
         set_layout_for(1);
@@ -101,19 +105,20 @@ public class TieredList<G> : Gee.AbstractList<G> {
         while (bits < MAX_BITS && (1 << bits) < needed)
             bits++;
         
-        if (TIERS == 1 || bits <= flat_bits) {
+        int tiers = (TIERS > 2 && bits <= short_bits) ? 2 : TIERS;
+        if (tiers == 1 || bits <= flat_bits) {
             top = 0;
             leaf_bits = bits;
             node_bits = 0;
         } else if (fixed_leaf_bits == 0) {
             int width = start_bits;
-            while (width * TIERS < bits)
+            while (width * tiers < bits)
                 width++;
-            top = TIERS - 1;
+            top = tiers - 1;
             leaf_bits = width;
             node_bits = width;
         } else {
-            top = TIERS - 1;
+            top = tiers - 1;
             leaf_bits = fixed_leaf_bits;
             node_bits = 1;
             while (leaf_bits + top * node_bits < bits)
@@ -611,7 +616,8 @@ public class TieredList<G> : Gee.AbstractList<G> {
     public override Gee.List<G>? slice(int start, int stop) {
         assert(start >= 0 && start <= stop && stop <= count);
         
-        TieredList<G> result = new TieredList<G>.with_layout(flat_bits, fixed_leaf_bits, start_bits);
+        TieredList<G> result = new TieredList<G>.with_layout(flat_bits, short_bits, fixed_leaf_bits,
+            start_bits);
         for (int ctr = start; ctr < stop; ctr++)
             result.add(get(ctr));
         
