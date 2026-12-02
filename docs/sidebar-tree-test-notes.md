@@ -23,16 +23,16 @@ Cases (all MEASURED to pass on both versions of `Tree.vala`, see below):
 
 ## Results
 
-MEASURED in the benchmark image (shotwell-bench:p8), the whole suite through \`build-aux/bench/build.sh --test\` (the script is not on \`joe/sidebar-iters\`; it was run from the \`joe/composite\` checkout with the path of this worktree as SOURCE):
+MEASURED in the benchmark image (shotwell-bench:p8), the whole suite through `build-aux/bench/build.sh --test` (the script is not on `joe/sidebar-iters`; it was run from the `joe/composite` checkout with the path of this worktree as SOURCE):
 
 | Tree.vala | whole suite | sidebar-tree | random case (default seed 12345) |
 | --- | --- | --- | --- |
-| new (\`joe/sidebar-iters\`) | 5 of 5 OK | OK, 12 s | 20000 adds 0.3 s, operations 10.6 s |
-| old (\`upstream/master\`) | 5 of 5 OK | OK, 100.6 s | 20000 adds 2.3 s, operations 97.3 s |
+| new (`joe/sidebar-iters`) | 5 of 5 OK | OK, 12 s | 20000 adds 0.3 s, operations 10.6 s |
+| old (`upstream/master`) | 5 of 5 OK | OK, 100.6 s | 20000 adds 2.3 s, operations 97.3 s |
 
 (The times of the random case are from the direct valac run under xvfb, the 12 s and 100.6 s from meson.) Further seeds on the new code, direct run: seeds 1, 2 and 3 pass. Seed 3 on the old code did not finish: the machine lock was held by other benchmark runs for hours, so that run was cancelled (not measured).
 
-Not every operation of the random case is run: an operation is skipped when no suitable entry or branch is found. MEASURED: seed 12345 runs 1906 of the 2000 draws, seed 1 only 746 (the printed "2000 operations" is the number of draws, not of executed operations; the printed counts per kind are the executed ones). A change that counts executed operations and runs on until 2000 are done was written but not run (the lock was not free), so it is not committed; it is the patch \`loop-fix-unverified.patch\` described in the report.
+Not every operation of the random case is run: an operation is skipped when no suitable entry or branch is found. MEASURED: seed 12345 runs 1906 of the 2000 draws, seed 1 only 746 (the printed "2000 operations" is the number of draws, not of executed operations; the printed counts per kind are the executed ones). A change that counts executed operations and runs on until 2000 are done was written but not run (the lock was not free), so it is not committed; it is the patch `loop-fix-unverified.patch` described in the report.
 
 ## Mutations of the new Tree.vala (not committed)
 
@@ -40,13 +40,13 @@ Each one was compiled in place of `src/sidebar/Tree.vala` and run with the whole
 
 | Mutation | What it breaks | Result (MEASURED) |
 | --- | --- | --- |
-| m1-stale-after-reparent | the new wrapper after a reparent keeps the iterator of the removed row | fails: abort in \`gtk_tree_store_get_path\` in \`reparent\` |
-| m2-wrong-row-in-move | \`move_after\` uses the iterator of the next sibling | fails: wrong rows in \`move_and_reorder\` |
-| m3-wrapper-for-parent-row | a wrapper is made with the iterator of its parent row (below depth 1) | fails in the first test (\`add_branch_and_children\`: nothing selectable, \`place_cursor\` selects no row) |
-| m4-iterator-kept-after-removal | after a reparent the old wrapper (stale iterator) is kept | fails: abort in \`reparent\` |
+| m1-stale-after-reparent | the new wrapper after a reparent keeps the iterator of the removed row | fails: abort in `gtk_tree_store_get_path` in `reparent` |
+| m2-wrong-row-in-move | `move_after` uses the iterator of the next sibling | fails: wrong rows in `move_and_reorder` |
+| m3-wrapper-for-parent-row | a wrapper is made with the iterator of its parent row (below depth 1) | fails in the first test (`add_branch_and_children`: nothing selectable, `place_cursor` selects no row) |
+| m4-iterator-kept-after-removal | after a reparent the old wrapper (stale iterator) is kept | fails: abort in `reparent` |
 | m5-root-wrapper-wrong-iter | the root wrapper gets the iterator of the first root | fails in the first test (children land below the wrong root) |
-| m6-tooltip-writes-parent | a tooltip change writes to the parent row | fails in \`reparent\` (verify_changes) |
-| m7-removal-removes-next-row | removal removes the row after the wrong one (iterator of the next sibling) | fails in \`remove\` (wrong rows, then abort) |
+| m6-tooltip-writes-parent | a tooltip change writes to the parent row | fails in `reparent` (verify_changes) |
+| m7-removal-removes-next-row | removal removes the row after the wrong one (iterator of the next sibling) | fails in `remove` (wrong rows, then abort) |
 
 Two of them (m1, m4) fail by an abort of GTK, not by a message of the test; the test still reports a failed test.
 
