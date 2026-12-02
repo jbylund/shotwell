@@ -211,6 +211,58 @@ private uint64 fnv1a(uint64 hash, string text) {
     return (hash ^ 0xff) * 1099511628211;
 }
 
+// A hash over every photo's fields and every event's, so that a change that builds the objects
+// differently is checked against all of them. Each object is hashed on its own (the text of its
+// fields) and the hashes are added up, so the sum does not depend on the order of the collection;
+// "order" is a separate hash of the source ids in the order the collection holds them.
+private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, out uint64 event_sum,
+    out uint64 event_order, out int event_media) {
+    photo_sum = 0;
+    photo_order = (uint64) 0xcbf29ce484222325;
+    foreach (DataObject object in LibraryPhoto.global.get_all()) {
+        LibraryPhoto photo = (LibraryPhoto) object;
+        DateTime? timestamp = photo.get_timestamp();
+        DateTime? exposure = photo.get_exposure_time();
+        Dimensions dim = photo.get_dimensions();
+        GpsCoords gps = photo.get_gps_coords();
+        string text = "%" + int64.FORMAT + "|%s|%s|%" + uint64.FORMAT + "|%" + int64.FORMAT + "|%"
+            + int64.FORMAT + "|%" + int64.FORMAT + "|%" + int64.FORMAT + "|%d|%" + uint64.FORMAT
+            + "|%d|%d|%d|%d|%s|%s|%s|%s|%s|%d|%d|%d|%f|%f|%s|%s";
+        string line = text.printf(photo.get_photo_id().id, photo.get_source_id(),
+            photo.get_master_file().get_path(), photo.get_master_filesize(),
+            (timestamp != null) ? timestamp.to_unix() : int64.MIN,
+            (exposure != null) ? exposure.to_unix() : int64.MIN, photo.get_event_id().id,
+            photo.get_import_id().id, (int) photo.get_rating(), photo.get_flags(),
+            (int) photo.get_orientation(), dim.width, dim.height,
+            (int) photo.get_master_file_format(), photo.get_master_md5(), photo.get_title() ?? "(null)",
+            photo.get_comment() ?? "(null)", photo.get_indexable_keywords() ?? "(null)",
+            photo.get_basename(), photo.is_trashed() ? 1 : 0, photo.is_offline() ? 1 : 0,
+            gps.has_gps, gps.latitude, gps.longitude, photo.get_editable_file() != null ? "e" : "-",
+            photo.get_exposure_time() != null ? "x" : "-");
+        photo_sum += fnv1a((uint64) 0xcbf29ce484222325, line);
+        photo_order = fnv1a(photo_order, photo.get_source_id());
+    }
+
+    event_sum = 0;
+    event_order = (uint64) 0xcbf29ce484222325;
+    event_media = 0;
+    foreach (DataObject object in Event.global.get_all()) {
+        Event event = (Event) object;
+        MediaSource? primary = event.get_primary_source();
+        DateTime? start = event.get_start_time();
+        DateTime? end = event.get_end_time();
+        string line = "%" + int64.FORMAT + "|%s|%s|%s|%s|%d|%" + int64.FORMAT + "|%" + int64.FORMAT + "|%s";
+        string text = line.printf(event.get_event_id().id, event.get_source_id(),
+            event.get_raw_name() ?? "(null)", event.get_comment() ?? "(null)",
+            (primary != null) ? primary.get_source_id() : "(none)", event.get_media_count(),
+            (start != null) ? start.to_unix() : int64.MIN, (end != null) ? end.to_unix() : int64.MIN,
+            event.get_indexable_keywords() ?? "(null)");
+        event_sum += fnv1a(event.get_view_order_hash_for_benchmark(), text);
+        event_order = fnv1a(event_order, event.get_source_id());
+        event_media += event.get_media_count();
+    }
+}
+
 private string compute_startup_fingerprint(LibraryWindow window) {
     uint64 sidebar_hash = (uint64) 0xcbf29ce484222325;
     int sidebar_rows = 0;
@@ -244,10 +296,17 @@ private string compute_startup_fingerprint(LibraryWindow window) {
     }
 
     string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
+    uint64 photo_sum, photo_order, event_sum, event_order;
+    int event_media;
+    fingerprint_objects(out photo_sum, out photo_order, out event_sum, out event_order, out event_media);
     StringBuilder json = new StringBuilder("{ ");
     json.append_printf("\"photos\": %d, \"videos\": %d, \"events\": %d, \"tags\": %d, ",
         LibraryPhoto.global.get_count(), Video.global.get_count(), Event.global.get_count(),
         Tag.global.get_count());
+    json.append_printf("\"photo_fields_hash\": \"%s\", \"photo_order_hash\": \"%s\", ",
+        photo_sum.to_string(hash_format), photo_order.to_string(hash_format));
+    json.append_printf("\"event_fields_hash\": \"%s\", \"event_order_hash\": \"%s\", \"event_media\": %d, ",
+        event_sum.to_string(hash_format), event_order.to_string(hash_format), event_media);
     json.append_printf("\"sidebar_rows\": %d, \"sidebar_hash\": \"%s\", ", sidebar_rows,
         sidebar_hash.to_string(hash_format));
     json.append_printf("\"page\": %s, \"view_count\": %d, \"view_hash\": \"%s\" }", escape(page_name),
