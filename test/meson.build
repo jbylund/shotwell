@@ -53,7 +53,7 @@ raw_developer_test = executable('raw-developer-test',
                                 c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
                               )
 sorted_list_test = executable('sorted-list-test',
-                              ['SortedList-Test.vala', 'SortedList.vala'],
+                              ['SortedList-Test.vala', 'SortedList.vala', 'TieredList.vala'],
                               dependencies : [gee, gio])
 data_collection_test = executable('data-collection-test',
                                   ['DataCollection-Test.vala',

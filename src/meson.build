@@ -23,6 +23,7 @@ threads_lib = static_library(
   'shotwell-threading-library',
   [
         'SortedList.vala',
+    'TieredList.vala',
         'threads/Threads.vala',
         'threads/Workers.vala',
         'threads/BackgroundJob.vala',
