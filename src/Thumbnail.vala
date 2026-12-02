@@ -70,7 +70,7 @@ public class Thumbnail : MediaSourceItem {
             clear_title();
         if (is_string_empty(comment))
             clear_comment();
-        update_tags(true);
+        init_tags();
     }
 
     ~Thumbnail() {
@@ -100,6 +100,28 @@ public class Thumbnail : MediaSourceItem {
         tag_handlers_connected = false;
         Tag.global.container_contents_altered.disconnect(on_tag_contents_altered);
         Tag.global.items_altered.disconnect(on_tags_altered);
+    }
+    
+    // Whether a thumbnail has read its tags yet: the first one made reads them (so the height of a
+    // line of text is measured from real text), the others when they are exposed.
+    private static bool first_tags_read = false;
+    
+    // A thumbnail's size depends only on whether it has tags (see set_tags_placeholder()); the list
+    // of its tags, which takes looking up the hierarchy of each of them, is made when it is exposed,
+    // which is also when it is drawn and when it answers the mouse.
+    private void init_tags() {
+        if (!first_tags_read) {
+            first_tags_read = true;
+            update_tags(true);
+            
+            return;
+        }
+        
+        Gee.Collection<Tag>? tags = Tag.global.fetch_sorted_for_source(media);
+        if (tags == null || tags.size == 0)
+            clear_tags();
+        else
+            set_tags_placeholder();
     }
     
     private void update_tags(bool init = false) {
