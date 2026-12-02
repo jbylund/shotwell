@@ -1,0 +1,48 @@
+diff --git a/src/Event.vala b/src/Event.vala
+index b5231a3c..cafbb74e 100644
+--- a/src/Event.vala
++++ b/src/Event.vala
+@@ -271,6 +271,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
+         Gee.ArrayList<Event> events = new Gee.ArrayList<Event>();
+         Gee.ArrayList<Event> unlinked = new Gee.ArrayList<Event>();
+ 
++        int64 t0 = get_monotonic_time();
+         Gee.ArrayList<EventRow?> event_rows = event_table.get_events();
+         int count = event_rows.size;
+         for (int ctr = 0; ctr < count; ctr++) {
+@@ -291,8 +292,10 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
+             unlinked.add(event);
+         }
+         
++        int64 t1 = get_monotonic_time();
+         global.add_many(events);
+         global.init_add_many_unlinked(unlinked);
++        stderr.printf("CH3T events construct %.3f add_many %.3f\n", (t1-t0)/1e6, (get_monotonic_time()-t1)/1e6);
+     }
+     
+     public static void terminate() {
+diff --git a/src/Photo.vala b/src/Photo.vala
+index 9f59bee5..b6545691 100644
+--- a/src/Photo.vala
++++ b/src/Photo.vala
+@@ -5252,7 +5252,9 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
+         
+         // prefetch all the photos from the database and add them to the global collection ...
+         // do in batches to take advantage of add_many()
++        int64 t0 = get_monotonic_time();
+         Gee.ArrayList<PhotoRow?> all = PhotoTable.get_instance().get_all();
++        int64 t1 = get_monotonic_time();
+         Gee.ArrayList<LibraryPhoto> all_photos = new Gee.ArrayList<LibraryPhoto>();
+         Gee.ArrayList<LibraryPhoto> trashed_photos = new Gee.ArrayList<LibraryPhoto>();
+         Gee.ArrayList<LibraryPhoto> offline_photos = new Gee.ArrayList<LibraryPhoto>();
+@@ -5273,7 +5275,10 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
+                 monitor(ctr, count);
+         }
+         
++        int64 t2 = get_monotonic_time();
+         global.add_many(all_photos);
++        int64 t3 = get_monotonic_time();
++        stderr.printf("CH3T photo get_all %.3f construct %.3f add_many %.3f\n", (t1-t0)/1e6, (t2-t1)/1e6, (t3-t2)/1e6);
+         global.add_many_to_trash(trashed_photos);
+         global.add_many_to_offline(offline_photos);
+     }

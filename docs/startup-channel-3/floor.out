@@ -1,0 +1,6 @@
+rows 1000000; (a) step + read all columns, keep nothing: 0.519 s (sink 6554814840482302)
+(b) step + fill 1 struct per row (strdup of 9 text columns, 2 GDateTimes): 0.569 s
+(c) 1000000 GObjects of 352 bytes: 0.033 s
+rows 1000000; (a) step + read all columns, keep nothing: 0.675 s (sink 6554814840482302)
+(b) step + fill 1 struct per row (strdup of 9 text columns, 2 GDateTimes): 0.765 s
+(c) 1000000 GObjects of 352 bytes: 0.029 s
