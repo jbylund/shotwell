@@ -382,6 +382,14 @@ public class TieredList<G> : Gee.AbstractList<G> {
         if (count == capacity)
             grow_for(count + 1);
 
+        // at the back nothing moves
+        if (index == count) {
+            swap_at(root, top, index, pointer);
+            count++;
+
+            return;
+        }
+
         int mask = capacity - 1;
         if (index < count / 2) {
             // Put every item one place to the right by moving the start, then move the items
@@ -397,7 +405,9 @@ public class TieredList<G> : Gee.AbstractList<G> {
 
     private void *remove_raw(int index) {
         void *removed;
-        if (index < count / 2) {
+        if (index == count - 1) {
+            removed = swap_at(root, top, index, null);
+        } else if (index < count / 2) {
             removed = shift_right(root, top, 0, index + 1, null);
             root.offset = (root.offset + 1) & (capacity - 1);
         } else {
