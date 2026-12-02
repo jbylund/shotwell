@@ -923,6 +923,14 @@ public class TieredList<G> : Gee.AbstractList<G> {
             pointers[ctr] = acquire(items[ctr]);
         }
         
+        if (top == 0 && count + total > capacity)
+            grow_for(count + total);
+        if (top == 0) {
+            insert_flat(positions, pointers);
+            
+            return;
+        }
+        
         if (total * REBUILD_RATIO >= count) {
             void *[] before = take_all();
             void *[] merged = new void *[count + total];
@@ -953,6 +961,99 @@ public class TieredList<G> : Gee.AbstractList<G> {
         }
     }
     
+    // The batch of insert_many(), when the list is one leaf with room for it: every item moves once.
+    // The first split items go in by moving the items before them towards the front, the others by
+    // moving the items after them towards the back, with the split where that moves fewest.
+    private void insert_flat(int[] positions, void *[] pointers) {
+        int total = pointers.length;
+        int split = 0;
+        int64 best = int64.MAX;
+        for (int ctr = 0; ctr <= total; ctr++) {
+            int64 moves = (ctr > 0 ? positions[ctr - 1] : 0) + (ctr < total ? count - positions[ctr] : 0);
+            if (moves < best) {
+                best = moves;
+                split = ctr;
+            }
+        }
+        
+        ensure_storage(root, 0);
+        int size = capacity;
+        int mask = size - 1;
+        void **slots = raw(root.items);
+        // every item one place to the front for each of the first split: list item i is at i + split
+        root.offset = (root.offset - split) & mask;
+        int offset = root.offset;
+        
+        // the items before positions[ctr] and after the one before move to the front by
+        // split - ctr, and items[ctr] goes after them
+        int start = 0;
+        for (int ctr = 0; ctr < split; ctr++) {
+            move_slots(slots, size, offset, start + split, start + ctr, positions[ctr] - start);
+            slots[(positions[ctr] + ctr + offset) & mask] = pointers[ctr];
+            start = positions[ctr];
+        }
+        
+        // from the back: the items from positions[ctr] up to the next position move to the back by
+        // ctr + 1 - split, and items[ctr] goes before them
+        int end = count;
+        for (int ctr = total - 1; ctr >= split; ctr--) {
+            move_slots(slots, size, offset, positions[ctr] + split, positions[ctr] + ctr + 1,
+                end - positions[ctr]);
+            slots[(positions[ctr] + ctr + offset) & mask] = pointers[ctr];
+            end = positions[ctr];
+        }
+        
+        count += total;
+    }
+    
+    // The batch of remove_indexes() when the list is one leaf, the same way: the items before the
+    // split move towards the back, the ones after it towards the front
+    private void remove_flat(int[] indexes) {
+        int total = indexes.length;
+        int split = 0;
+        int64 best = int64.MAX;
+        for (int ctr = 0; ctr <= total; ctr++) {
+            int64 moves = (ctr > 0 ? indexes[ctr - 1] : 0) + (ctr < total ? count - indexes[ctr] : 0);
+            if (moves < best) {
+                best = moves;
+                split = ctr;
+            }
+        }
+        
+        ensure_storage(root, 0);
+        int size = capacity;
+        int mask = size - 1;
+        void **slots = raw(root.items);
+        int offset = root.offset;
+        void *[] removed = new void *[total];
+        for (int ctr = 0; ctr < total; ctr++)
+            removed[ctr] = slots[(indexes[ctr] + offset) & mask];
+        
+        // from the back of the front part: the items after indexes[ctr - 1] and before indexes[ctr]
+        // move to the back by split - ctr
+        for (int ctr = split - 1; ctr >= 0; ctr--) {
+            int start = (ctr > 0) ? indexes[ctr - 1] + 1 : 0;
+            move_slots(slots, size, offset, start, start + split - ctr, indexes[ctr] - start);
+        }
+        for (int ctr = 0; ctr < split; ctr++)
+            slots[(ctr + offset) & mask] = null;
+        
+        // the items after indexes[ctr] and before the next move to the front by ctr + 1 - split
+        for (int ctr = split; ctr < total; ctr++) {
+            int start = indexes[ctr] + 1;
+            int end = (ctr + 1 < total) ? indexes[ctr + 1] : count;
+            move_slots(slots, size, offset, start, start - (ctr + 1 - split), end - start);
+        }
+        for (int ctr = count - (total - split); ctr < count; ctr++)
+            slots[(ctr + offset) & mask] = null;
+        
+        root.offset = (offset + split) & mask;
+        count -= total;
+        
+        foreach (void *pointer in removed)
+            release(pointer);
+    }
+    
     // Removes the items at these positions, which are in 0 .. size - 1 and increase
     public void remove_indexes(int[] indexes) {
         int total = indexes.length;
@@ -962,6 +1063,12 @@ public class TieredList<G> : Gee.AbstractList<G> {
         for (int ctr = 0; ctr < total; ctr++) {
             assert(indexes[ctr] >= 0 && indexes[ctr] < count);
             assert(ctr == 0 || indexes[ctr - 1] < indexes[ctr]);
+        }
+        
+        if (top == 0) {
+            remove_flat(indexes);
+            
+            return;
         }
         
         if (total * REBUILD_RATIO >= count) {
