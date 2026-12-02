@@ -36,3 +36,15 @@ test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
 test('regexp-replace', regexp_replace_test)
 test('asyncable-background-job', asyncable_background_job_test)
+
+bounded_queue_test = executable('bounded-queue-test',
+  ['testBoundedQueue.vala'],
+  dependencies: [gee, gio, threads_lib_dep])
+
+test('bounded-queue', bounded_queue_test)
+
+reorder_buffer_test = executable('reorder-buffer-test',
+  ['testReorderBuffer.vala'],
+  dependencies: [gee, gio, threads_lib_dep])
+
+test('reorder-buffer', reorder_buffer_test)
