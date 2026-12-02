@@ -22,8 +22,7 @@ public class BatchImport : Object {
     
     private const int READY_SOURCES_COUNT_OVERFLOW = 10;
     
-    // the outcomes of the pipeline that wait for the main loop, and the time it takes for them at a time
-    private const int MAX_PENDING_OUTCOMES = 256;
+    // the time the main loop takes for the outcomes of the pipeline at a time
     private const int OUTCOME_TICK_BUDGET_MSEC = 10;
     
     private const int DISPLAY_QUEUE_TIMER_MSEC = 125;
@@ -63,14 +62,9 @@ public class BatchImport : Object {
         new Gee.LinkedList<CompletedImportObject>();
     private Gee.List<CompletedImportObject> ready_sources = new Gee.LinkedList<CompletedImportObject>();
     
-    // The pipeline that reads, analyzes and writes the files, and what it has given that the main loop has not
-    // yet taken up
+    // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop
     private ImportPipeline<ImportAnalysis>? pipeline = null;
     private Cancellable pipeline_cancellable = new Cancellable();
-    private Gee.LinkedList<ImportOutcome<ImportAnalysis>> pending_outcomes = new Gee.LinkedList<ImportOutcome<ImportAnalysis>>();
-    private Mutex pending_mutex = Mutex();
-    private Cond pending_cond = Cond();
-    private bool drain_scheduled = false;
     private ImportResult abort_result = ImportResult.SUCCESS;
     
     // Called at the end of the batched jobs.  Can be used to report the result of the import
@@ -604,8 +598,11 @@ public class BatchImport : Object {
             get_thread_count("SHOTWELL_IMPORT_WORKERS", (int) get_num_processors() * 3 / 2),
             get_hash_ahead_bytes(), LegacyHashes.may_match_any());
         pipeline.start(items, pipeline_cancellable);
-        
-        new Thread<bool>("import-collect", collect_outcomes);
+        // at the priority of the completions of the thumbnail writer, so that neither starves the other
+        pipeline.deliver((outcome) => {
+            process_outcome(outcome);
+            flush_import_jobs();
+        }, null, Priority.LOW, OUTCOME_TICK_BUDGET_MSEC * 1000);
     }
     
     // The contents the library has, of photos and videos in any state
@@ -614,75 +611,6 @@ public class BatchImport : Object {
         known.add_all(VideoTable.get_instance().get_all_xxh3());
         
         return known;
-    }
-    
-    // The thread that takes the outcomes of the pipeline in order and gives them to the main loop, no more than
-    // a few hundred ahead of what it has done with
-    private bool collect_outcomes() {
-        for (;;) {
-            ImportOutcome<ImportAnalysis>? outcome;
-            try {
-                outcome = pipeline.take_outcome();
-            } catch (Error err) {
-                warning("Unable to collect the outcomes of the import: %s", err.message);
-                
-                break;
-            }
-            
-            if (outcome == null)
-                break;
-            
-            pending_mutex.lock();
-            while (pending_outcomes.size >= MAX_PENDING_OUTCOMES)
-                pending_cond.wait(pending_mutex);
-            
-            pending_outcomes.add(outcome);
-            if (!drain_scheduled) {
-                drain_scheduled = true;
-                Idle.add(drain_outcomes, Priority.LOW);
-            }
-            pending_mutex.unlock();
-        }
-        
-        pipeline.join();
-        
-        return true;
-    }
-    
-    // Called by the main loop: registers the outcomes that have come, until the time of a tick is used up
-    private bool drain_outcomes() {
-        int64 deadline = get_monotonic_time() + OUTCOME_TICK_BUDGET_MSEC * 1000;
-        for (;;) {
-            ImportOutcome<ImportAnalysis> outcome;
-            pending_mutex.lock();
-            if (pending_outcomes.size == 0) {
-                drain_scheduled = false;
-                pending_mutex.unlock();
-                
-                break;
-            }
-            outcome = pending_outcomes.remove_at(0);
-            pending_cond.signal();
-            pending_mutex.unlock();
-            
-            process_outcome(outcome);
-            
-            if (get_monotonic_time() > deadline) {
-                flush_import_jobs();
-                
-                pending_mutex.lock();
-                bool more = pending_outcomes.size > 0;
-                if (!more)
-                    drain_scheduled = false;
-                pending_mutex.unlock();
-                
-                return more;
-            }
-        }
-        
-        flush_import_jobs();
-        
-        return false;
     }
     
     private void report_outcome_failure(ImportRequest request, BatchImportResult result) {
@@ -720,6 +648,9 @@ public class BatchImport : Object {
     }
     
     private void process_outcome(ImportOutcome<ImportAnalysis> outcome) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
+#endif
         ImportRequest request = (ImportRequest) outcome.item.source_data;
         ImportAnalysis analysis = outcome.analysis;
         BatchImportJob job = request.job;

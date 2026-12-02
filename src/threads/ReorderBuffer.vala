@@ -18,6 +18,12 @@
 // The producer calls close() with the number of sequence numbers it handed out; take() returns
 // null after the last one. Results must therefore be of a type that can be null (objects).
 // abort() is for cancellation and for errors, as in BoundedQueue.
+//
+// A consumer that must not block (a main loop) sets an arrival function: it is called when the next
+// number arrives, and after close() and abort(), and the consumer then takes with take_until() and a
+// deadline that has passed.
+public delegate void ReorderArrivalFunc();
+
 public class ReorderBuffer<G> {
     private class Slot<T> {
         public T? item;
@@ -44,10 +50,20 @@ public class ReorderBuffer<G> {
     private int failure_code;
     private string failure_message;
 
+    // called with the mutex held, on the thread that made the next number take-able
+    private ReorderArrivalFunc? arrival_func = null;
+
     public ReorderBuffer(int64 window = 0) {
         assert(window >= 0);
 
         this.window = window;
+    }
+
+    // The function is called with the lock of the buffer held: it must not call into the buffer.
+    public void set_arrival_func(owned ReorderArrivalFunc? func) {
+        mutex.lock();
+        arrival_func = (owned) func;
+        mutex.unlock();
     }
 
     // Blocks while `sequence` is `room` or more ahead of the next number to be taken. For the thread that
@@ -55,15 +71,15 @@ public class ReorderBuffer<G> {
     // without a window, by threads that finish in any order.
     public void wait_for_room(int64 sequence, int64 room) throws Error {
         assert(room > 0);
-        
+
         mutex.lock();
         while (!failed && sequence >= next + room)
             advanced.wait(mutex);
-        
+
         if (failed) {
             Error error = make_error();
             mutex.unlock();
-            
+
             throw error;
         }
         mutex.unlock();
@@ -167,6 +183,8 @@ public class ReorderBuffer<G> {
         mutex.lock();
         total = count;
         arrived.broadcast();
+        if (arrival_func != null)
+            arrival_func();
         mutex.unlock();
     }
 
@@ -182,6 +200,8 @@ public class ReorderBuffer<G> {
         }
         arrived.broadcast();
         advanced.broadcast();
+        if (arrival_func != null)
+            arrival_func();
         mutex.unlock();
     }
 
@@ -226,6 +246,8 @@ public class ReorderBuffer<G> {
 
         slots[index] = slot;
         arrived.broadcast();
+        if (index == 0 && arrival_func != null)
+            arrival_func();
         mutex.unlock();
     }
 

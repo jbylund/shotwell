@@ -237,6 +237,68 @@ void a_slow_first_file_does_not_stop_the_others() throws Error {
     FileUtils.remove(big);
 }
 
+// deliver(): every outcome on the thread of the main context, in the order of the files, and the outcomes that
+// wait for a slow main context are at most the window (and the files the workers hold)
+Gee.ArrayList<ImportOutcome<string>> run_delivered(Gee.ArrayList<ImportItem> items, FakeStages stages,
+    int readers, int workers, int consumer_delay_us, out int64 most_waiting, out int64 window) {
+    MainContext context = new MainContext();
+    MainLoop loop = new MainLoop(context);
+    ImportPipeline<string> pipeline = new ImportPipeline<string>(stages, readers, workers, 1 << 20);
+    pipeline.start(items);
+    window = pipeline.get_outcome_window();
+
+    unowned Thread<void*> main_thread = Thread.self<void*>();
+    var outcomes = new Gee.ArrayList<ImportOutcome<string>>();
+    int64 most = 0;
+    pipeline.deliver((outcome) => {
+        assert(Thread.self<void*>() == main_thread);
+        int64 waiting = AtomicInt.get(ref stages.analyzed) - outcomes.size;
+        if (waiting > most)
+            most = waiting;
+        outcomes.add(outcome);
+        if (consumer_delay_us > 0)
+            Thread.usleep(consumer_delay_us);
+        if (outcomes.size == items.size)
+            loop.quit();
+    }, context, Priority.DEFAULT, 2000);
+
+    if (items.size > 0)
+        loop.run();
+    // the last call takes the end and joins the threads
+    while (context.pending())
+        context.iteration(false);
+    pipeline.join();
+    assert(pipeline.get_bytes_held() == 0);
+    most_waiting = most;
+
+    return outcomes;
+}
+
+void delivers_on_the_main_context_in_order() throws Error {
+    var items = make_files(300, 9, 0);
+    int64 most_waiting, window;
+    var outcomes = run_delivered(items, new FakeStages(), 3, 5, 0, out most_waiting, out window);
+
+    assert(outcomes.size == 300);
+    for (int i = 0; i < 300; i++) {
+        assert(outcomes[i].item == items[i]);
+        assert(outcomes[i].is_success() == !Path.get_basename(items[i].path).has_prefix("bad"));
+    }
+}
+
+void a_slow_main_context_holds_at_most_the_window() throws Error {
+    var items = make_files(400, 0, 0);
+    int64 most_waiting, window;
+    int workers = 4;
+    var outcomes = run_delivered(items, new FakeStages(), 2, workers, 300, out most_waiting, out window);
+
+    assert(outcomes.size == 400);
+    // analyzed and not yet given: at most the files that are out, and the one being given has made room for one
+    if (most_waiting > window + 1 || most_waiting < window / 2)
+        error("%s outcomes waited, with a window of %s and %d workers", most_waiting.to_string(),
+            window.to_string(), workers);
+}
+
 void main(string[] args) {
     Test.init(ref args);
     try {
@@ -254,6 +316,8 @@ void main(string[] args) {
     Test.add_func("/import-pipeline/cancel", () => { try { cancelling_leaves_an_outcome_for_every_file_and_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/empty", () => { try { an_empty_import_ends(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/slow-first-file", () => { try { a_slow_first_file_does_not_stop_the_others(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/deliver", () => { try { delivers_on_the_main_context_in_order(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/deliver-window", () => { try { a_slow_main_context_holds_at_most_the_window(); } catch (Error err) { error("%s", err.message); } });
     int result = Test.run();
 
     try {

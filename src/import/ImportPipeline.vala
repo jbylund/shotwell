@@ -53,6 +53,9 @@ public class ImportOutcome<A> {
 
 // What a kind of import does with a file whose bytes are in memory. analyze() and write() are called from the
 // worker threads, many at a time, and must not share anything that is not safe to share.
+// Takes one outcome on the main context of ImportPipeline.deliver().
+public delegate void ImportOutcomeFunc<A>(ImportOutcome<A> outcome);
+
 public abstract class ImportStages<A> : Object {
     // Makes everything that is known from the file: a pure function of the facts. Throws for a file that
     // cannot be imported.
@@ -103,6 +106,14 @@ public class ImportPipeline<A> : Object {
     private Thread<bool>[] workers;
     private int readers_running = 0;
     private bool started = false;
+
+    // deliver(): the outcomes go to `deliver_func` on `deliver_context`
+    private ImportOutcomeFunc<A>? deliver_func = null;
+    private MainContext? deliver_context = null;
+    private int deliver_priority;
+    private int64 deliver_tick_us;
+    private int deliver_scheduled = 0;
+    private bool delivered_all = false;
     
     public ImportPipeline(ImportStages<A> stages, int read_threads, int work_threads, int64 budget_bytes,
         bool with_md5 = false) {
@@ -142,6 +153,88 @@ public class ImportPipeline<A> : Object {
         dispatcher = new Thread<bool>("import-dispatch", () => { return dispatch_loop(to_do); });
     }
     
+    // Gives the outcomes, in the order of the files, to `func` on `context` (the default main context if
+    // null), at `priority`, for at most `tick_us` at a time before the context runs anything else. Call it
+    // once, after start(), instead of taking the outcomes with take_outcome(). The outcomes that wait for
+    // the context are at most the window (get_outcome_window()): the dispatcher waits while it is full. After
+    // the last outcome the threads are joined.
+    public void deliver(owned ImportOutcomeFunc<A> func, MainContext? context = null,
+        int priority = Priority.DEFAULT, int64 tick_us = 10000) {
+        assert(started && deliver_func == null);
+
+        deliver_func = (owned) func;
+        deliver_context = context;
+        deliver_priority = priority;
+        deliver_tick_us = tick_us;
+        results.set_arrival_func(schedule_delivery);
+        // what arrived before the arrival function was set
+        schedule_delivery();
+    }
+
+    // The most outcomes that wait to be taken while the workers go on
+    public int64 get_outcome_window() {
+        return window;
+    }
+
+    // on any thread, with the lock of the results held when it comes from them
+    private void schedule_delivery() {
+        if (!AtomicInt.compare_and_exchange(ref deliver_scheduled, 0, 1))
+            return;
+
+        IdleSource source = new IdleSource();
+        source.set_priority(deliver_priority);
+        source.set_callback(deliver_some);
+        source.attach(deliver_context);
+    }
+
+    // on the context of deliver()
+    private bool deliver_some() {
+        // an outcome that arrives from here on schedules another call
+        AtomicInt.set(ref deliver_scheduled, 0);
+        if (delivered_all)
+            return Source.REMOVE;
+
+        int64 deadline = get_monotonic_time() + deliver_tick_us;
+        for (;;) {
+            ImportOutcome<A>? outcome;
+            bool timed_out;
+            try {
+                // a deadline that has passed: take what is there, do not wait
+                outcome = results.take_until(0, out timed_out);
+            } catch (Error err) {
+                warning("Unable to take the outcomes of the import: %s", err.message);
+                end_delivery();
+
+                return Source.REMOVE;
+            }
+
+            if (timed_out)
+                return Source.REMOVE;
+
+            if (outcome == null) {
+                end_delivery();
+
+                return Source.REMOVE;
+            }
+
+            deliver_func(outcome);
+
+            if (get_monotonic_time() > deadline) {
+                // the rest in another call, unless an arrival has scheduled one already
+                return AtomicInt.compare_and_exchange(ref deliver_scheduled, 0, 1)
+                    ? Source.CONTINUE : Source.REMOVE;
+            }
+        }
+    }
+
+    private void end_delivery() {
+        delivered_all = true;
+        results.set_arrival_func(null);
+        join();
+        // the function may hold the owner of this pipeline
+        deliver_func = null;
+    }
+
     // The next outcome in the order of the files, waiting for it; null when every file has been given.
     public ImportOutcome<A>? take_outcome() throws Error {
         return results.take();
