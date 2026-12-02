@@ -23,12 +23,15 @@ public class Folders.Branch : Sidebar.Branch {
             
             // monitor
             sources.contents_altered.connect(on_media_contents_altered);
+            sources.master_file_replaced.connect(on_master_file_replaced);
         }
     }
     
     ~Branch() {
-        foreach (MediaSourceCollection sources in MediaCollectionRegistry.get_instance().get_all())
+        foreach (MediaSourceCollection sources in MediaCollectionRegistry.get_instance().get_all()) {
             sources.contents_altered.disconnect(on_media_contents_altered);
+            sources.master_file_replaced.disconnect(on_master_file_replaced);
+        }
     }
     
     private static int comparator(Sidebar.Entry a, Sidebar.Entry b) {
@@ -48,24 +51,22 @@ public class Folders.Branch : Sidebar.Branch {
         return coll_key_equality;
     }
 
-    private void on_master_source_replaced(MediaSource media_source, File old_file, File new_file) {
+    // The collection tells of a member whose file is replaced after it has updated its own map.
+    private void on_master_file_replaced(MediaSourceCollection sources, MediaSource media_source,
+        File old_file, File new_file) {
         remove_entry(old_file);
         add_entry(media_source);
     }
     
     private void on_media_contents_altered(Gee.Iterable<DataObject>? added, Gee.Iterable<DataObject>? removed) {
         if (added != null) {
-            foreach (DataObject object in added) {
+            foreach (DataObject object in added)
                 add_entry((MediaSource) object);
-                ((MediaSource) object).master_replaced.connect(on_master_source_replaced);
-            }
         }
         
         if (removed != null) {
-            foreach (DataObject object in removed) {
+            foreach (DataObject object in removed)
                 remove_entry(((MediaSource) object).get_file());
-                ((MediaSource) object).master_replaced.disconnect(on_master_source_replaced);
-            }
         }
     }
     
