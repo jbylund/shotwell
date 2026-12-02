@@ -100,3 +100,8 @@ build
 
 # ctags
 tags
+
+# perf record output: too large for GitHub (100 MB per file)
+*.perf.data
+perf.data
+perf.data.old
