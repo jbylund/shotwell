@@ -8,7 +8,10 @@
 // It is a tiered vector, as engineered in Bille, Christiansen, Ettienne and Goertz, "Fast Dynamic
 // Arrays" (ESA 2017, arXiv:1711.00275).  The list is a tree in which every leaf holds
 // 2^leaf_bits items and every node above the leaves has 2^node_bits children; the root is at
-// height top (0: the root is the only leaf, and the list is one circular array).  A node holds
+// height top (0: the root is the only leaf, and the list is one circular array).  A leaf is not an
+// object of its own: the leaves under a node of height 1 are the runs of 2^leaf_bits slots of that
+// node's items, one after the other, and their offsets are in the node (so that reading an item
+// costs what it costs in an array once the node above the leaves is in the cache).  A node holds
 // the items of its subtree as a circular array: its logical position i is slot (i + offset) mod
 // capacity of the concatenation of the logical positions of its children.  Moving a range of
 // items one place to the right then costs, in each node, moving the items at the ends of the
@@ -41,10 +44,12 @@ public class TieredList<G> : Gee.AbstractList<G> {
     private class Node<G> {
         // Position 0 of the node is in this slot of its circular array
         public int offset = 0;
-        // Inner nodes
+        // Nodes of height 2 and more
         public Node<G>[]? children = null;
-        // Leaves
+        // A node of height 1: its leaves, one after the other, and the offset of each.  The root of
+        // a list that is one leaf: that leaf, and its offset.
         public G[]? items = null;
+        public int[]? leaf_offsets = null;
     }
 
     // the layouts this list takes
@@ -208,13 +213,11 @@ public class TieredList<G> : Gee.AbstractList<G> {
         }
     }
     
+    // A child of a node of height 2 or more
     private unowned Node<G> child_of(Node<G> node, int height, int index) {
         if (node.children[index] == null) {
             Node<G> child = new Node<G>();
-            if (height > 1)
-                child.children = new Node<G>[1 << node_bits];
-            else
-                child.items = new G[1 << leaf_bits];
+            ensure_storage(child, height - 1);
             node.children[index] = child;
         }
         
@@ -222,45 +225,88 @@ public class TieredList<G> : Gee.AbstractList<G> {
     }
     
     private void ensure_storage(Node<G> node, int height) {
-        if (height > 0) {
+        if (height > 1) {
             if (node.children == null)
                 node.children = new Node<G>[1 << node_bits];
         } else if (node.items == null) {
-            node.items = new G[1 << leaf_bits];
+            // the leaves of a node of height 1, or the root that is the only leaf
+            int leaves = (height == 1) ? 1 << node_bits : 1;
+            assert(height == 1 || top == 0);
+            node.items = new G[leaves << leaf_bits];
+            node.leaf_offsets = new int[leaves];
         }
     }
-
-    // The leaf holding position index of the node, and the slot in it
-    private void *swap_at(Node<G> node, int height, int index, void *replacement) {
-        for (; height > 0; height--) {
+    
+    // Child index of a node: a node when the node is of height 2 or more; the node itself and the
+    // number of the leaf when it is of height 1
+    private unowned Node<G> descend(Node<G> node, int height, int index, out int leaf) {
+        if (height > 1) {
+            leaf = 0;
+            
+            return child_of(node, height, index);
+        }
+        
+        leaf = index;
+        
+        return node;
+    }
+    
+    // The slots of a leaf, which a node of height 1 (or the root of a list that is one leaf) holds
+    private inline void **leaf_slots(Node<G> holder, int leaf) {
+        return &raw(holder.items)[leaf << leaf_bits];
+    }
+    
+    // Adds delta to the offset of a node (height 1 and more), or of a leaf of a node
+    private inline void add_offset(Node<G> node, int height, int leaf, int delta, int mask) {
+        if (height > 0)
+            node.offset = (node.offset + delta) & mask;
+        else
+            node.leaf_offsets[leaf] = (node.leaf_offsets[leaf] + delta) & mask;
+    }
+    
+    // Puts replacement at position index of the node (or of its leaf, at height 0) and returns what
+    // was there
+    private void *swap_at(Node<G> node, int height, int leaf, int index, void *replacement) {
+        for (; height > 1; height--) {
             ensure_storage(node, height);
             int child_bits = child_bits(height);
             int slot = (index + node.offset) & ((1 << (child_bits + node_bits)) - 1);
             node = child_of(node, height, slot >> child_bits);
             index = slot & ((1 << child_bits) - 1);
         }
-
-        ensure_storage(node, 0);
-        void **slots = raw(node.items);
-        int slot = (index + node.offset) & ((1 << leaf_bits) - 1);
+        
+        int leaf_mask = (1 << leaf_bits) - 1;
+        ensure_storage(node, height);
+        if (height == 1) {
+            int slot = (index + node.offset) & ((1 << (leaf_bits + node_bits)) - 1);
+            leaf = slot >> leaf_bits;
+            index = slot & leaf_mask;
+        }
+        
+        void **slots = leaf_slots(node, leaf);
+        int slot = (index + node.leaf_offsets[leaf]) & leaf_mask;
         void *old = slots[slot];
         slots[slot] = replacement;
-
+        
         return old;
     }
-
-    // The leaf that holds position index, the position of the item in it, and how many items from
-    // there on (up to the end of the list) follow it in the leaf one after the other.  That is
-    // up to the end of the leaf, and no further than the end of any node on the way, where the
-    // next position is at the start of the next node (and not next in the leaf, unless the
-    // offset is a multiple of the width).
-    private unowned Node<G> leaf_at(int index, out int in_leaf, out int run) {
+    
+    // The leaf that holds position index (the node above it and its number), the position of the
+    // item in it, and how many items from there on (up to the end of the list) follow it in the leaf
+    // one after the other.  That is up to the end of the leaf, and no further than the end of any
+    // node on the way, where the next position is at the start of the next node (and not next in
+    // the leaf, unless the offset is a multiple of the width).
+    private unowned Node<G> leaf_at(int index, out int leaf, out int in_leaf, out int run) {
         unowned Node<G> node = root;
         int room = int.MAX;
+        leaf = 0;
         for (int height = top; height > 0; height--) {
             int child_bits = child_bits(height);
             int slot = (index + node.offset) & ((1 << (child_bits + node_bits)) - 1);
-            node = node.children[slot >> child_bits];
+            if (height > 1)
+                node = node.children[slot >> child_bits];
+            else
+                leaf = slot >> child_bits;
             index = slot & ((1 << child_bits) - 1);
             int left = (1 << child_bits) - index;
             if (left < room)
@@ -273,36 +319,48 @@ public class TieredList<G> : Gee.AbstractList<G> {
         return node;
     }
     
+    // The slot of position in_leaf of a leaf
+    private inline int leaf_slot(Node<G> holder, int leaf, int in_leaf) {
+        return (leaf << leaf_bits) | ((in_leaf + holder.leaf_offsets[leaf]) & ((1 << leaf_bits) - 1));
+    }
+    
     public override G get(int index) {
         assert(index >= 0 && index < count);
-
+        
         unowned Node<G> node = root;
-        for (int height = top; height > 0; height--) {
+        int leaf = 0;
+        for (int height = top; height > 1; height--) {
             int child_bits = child_bits(height);
             int slot = (index + node.offset) & ((1 << (child_bits + node_bits)) - 1);
             node = node.children[slot >> child_bits];
             index = slot & ((1 << child_bits) - 1);
         }
-
-        return node.items[(index + node.offset) & ((1 << leaf_bits) - 1)];
+        if (top > 0) {
+            int slot = (index + node.offset) & ((1 << (leaf_bits + node_bits)) - 1);
+            leaf = slot >> leaf_bits;
+            index = slot & ((1 << leaf_bits) - 1);
+        }
+        
+        return node.items[leaf_slot(node, leaf, index)];
     }
-
-    // Moves the items at positions first .. first + length - 1 of the node one place to the right.
-    // The item at the last of them is returned (an owned pointer); the one at first is replaced
-    // by incoming.
-    private void *shift_right(Node<G> node, int height, int first, int length, void *incoming) {
+    
+    // Moves the items at positions first .. first + length - 1 of the node (or of its leaf, at
+    // height 0) one place to the right.  The item at the last of them is returned (an owned
+    // pointer); the one at first is replaced by incoming.
+    private void *shift_right(Node<G> node, int height, int leaf, int first, int length,
+        void *incoming) {
         if (height == 0) {
             ensure_storage(node, 0);
-            void **slots = raw(node.items);
+            void **slots = leaf_slots(node, leaf);
             int mask = (1 << leaf_bits) - 1;
-            int offset = node.offset;
+            int offset = node.leaf_offsets[leaf];
             void *outgoing = slots[(first + length - 1 + offset) & mask];
             move_slots(slots, mask + 1, offset, first, first + 1, length - 1);
             slots[(first + offset) & mask] = incoming;
-
+            
             return outgoing;
         }
-
+        
         ensure_storage(node, height);
         int child_bits = child_bits(height);
         int node_capacity = 1 << (child_bits + node_bits);
@@ -312,45 +370,50 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int end = (start + length - 1) & (node_capacity - 1);
         int first_child = start >> child_bits;
         int last_child = end >> child_bits;
-
+        int child_leaf;
+        
         if (first_child == last_child && start + length - 1 < node_capacity) {
-            return shift_right(child_of(node, height, first_child), height - 1, start & child_mask,
-                length, incoming);
+            unowned Node<G> child = descend(node, height, first_child, out child_leaf);
+            
+            return shift_right(child, height - 1, child_leaf, start & child_mask, length, incoming);
         }
-
-        void *carry = shift_right(child_of(node, height, first_child), height - 1,
-            start & child_mask, (1 << child_bits) - (start & child_mask), incoming);
-
+        
+        unowned Node<G> first_node = descend(node, height, first_child, out child_leaf);
+        void *carry = shift_right(first_node, height - 1, child_leaf, start & child_mask,
+            (1 << child_bits) - (start & child_mask), incoming);
+        
         // the children the range covers completely: the item at the end of one moves to the
         // start of the next, and the rest move by changing the offset
         for (int ci = (first_child + 1) & child_count_mask; ci != last_child;
             ci = (ci + 1) & child_count_mask) {
-            unowned Node<G> child = child_of(node, height, ci);
-            void *outgoing = swap_at(child, height - 1, child_mask, carry);
-            child.offset = (child.offset - 1) & child_mask;
+            unowned Node<G> child = descend(node, height, ci, out child_leaf);
+            void *outgoing = swap_at(child, height - 1, child_leaf, child_mask, carry);
+            add_offset(child, height - 1, child_leaf, -1, child_mask);
             carry = outgoing;
         }
-
-        return shift_right(child_of(node, height, last_child), height - 1, 0, (end & child_mask) + 1,
-            carry);
+        
+        unowned Node<G> last_node = descend(node, height, last_child, out child_leaf);
+        
+        return shift_right(last_node, height - 1, child_leaf, 0, (end & child_mask) + 1, carry);
     }
-
+    
     // Moves the items at positions first .. first + length - 1 of the node one place to the left.
     // The item at first is returned (an owned pointer); the one at the last is replaced by
     // incoming.
-    private void *shift_left(Node<G> node, int height, int first, int length, void *incoming) {
+    private void *shift_left(Node<G> node, int height, int leaf, int first, int length,
+        void *incoming) {
         if (height == 0) {
             ensure_storage(node, 0);
-            void **slots = raw(node.items);
+            void **slots = leaf_slots(node, leaf);
             int mask = (1 << leaf_bits) - 1;
-            int offset = node.offset;
+            int offset = node.leaf_offsets[leaf];
             void *outgoing = slots[(first + offset) & mask];
             move_slots(slots, mask + 1, offset, first + 1, first, length - 1);
             slots[(first + length - 1 + offset) & mask] = incoming;
-
+            
             return outgoing;
         }
-
+        
         ensure_storage(node, height);
         int child_bits = child_bits(height);
         int node_capacity = 1 << (child_bits + node_bits);
@@ -360,27 +423,32 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int end = (start + length - 1) & (node_capacity - 1);
         int first_child = start >> child_bits;
         int last_child = end >> child_bits;
-
+        int child_leaf;
+        
         if (first_child == last_child && start + length - 1 < node_capacity) {
-            return shift_left(child_of(node, height, first_child), height - 1, start & child_mask,
-                length, incoming);
+            unowned Node<G> child = descend(node, height, first_child, out child_leaf);
+            
+            return shift_left(child, height - 1, child_leaf, start & child_mask, length, incoming);
         }
-
-        void *carry = shift_left(child_of(node, height, last_child), height - 1, 0,
-            (end & child_mask) + 1, incoming);
-
+        
+        unowned Node<G> last_node = descend(node, height, last_child, out child_leaf);
+        void *carry = shift_left(last_node, height - 1, child_leaf, 0, (end & child_mask) + 1,
+            incoming);
+        
         for (int ci = (last_child - 1) & child_count_mask; ci != first_child;
             ci = (ci - 1) & child_count_mask) {
-            unowned Node<G> child = child_of(node, height, ci);
-            void *outgoing = swap_at(child, height - 1, 0, carry);
-            child.offset = (child.offset + 1) & child_mask;
+            unowned Node<G> child = descend(node, height, ci, out child_leaf);
+            void *outgoing = swap_at(child, height - 1, child_leaf, 0, carry);
+            add_offset(child, height - 1, child_leaf, 1, child_mask);
             carry = outgoing;
         }
-
-        return shift_left(child_of(node, height, first_child), height - 1, start & child_mask,
+        
+        unowned Node<G> first_node = descend(node, height, first_child, out child_leaf);
+        
+        return shift_left(first_node, height - 1, child_leaf, start & child_mask,
             (1 << child_bits) - (start & child_mask), carry);
     }
-
+    
     private void insert_raw(int index, void *pointer) {
         if (count == capacity)
             grow_for(count + 1);
@@ -388,7 +456,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         stamp++;
         // at the back nothing moves
         if (index == count) {
-            swap_at(root, top, index, pointer);
+            swap_at(root, top, 0, index, pointer);
             count++;
 
             return;
@@ -398,10 +466,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
         if (index < count / 2) {
             // Put every item one place to the right by moving the start, then move the items
             // before the new one back
-            root.offset = (root.offset - 1) & mask;
-            shift_left(root, top, 0, index + 1, pointer);
+            add_offset(root, top, 0, -1, mask);
+            shift_left(root, top, 0, 0, index + 1, pointer);
         } else {
-            shift_right(root, top, index, count - index + 1, pointer);
+            shift_right(root, top, 0, index, count - index + 1, pointer);
         }
 
         count++;
@@ -411,12 +479,12 @@ public class TieredList<G> : Gee.AbstractList<G> {
         stamp++;
         void *removed;
         if (index == count - 1) {
-            removed = swap_at(root, top, index, null);
+            removed = swap_at(root, top, 0, index, null);
         } else if (index < count / 2) {
-            removed = shift_right(root, top, 0, index + 1, null);
-            root.offset = (root.offset + 1) & (capacity - 1);
+            removed = shift_right(root, top, 0, 0, index + 1, null);
+            add_offset(root, top, 0, 1, capacity - 1);
         } else {
-            removed = shift_left(root, top, index, count - index, null);
+            removed = shift_left(root, top, 0, index, count - index, null);
         }
 
         count--;
@@ -446,7 +514,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         assert(index >= 0 && index < count);
         
         // the old item is dropped with the reference that comes back
-        release(swap_at(root, top, index, acquire(item)));
+        release(swap_at(root, top, 0, index, acquire(item)));
     }
     
     public override void clear() {
@@ -461,15 +529,17 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int mask = (1 << leaf_bits) - 1;
         int position = 0;
         while (position < count) {
+            int leaf;
             int in_leaf;
             int run;
-            unowned Node<G> leaf = leaf_at(position, out in_leaf, out run);
+            unowned Node<G> holder = leaf_at(position, out leaf, out in_leaf, out run);
             if (run > count - position)
                 run = count - position;
             
-            int offset = leaf.offset;
+            int offset = holder.leaf_offsets[leaf];
+            int base_slot = leaf << leaf_bits;
             for (int ctr = 0; ctr < run; ctr++) {
-                if (equal_func(leaf.items[(in_leaf + ctr + offset) & mask], item))
+                if (equal_func(holder.items[base_slot | ((in_leaf + ctr + offset) & mask)], item))
                     return position + ctr;
             }
             
@@ -499,15 +569,17 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int mask = (1 << leaf_bits) - 1;
         int position = 0;
         while (position < count) {
+            int leaf;
             int in_leaf;
             int run;
-            unowned Node<G> leaf = leaf_at(position, out in_leaf, out run);
+            unowned Node<G> holder = leaf_at(position, out leaf, out in_leaf, out run);
             if (run > count - position)
                 run = count - position;
             
-            int offset = leaf.offset;
+            int offset = holder.leaf_offsets[leaf];
+            int base_slot = leaf << leaf_bits;
             for (int ctr = 0; ctr < run; ctr++) {
-                if (!f(leaf.items[(in_leaf + ctr + offset) & mask]))
+                if (!f(holder.items[base_slot | ((in_leaf + ctr + offset) & mask)]))
                     return false;
             }
             
@@ -542,9 +614,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
         private TieredList<G> list;
         private int position = -1;
         private bool removed = false;
-        private unowned Node<G>? leaf = null;
-        // the positions leaf_start .. leaf_start + leaf_run - 1 are in the leaf from slot
-        // leaf_slot (before its offset) on
+        private unowned Node<G>? holder = null;
+        private int leaf = 0;
+        // the positions leaf_start .. leaf_start + leaf_run - 1 are in the leaf from position
+        // leaf_slot on
         private int leaf_start = 0;
         private int leaf_slot = 0;
         private int leaf_run = 0;
@@ -607,15 +680,14 @@ public class TieredList<G> : Gee.AbstractList<G> {
         public new G get() {
             assert(valid);
             
-            if (leaf == null || leaf_stamp != list.stamp || position < leaf_start
+            if (holder == null || leaf_stamp != list.stamp || position < leaf_start
                 || position >= leaf_start + leaf_run) {
-                leaf = list.leaf_at(position, out leaf_slot, out leaf_run);
+                holder = list.leaf_at(position, out leaf, out leaf_slot, out leaf_run);
                 leaf_start = position;
                 leaf_stamp = list.stamp;
             }
             
-            return leaf.items[(leaf_slot + position - leaf_start + leaf.offset)
-                & ((1 << list.leaf_bits) - 1)];
+            return holder.items[list.leaf_slot(holder, leaf, leaf_slot + position - leaf_start)];
         }
         
         public new void set(G item) {
@@ -678,16 +750,16 @@ public class TieredList<G> : Gee.AbstractList<G> {
     // Moves the items of positions first .. first + length - 1 of the node right by k places: the
     // window gets the k items of carry, followed by its own items, and what no longer fits goes
     // back in carry (k items, in order).  Owned pointers throughout; tmp has room for k.
-    private void shift_right_k(Node<G> node, int height, int first, int length, void **carry, int k,
-        void **tmp) {
+    private void shift_right_k(Node<G> node, int height, int leaf, int first, int length,
+        void **carry, int k, void **tmp) {
         if (length == 0)
             return;
         
         if (height == 0) {
             ensure_storage(node, 0);
-            void **slots = raw(node.items);
+            void **slots = leaf_slots(node, leaf);
             int size = 1 << leaf_bits;
-            int offset = node.offset;
+            int offset = node.leaf_offsets[leaf];
             if (k <= length) {
                 copy_out(slots, size, offset, first + length - k, tmp, k, false);
                 move_slots(slots, size, offset, first, first + k, length - k);
@@ -713,34 +785,38 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int first_child = start >> child_bits;
         int last_child = end >> child_bits;
         
+        int child_leaf;
         if (first_child == last_child && start + length - 1 < node_capacity) {
-            shift_right_k(child_of(node, height, first_child), height - 1, start & child_mask, length,
-                carry, k, tmp);
+            unowned Node<G> child = descend(node, height, first_child, out child_leaf);
+            shift_right_k(child, height - 1, child_leaf, start & child_mask, length, carry, k, tmp);
             
             return;
         }
         
-        shift_right_k(child_of(node, height, first_child), height - 1, start & child_mask,
+        unowned Node<G> first_node = descend(node, height, first_child, out child_leaf);
+        shift_right_k(first_node, height - 1, child_leaf, start & child_mask,
             (1 << child_bits) - (start & child_mask), carry, k, tmp);
         for (int ci = (first_child + 1) & child_count_mask; ci != last_child;
-            ci = (ci + 1) & child_count_mask)
-            rotate_in(child_of(node, height, ci), height - 1, carry, k, tmp);
-        shift_right_k(child_of(node, height, last_child), height - 1, 0, (end & child_mask) + 1,
-            carry, k, tmp);
+            ci = (ci + 1) & child_count_mask) {
+            unowned Node<G> child = descend(node, height, ci, out child_leaf);
+            rotate_in(child, height - 1, child_leaf, carry, k, tmp);
+        }
+        unowned Node<G> last_node = descend(node, height, last_child, out child_leaf);
+        shift_right_k(last_node, height - 1, child_leaf, 0, (end & child_mask) + 1, carry, k, tmp);
     }
     
     // Moves the items of positions first .. first + length - 1 of the node left by k places: the
     // first k items of the window go out in carry, and the k items of carry follow its rest.
-    private void shift_left_k(Node<G> node, int height, int first, int length, void **carry, int k,
-        void **tmp) {
+    private void shift_left_k(Node<G> node, int height, int leaf, int first, int length,
+        void **carry, int k, void **tmp) {
         if (length == 0)
             return;
         
         if (height == 0) {
             ensure_storage(node, 0);
-            void **slots = raw(node.items);
+            void **slots = leaf_slots(node, leaf);
             int size = 1 << leaf_bits;
-            int offset = node.offset;
+            int offset = node.leaf_offsets[leaf];
             if (k <= length) {
                 copy_out(slots, size, offset, first, tmp, k, false);
                 move_slots(slots, size, offset, first + k, first, length - k);
@@ -766,48 +842,52 @@ public class TieredList<G> : Gee.AbstractList<G> {
         int first_child = start >> child_bits;
         int last_child = end >> child_bits;
         
+        int child_leaf;
         if (first_child == last_child && start + length - 1 < node_capacity) {
-            shift_left_k(child_of(node, height, first_child), height - 1, start & child_mask, length,
-                carry, k, tmp);
+            unowned Node<G> child = descend(node, height, first_child, out child_leaf);
+            shift_left_k(child, height - 1, child_leaf, start & child_mask, length, carry, k, tmp);
             
             return;
         }
         
-        shift_left_k(child_of(node, height, last_child), height - 1, 0, (end & child_mask) + 1,
-            carry, k, tmp);
+        unowned Node<G> last_node = descend(node, height, last_child, out child_leaf);
+        shift_left_k(last_node, height - 1, child_leaf, 0, (end & child_mask) + 1, carry, k, tmp);
         for (int ci = (last_child - 1) & child_count_mask; ci != first_child;
-            ci = (ci - 1) & child_count_mask)
-            rotate_out(child_of(node, height, ci), height - 1, carry, k, tmp);
-        shift_left_k(child_of(node, height, first_child), height - 1, start & child_mask,
+            ci = (ci - 1) & child_count_mask) {
+            unowned Node<G> child = descend(node, height, ci, out child_leaf);
+            rotate_out(child, height - 1, child_leaf, carry, k, tmp);
+        }
+        unowned Node<G> first_node = descend(node, height, first_child, out child_leaf);
+        shift_left_k(first_node, height - 1, child_leaf, start & child_mask,
             (1 << child_bits) - (start & child_mask), carry, k, tmp);
     }
     
     // A node that the range covers completely: the k items of carry go in at its start and the
     // same number come out at its end, into carry.  With fewer than the node holds this is a
     // change of the offset and the items that change places.
-    private void rotate_in(Node<G> child, int height, void **carry, int k, void **tmp) {
+    private void rotate_in(Node<G> child, int height, int leaf, void **carry, int k, void **tmp) {
         int child_capacity = 1 << (leaf_bits + height * node_bits);
         if (k < child_capacity) {
             for (int ctr = 0; ctr < k; ctr++)
-                carry[ctr] = swap_at(child, height, child_capacity - k + ctr, carry[ctr]);
-            child.offset = (child.offset - k) & (child_capacity - 1);
+                carry[ctr] = swap_at(child, height, leaf, child_capacity - k + ctr, carry[ctr]);
+            add_offset(child, height, leaf, -k, child_capacity - 1);
         } else {
             copy_pointers(tmp, &carry[child_capacity], k - child_capacity);
             for (int ctr = 0; ctr < child_capacity; ctr++)
-                tmp[k - child_capacity + ctr] = swap_at(child, height, ctr, carry[ctr]);
+                tmp[k - child_capacity + ctr] = swap_at(child, height, leaf, ctr, carry[ctr]);
             copy_pointers(carry, tmp, k);
         }
     }
     
-    private void rotate_out(Node<G> child, int height, void **carry, int k, void **tmp) {
+    private void rotate_out(Node<G> child, int height, int leaf, void **carry, int k, void **tmp) {
         int child_capacity = 1 << (leaf_bits + height * node_bits);
         if (k < child_capacity) {
             for (int ctr = 0; ctr < k; ctr++)
-                carry[ctr] = swap_at(child, height, ctr, carry[ctr]);
-            child.offset = (child.offset + k) & (child_capacity - 1);
+                carry[ctr] = swap_at(child, height, leaf, ctr, carry[ctr]);
+            add_offset(child, height, leaf, k, child_capacity - 1);
         } else {
             for (int ctr = 0; ctr < child_capacity; ctr++)
-                tmp[ctr] = swap_at(child, height, ctr, carry[k - child_capacity + ctr]);
+                tmp[ctr] = swap_at(child, height, leaf, ctr, carry[k - child_capacity + ctr]);
             copy_pointers(&tmp[child_capacity], carry, k - child_capacity);
             copy_pointers(carry, tmp, k);
         }
@@ -815,14 +895,15 @@ public class TieredList<G> : Gee.AbstractList<G> {
     
     // The items at positions lo .. hi - 1 of the node, taken out (the slots are left empty) or
     // put in, one run in each node that they are in
-    private void take_range(Node<G> node, int height, int lo, int hi, void *[] to, int to_start) {
+    private void take_range(Node<G> node, int height, int leaf, int lo, int hi, void *[] to,
+        int to_start) {
         if (lo >= hi)
             return;
         
         if (height == 0) {
             ensure_storage(node, 0);
-            void **slots = raw(node.items);
-            copy_out(slots, 1 << leaf_bits, node.offset, lo, &to[to_start], hi - lo, true);
+            copy_out(leaf_slots(node, leaf), 1 << leaf_bits, node.leaf_offsets[leaf], lo, &to[to_start],
+                hi - lo, true);
             
             return;
         }
@@ -835,20 +916,22 @@ public class TieredList<G> : Gee.AbstractList<G> {
             int slot = (pos + node.offset) & ((1 << (child_bits + node_bits)) - 1);
             int in_child = slot & (child_size - 1);
             int run = int.min(hi - pos, child_size - in_child);
-            take_range(child_of(node, height, slot >> child_bits), height - 1, in_child,
-                in_child + run, to, to_start + pos - lo);
+            int child_leaf;
+            unowned Node<G> child = descend(node, height, slot >> child_bits, out child_leaf);
+            take_range(child, height - 1, child_leaf, in_child, in_child + run, to, to_start + pos - lo);
             pos += run;
         }
     }
     
-    private void put_range(Node<G> node, int height, int lo, int hi, void *[] from, int from_start) {
+    private void put_range(Node<G> node, int height, int leaf, int lo, int hi, void *[] from,
+        int from_start) {
         if (lo >= hi)
             return;
         
         if (height == 0) {
             ensure_storage(node, 0);
-            void **slots = raw(node.items);
-            copy_in(slots, 1 << leaf_bits, node.offset, lo, &from[from_start], hi - lo);
+            copy_in(leaf_slots(node, leaf), 1 << leaf_bits, node.leaf_offsets[leaf], lo,
+                &from[from_start], hi - lo);
             
             return;
         }
@@ -861,8 +944,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
             int slot = (pos + node.offset) & ((1 << (child_bits + node_bits)) - 1);
             int in_child = slot & (child_size - 1);
             int run = int.min(hi - pos, child_size - in_child);
-            put_range(child_of(node, height, slot >> child_bits), height - 1, in_child,
-                in_child + run, from, from_start + pos - lo);
+            int child_leaf;
+            unowned Node<G> child = descend(node, height, slot >> child_bits, out child_leaf);
+            put_range(child, height - 1, child_leaf, in_child, in_child + run, from,
+                from_start + pos - lo);
             pos += run;
         }
     }
@@ -870,7 +955,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
     // Takes every item out, in order
     private void *[] take_all() {
         void *[] all = new void *[count];
-        take_range(root, top, 0, count, all, 0);
+        take_range(root, top, 0, 0, count, all, 0);
         
         return all;
     }
@@ -884,7 +969,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
             root = new Node<G>();
         }
         
-        put_range(root, top, 0, items.length, items, 0);
+        put_range(root, top, 0, 0, items.length, items, 0);
         count = items.length;
     }
     
@@ -908,10 +993,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
         stamp++;
         void **tmp = spare_for(k);
         if (index < count / 2) {
-            root.offset = (root.offset - k) & (capacity - 1);
-            shift_left_k(root, top, 0, index + k, items, k, tmp);
+            add_offset(root, top, 0, -k, capacity - 1);
+            shift_left_k(root, top, 0, 0, index + k, items, k, tmp);
         } else {
-            shift_right_k(root, top, index, count - index + k, items, k, tmp);
+            shift_right_k(root, top, 0, index, count - index + k, items, k, tmp);
         }
         
         count += k;
@@ -923,10 +1008,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
         void *[] removed = new void *[length];
         void **tmp = spare_for(length);
         if (index < count / 2) {
-            shift_right_k(root, top, 0, index + length, removed, length, tmp);
-            root.offset = (root.offset + length) & (capacity - 1);
+            shift_right_k(root, top, 0, 0, index + length, removed, length, tmp);
+            add_offset(root, top, 0, length, capacity - 1);
         } else {
-            shift_left_k(root, top, index, count - index, removed, length, tmp);
+            shift_left_k(root, top, 0, index, count - index, removed, length, tmp);
         }
         
         count -= length;
@@ -1038,10 +1123,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
         ensure_storage(root, 0);
         int size = capacity;
         int mask = size - 1;
-        void **slots = raw(root.items);
+        void **slots = leaf_slots(root, 0);
         // every item one place to the front for each of the first split: list item i is at i + split
-        root.offset = (root.offset - split) & mask;
-        int offset = root.offset;
+        root.leaf_offsets[0] = (root.leaf_offsets[0] - split) & mask;
+        int offset = root.leaf_offsets[0];
         
         // the items before positions[ctr] and after the one before move to the front by
         // split - ctr, and items[ctr] goes after them
@@ -1083,8 +1168,8 @@ public class TieredList<G> : Gee.AbstractList<G> {
         ensure_storage(root, 0);
         int size = capacity;
         int mask = size - 1;
-        void **slots = raw(root.items);
-        int offset = root.offset;
+        void **slots = leaf_slots(root, 0);
+        int offset = root.leaf_offsets[0];
         void *[] removed = new void *[total];
         for (int ctr = 0; ctr < total; ctr++)
             removed[ctr] = slots[(indexes[ctr] + offset) & mask];
@@ -1107,7 +1192,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         for (int ctr = count - (total - split); ctr < count; ctr++)
             slots[(ctr + offset) & mask] = null;
         
-        root.offset = (offset + split) & mask;
+        root.leaf_offsets[0] = (offset + split) & mask;
         count -= total;
         
         foreach (void *pointer in removed)
