@@ -2,6 +2,22 @@
 
 What it is: seconds from the start of the process to the start of the benchmark import (`import_start_s` in the JSON of `p8.sh`): the library is read from the database, the window, the sidebar and the pages are built, the application settles. Headless (weston), no thumbnails of the seeded photos, database on the container's file system, monitor on. Not an import cost, but it is what a user with a large library waits for at every launch. Related: `library-size-profile-notes.md` (import against library size), `library-size-handoff.md`, `page-switch-profile-notes.md` (the cost of switching pages with 60,000 photos).
 
+## Where it stands (2026-12-02, end of day; the sections below are the history, newest last)
+
+`import_start_s` at 1,000,000 photos, monitor on, medians of 3 (snapshots made by upstream unless said):
+
+| Build | Seconds | What it adds |
+|---|---:|---|
+| Upstream master 50284cf0 | 38.0 | |
+| Upstream + PR 66 + the seven sorting commits (`joe/startup/base`) | 19.1 | the baseline of the three channels |
+| `joe/startup/all` (three channels) | 10.5 | folders by path, collections and views, objects: -44%, fingerprint identical |
+| `joe/composite-v2` (PR 70), upstream snapshot | 10.3 to 10.8 | v2 import, TieredList (+1 to 5% at start-up), the rest; includes a one-time schema upgrade (about 0.5 s) |
+| `joe/composite-v2`, snapshot made by itself (`cv2t-*`) | **9.1 to 9.2** (500,000: 4.4 to 4.5; 100,000: 0.93 to 0.98) | steady state; the window is shown at about 7.0 s of it |
+
+What was done today: three channels (folders by path, views of the collections, the objects and their maps) and the combination (-44%); PRs 66 to 69 (the start-up changes as four draft PRs on the fork) and 70 (the composite); the profiles of the combination and of the composite (below); the cause and the fix of a hang (parallel registration of fundamental types, `TypeRegistration`; on `joe/import-v2` as d9c540c2 and on the composite). What is not done and is described in the last section: the next pass, `startup-goal-2.md`.
+
+Corrections to what is written below: the schema upgrade (5% of the window on an upstream snapshot) is not part of steady state; the empty search filter is 2.5% on the composite, not 10.6%; the "Next" list of 2026-12-01 is superseded by the candidates of the steady-state profile.
+
 ## Measurements (medians, seeded libraries; the number of photos is the library when the application starts, about 3,000 more than the size in the name after the first test import, which is the same for every build)
 
 | Photos | Upstream 50284cf0 | Old import | v2 (PR 64, before the sidebar change) | v2 with the sidebar change |
