@@ -323,6 +323,8 @@ other). Videos can stay on their present path in the first versions.
 
 ## 5. Interfaces [proposed]
 
+**Out of date.** What was built is `ImportPipeline<A>`, `ImportItem`, `ImportStages<A>` (with `wants_associated()`), `FileFacts`, `PhotoAnalyzer` and `ImportIndex`, not the `ImportSource`, `Decoder` and `HashIndex` sketched below; the folder, the camera and the benchmark's lazy jobs all give `ImportRequest`s through `ImportList`, and no common source interface was needed. The threads of the pipeline, what each may touch, how `write()` is undone and how cancel works are described at the top of `src/import/ImportPipeline.vala`; read that, not this section.
+
 Sketches in Vala; the point is how few they are.
 
 ```vala

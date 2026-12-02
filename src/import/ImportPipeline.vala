@@ -2,6 +2,45 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
+// How the import uses threads
+//
+// The import does not use Shotwell's Workers and BackgroundJob, where a pool runs a job and calls back on the main
+// loop, which makes every decision. Each import has one pipeline with threads of its own that only pass files on,
+// and one place where the library decides about each file: the main context, in the order of the files.
+//
+//   dispatcher, 1 thread    Numbers the items in their order. Waits while an item is `window` or more ahead of the
+//                           next outcome to be taken. Runs the prepare function of a lazy item: a camera downloads its
+//                           file there, one at a time and in order. A plain item, a file that is there, needs nothing.
+//   readers, N threads      Read each file once into memory and hash it, and the file that goes with it (the JPEG of
+//                           a pair) if the stages want it. The bytes are held in the ByteBudget. The bytes of a
+//                           download are hashed and not read.
+//   workers, M threads      ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(), which
+//                           writes the files of the import (the copy into the library, the development of a RAW
+//                           file). Neither may use the collections of the library, its database, or anything else
+//                           of the main thread, and neither waits for the main context. Then the bytes are let go.
+//   reorder buffer          Puts the outcomes back into the order of the files.
+//   main context            deliver(): one idle source takes the outcomes that are there, for a tick budget at a
+//                           time, and gives them to the committer (BatchImport). The committer decides what each
+//                           file is in the library: a duplicate, in the trash, offline, or a new photo.
+//
+// Nothing after the dispatcher waits for the window, so the next outcome can always be made. Memory is bounded
+// twice: the bytes of files by the budget, and the files that are out (and so the outcomes that wait) by the window.
+//
+// write() runs before the committer decides. When the committer refuses a file, it undoes what write() made: the
+// analysis says what was written (for the library: final_file, final_associated_file, the development), and
+// BatchImport.discard_written() deletes it. The files that a download claimed but that were never written are
+// deleted by ImportRequest.discard_unwritten().
+//
+// Cancel: every item still gets an outcome, in its place (IOError.CANCELLED for the ones not done), and nothing
+// stays held in the budget. After the last outcome the pipeline joins its threads.
+//
+// The dispatcher orders only lazy items, which is what a camera needs. A source whose files take long to make but
+// can be made at the same time would not be lazy: its items would carry what the readers need to make the bytes
+// (as ImportItem.contents carries a download), or the readers would run a prepare function of a second kind.
+//
+// A class with no base class that a thread is the first to use must be registered on the main thread first
+// (TypeRegistration.register_types_used_by_threads()); a -Dbenchmark build stops the process if it is not.
+
 // Makes a file that does not exist yet, on the thread that gives the files their order (a camera gives its
 // files one at a time, in order): returns its path, or throws. It may set what else the item has (its
 // associated_path). See ImportItem.lazy().
@@ -84,11 +123,11 @@ public class ImportOutcome<A> {
     }
 }
 
-// What a kind of import does with a file whose bytes are in memory. analyze() and write() are called from the
-// worker threads, many at a time, and must not share anything that is not safe to share.
 // Takes one outcome on the main context of ImportPipeline.deliver().
 public delegate void ImportOutcomeFunc<A>(ImportOutcome<A> outcome);
 
+// What a kind of import does with a file whose bytes are in memory. analyze() and write() are called from the
+// worker threads, many at a time, and must not share anything that is not safe to share.
 public abstract class ImportStages<A> : Object {
     // Makes everything that is known from the file: a pure function of the facts. Throws for a file that
     // cannot be imported.
@@ -116,16 +155,9 @@ private class LoadedFile {
     }
 }
 
-// The stages of docs/import-pipeline-design.md (section 4), without knowing what is imported:
-//
-//   a dispatcher gives the files their place in the order
-//   -> the readers read each file once, into memory, and hash it (at most `budget_bytes` of files in memory)
-//   -> the workers analyze it and write what is to be written, and let go of its bytes
-//   -> a reorder buffer, from which take_outcome() gives the outcomes in the order of the files.
-//
-// A file that fails is an outcome with an error, not a gap, so the committer sees it in its place. All the
-// files get an outcome, also when the cancellable is cancelled (the ones not done are failures with
-// IOError.CANCELLED), and nothing is left held in the budget.
+// The stages of the import (the threads at the top of this file), without knowing what is imported. A file that
+// fails is an outcome with an error, not a gap, so the committer sees it in its place. The outcomes are taken on a
+// main context (deliver()) or by a thread that may wait (take_outcome(), for tests and the headless driver).
 public class ImportPipeline<A> : Object {
     private ImportStages<A> stages;
     private int read_thread_count;
