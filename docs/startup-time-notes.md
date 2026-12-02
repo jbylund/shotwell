@@ -70,3 +70,11 @@ Measured: reading all rows of the 451 MB database of 1,003,000 photos takes **0.
 1. Build the folders branch and the per-page views lazily or in one pass: they are the two largest items (16% and 11% to 21%) and nothing on the first screen needs them for photos that are not shown.
 2. One hash lookup per photo into maps that are filled again by each view: share the maps.
 3. Lazy by date partition (above) only after 1 and 2: it is the larger change.
+
+## The harness (2026-12-02)
+
+`docs/import-measurements/run-startup.sh` measures start-up alone (no import test, no fill): a snapshot of a seeded library is made once by one build and copied for each run. How to use it and its caveats: `../.agents.d/startup-measurement.md`. Snapshots made by upstream master (`up-base50284cf0`, 30 photos to an event): `up-100000`, `up-500000`, `up-1000000`, and `test50k` for a quick check.
+
+First check, 50,000 photos, monitor on, two runs of each build from the same snapshot: upstream `import_start_s` 1.48 and 1.44 s; v2 with the sidebar change 0.94 and 0.93 s. The copy of the snapshot is 1.4 s and is not in those figures.
+
+**Confound in the table above:** the figures of 2026-12-01 were measured on libraries that had also had test imports of 3,000 photos with scattered dates (about 1,000 new events each), so they have more events than a snapshot of the same size. The sidebar builds a row for each event, so the events change the start-up. Re-measure the table with the snapshots before using it as a baseline.
