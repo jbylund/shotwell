@@ -38,3 +38,31 @@ What it is: seconds from the start of the process to the start of the benchmark 
 - **Lazy loading by date partition.** Start-up is about 18 microseconds per photo because every photo becomes an object in every collection and view. Loading the newest years first and the older ones when the user scrolls to them or searches could take the start-up of a large library from seconds to almost nothing. Tags, events, search, counts and the sidebar all assume that every photo is in memory, so this is a deep change; decide it after the profile of the start-up window shows which share is rows, objects, views and pages.
 - **Partitioning in SQLite** (a table per year or `ATTACH`ed files): no native support; every query, id and relation of Shotwell assumes one `PhotoTable`. The database is 6% to 9% of the main thread of an import at 1,000,000 photos, of which the key compares are about 2%, so it would recover a few percent of the import. Not worth it for the import; for start-up the reads are better served by lazy loading than by the layout of the file.
 - **Context for the import curve:** the seeded test uses 27 KB files, where the main thread is the limit (1,550 files/s at 1,000,000 photos). Real photos are limited earlier by the decode (about 600 files/s for JPEGs, about 130 for RAW), so a user at that library size sees the start-up and the responsiveness of the window, not the import rate. The size of real libraries is not measured here.
+
+## Profile of the start-up window (2026-12-01; build `v2sb`, seeded libraries of 1,003,000 and 503,000 photos, main thread only, DWARF stacks, debug symbols)
+
+The window is the time from the first sample to `import_start_s`: 8.6 s at 500,000 photos and 18.3 s at 1,000,000. The profile holds 2,780 and 6,101 samples (499 Hz), about 60% to 67% of the main thread's time of the window (the DWARF stacks lose samples), so shares are the order of the items. Each share is inclusive and the items nest, so they do not add up. Samples file: `import-measurements/library-size-2026-12-01/startup-window.1000000.script`.
+
+| Item | 500,000 photos | 1,000,000 photos | What it is |
+|---|---:|---:|---|
+| `data_collection_real_add_many` | 21.7% | 21.2% | the photos added to the collections |
+| `view_collection_monitor_source_collection` (with `view_collection_add_sources`, `view_collection_filter_altered_items`, `thumbnail_construct`) | 13.4% | 11.1% | each page makes a view of all the photos, one `Thumbnail` object each |
+| `folders_branch_on_media_contents_altered` (with `folders_branch_add_entry`, the sidebar tree) | 17.6% | 16.1% | the folders branch of the sidebar processes every photo's path (`g_canonicalize_filename`, hash lookups) |
+| `library_photo_init` (with `media_source_update_indexable_keywords` 2.0%) | 9.0% | 9.5% | making the photo object from a row |
+| `g_hash_table_lookup` with `g_hash_table_lookup_node` and `g_str_hash` | about 12% | about 12% | the maps from id and from name to object |
+| `event_construct`, `event_new`, `event_init`, `library_photo_source_collection_real_get_event_source_ids` | about 11% | about 9% | 18,000 to 36,000 events built and filled |
+| `library_window_construct`, `library_main_page_construct` | about 8% | about 7% | the window and the first page |
+| `sqlite3VdbeExec` | 1.7% | 1.7% | **reading the rows**: about 0.3 s |
+| unattributed (`[unknown]` self) | 19.8% | 19.9% | code of libraries without debug symbols (Gee is the likely one) |
+
+## The floor: what has to happen at start-up
+
+Needed to show the first screen: read the rows that the first page shows, make those photo objects, show them. **Not needed at launch** for a library of 1,000,000 photos: a view and a `Thumbnail` object for every photo, the folders branch with every folder, the events branch with every event, the maps from every name.
+
+Measured: reading all rows of the 451 MB database of 1,003,000 photos takes **0.7 s** for 8 columns iterated and 2.4 to 3.0 s for all columns into Python tuples (Python's object creation dominates; in C it is nearer the first). Not measured: making 1,000,000 photo objects in C, which I estimate at 1 to 2 s from the cost of a GObject with a few fields and a hash table entry. So **a floor for "everything in memory, no derived structures" is about 2 to 3 s against 18.3 s measured**, and the first screen alone is much less. The rest, about 85% of the 18 s, is derived structure: views, the folders branch, the events and the maps, all built from every photo before the window is shown.
+
+## What this suggests (not tried)
+
+1. Build the folders branch and the per-page views lazily or in one pass: they are the two largest items (16% and 11% to 21%) and nothing on the first screen needs them for photos that are not shown.
+2. One hash lookup per photo into maps that are filled again by each view: share the maps.
+3. Lazy by date partition (above) only after 1 and 2: it is the larger change.
