@@ -2,6 +2,22 @@
 
 What it is: seconds from the start of the process to the start of the benchmark import (`import_start_s` in the JSON of `p8.sh`): the library is read from the database, the window, the sidebar and the pages are built, the application settles. Headless (weston), no thumbnails of the seeded photos, database on the container's file system, monitor on. Not an import cost, but it is what a user with a large library waits for at every launch. Related: `library-size-profile-notes.md` (import against library size), `library-size-handoff.md`, `page-switch-profile-notes.md` (the cost of switching pages with 60,000 photos).
 
+## Where it stands (2026-12-02, end of day; the sections below are the history, newest last)
+
+`import_start_s` at 1,000,000 photos, monitor on, medians of 3 (snapshots made by upstream unless said):
+
+| Build | Seconds | What it adds |
+|---|---:|---|
+| Upstream master 50284cf0 | 38.0 | |
+| Upstream + PR 66 + the seven sorting commits (`joe/startup/base`) | 19.1 | the baseline of the three channels |
+| `joe/startup/all` (three channels) | 10.5 | folders by path, collections and views, objects: -44%, fingerprint identical |
+| `joe/composite-v2` (PR 70), upstream snapshot | 10.3 to 10.8 | v2 import, TieredList (+1 to 5% at start-up), the rest; includes a one-time schema upgrade (about 0.5 s) |
+| `joe/composite-v2`, snapshot made by itself (`cv2t-*`) | **9.1 to 9.2** (500,000: 4.4 to 4.5; 100,000: 0.93 to 0.98) | steady state; the window is shown at about 7.0 s of it |
+
+What was done today: three channels (folders by path, views of the collections, the objects and their maps) and the combination (-44%); PRs 66 to 69 (the start-up changes as four draft PRs on the fork) and 70 (the composite); the profiles of the combination and of the composite (below); the cause and the fix of a hang (parallel registration of fundamental types, `TypeRegistration`; on `joe/import-v2` as d9c540c2 and on the composite). What is not done and is described in the last section: the next pass, `startup-goal-2.md`.
+
+Corrections to what is written below: the schema upgrade (5% of the window on an upstream snapshot) is not part of steady state; the empty search filter is 2.5% on the composite, not 10.6%; the "Next" list of 2026-12-01 is superseded by the candidates of the steady-state profile.
+
 ## Measurements (medians, seeded libraries; the number of photos is the library when the application starts, about 3,000 more than the size in the name after the first test import, which is the same for every build)
 
 | Photos | Upstream 50284cf0 | Old import | v2 (PR 64, before the sidebar change) | v2 with the sidebar change |
@@ -202,3 +218,55 @@ One run, `PERF_STARTUP=1 PERF_MODE=fp`, monitor off, snapshot `up-1000000`, debu
 Self time is spread over GObject: type checks (`g_type_check_instance_is_a`, `_interface_peek`, `_is_fundamentally_a`) 14%, `g_object_unref` 5.3%, `invalid_closure_notify` 4.3%, `g_object_ref` 2.2%, malloc 2%.
 
 What this says (read from the profile, not tried): the largest piece that does no work for the user is the search filter's first pass over all photos (10.6%, for a filter that is empty at start-up). The main loop work after the window (`MetadataWriter.terminate`, `display_basic_properties`) is counted in `import_start_s` only because the benchmark import starts after it. Both are candidates for a fourth channel; neither is changed.
+
+## The composite (`joe/composite-v2`, fork PR 70): start-up, profile and a hang (2026-12-02)
+
+**Snapshots made by the build itself.** The snapshots `up-*` are made by upstream (schema 24). The first start of the composite upgrades the schema of the copy (`db_upgrade_database`, `PhotoTable` `ensure_index`: SQLite builds an index over 1,000,000 rows, 5.2% of the window, about 0.5 s) and every run of the harness pays it, where a user pays it once. So the start-up of the composite is measured on snapshots that it made (`cv2t-100000`, `-500000`, `-1000000`, `run-startup.sh snapshot composite-v2t cv2t-N N`). On the upstream snapshots the same build took 10.3 to 10.8 s at 1,000,000 photos.
+
+| Photos | Array behind `SortedList` (`composite-v2`) | TieredList of PR 62 (`composite-v2t`) |
+|---:|---:|---:|
+| 100,000 | 0.93 s | 0.98 s |
+| 500,000 | 4.43 s | 4.53 s |
+| 1,000,000 | 9.13 s (2 runs) | 9.21 s |
+
+Medians of 3 interleaved runs (the third run of the array build at 1,000,000 hung, see below); monitor on; `import_start_s`; raw lines `import-measurements/startup-2026-12-02/composite-steady-lines.txt`. The TieredList costs 1 to 5% at start-up (the lists are filled in large batches, which gains nothing). Start-up is still linear in the size of the library: about 9 microseconds per photo.
+
+**Profile** of the composite at 1,000,000 photos (`PERF_STARTUP=1 PERF_MODE=fp`, monitor off, upstream snapshot so the schema upgrade is in it, 9.63 s, 5,715 samples of the main thread; `profile-composite/children.txt`, direct children by `kids.py`: `profile-composite/kids.txt`). Inclusive shares of the window:
+
+| Part | Share | Children |
+|---|---:|---|
+| `LibraryWindow` construction | 36.8% | `Sidebar.SimplePageEntry.get_page` (the main page and its views) 13.0%, `AppWindow` construction 7.8%, `switch_to_page` 6.1%, `Sidebar.Tree.graft` 5.2%, the action that shows the properties 4.7% |
+| `Library.Photo.init` | 26.3% | `DataCollection.add_many` 16.8%, `PhotoTable.get_all` 6.1%, `Library.Photo` construction 2.2% |
+| after the window (`g_application_run`) | 16.1% | the directory monitor's discovery (`DirectoryMonitor.notify_directory_files`, `file_info_map_update`) 8.7%, the properties of the page (`basic_properties`) 4.7%, `MetadataWriter.force_rescan` 1.5% |
+| `Event.init` | 11.1% | `Event.construct` 9.0% (a `ViewCollection` for each of the 33,325 events), the event media indexes 0.4% |
+| the schema upgrade | 5.8% | `ensure_index` 5.2% (once per library) |
+| `ViewCollection.add_sources` | 15.4% | (inside the window and the objects) `add_many` 9.3%, `Thumbnail` construction 2.5% |
+| `LegacyHashes.initialize` | 1.4% | |
+| `ViewCollection.install_view_filter` | 2.4% | the empty filter: 10.6% before PR 68, now about 0.2 s, **not worth a change of its own** |
+
+What it says (read from the profile, not tried): the sums of the three parts that build everything (window 37%, objects 26%, events 11%) are the same structures as before the channels, 74% of the window. The candidates that are left and have an owner in the profile: the per-event `ViewCollection` (about 1.0 s), the properties of the whole page when nothing is selected (4.7%, about 0.45 s; it is in the window only because the pane is visible by default), the directory monitor's discovery after the window (8.7%, which does not block the user but is in `import_start_s`). The floor of the first screen is not measured.
+
+**A hang.** One run in about 20 (`composite-v2`, array behind `SortedList`, 1,000,000 photos, monitor on, round 3 of 3) did not finish: the process stayed at 0.4% CPU for 40 minutes until I killed it. The main thread was in `g_cond_wait` inside `g_once_init_enter_pointer`, called from `monitorable_updates_get_type`, from `MediaMonitor` instance init, from `VideoMonitor` construction in `LibraryMonitor.discovery_started`. None of the other 22 threads has a frame of Shotwell, and none is in a type registration: the once-initialisation was marked "in progress" and nobody finishes it. Stacks of all threads: `import-measurements/startup-2026-12-02/hang-composite-v2-cv2t-1000000-run3.stacks.txt`. **Cause (found 2026-12-02).** The stderr of the hung run says `cannot register existing fundamental type 'BudgetHold' (as 'MonitorableUpdates')`, then `g_once_init_leave_pointer: assertion 'result != 0' failed`. Vala registers the GType of a class that has no base class the first time the class is used, with `g_type_register_fundamental (g_type_fundamental_next (), ...)`, and the two calls are not atomic: two threads that register two such classes at the same moment get the same type id, one registration fails, and the `g_once_init_leave_pointer` of that class never leaves, so the next caller (here the main thread, making the `VideoMonitor`) waits for ever. The import's threads register 15 to 26 such classes on their first file (`ImportList`, `BudgetHold`, `ContentHasher`, `FileFacts`, `PhotoAnalysis`, `Thumbnails`, `GRaw.Processor`, `VideoReader` and others), in the same milliseconds in which the main thread registers the classes of the monitors. Shown by `g_type_register_shim.c` (an `LD_PRELOAD` that logs each `g_type_register_fundamental` with its thread) and reproduced without Shotwell by `fundamental-type-race.vala` (two threads, 30 classes each: 431 of 1,000 runs print the critical). Upstream has the same pattern, but it makes all of these registrations on the main thread; the new import's threads are what exposes it.
+
+**Fix** (`joe/composite-v2`, a2caf844): `TypeRegistration.register_types_used_by_threads()` registers the 27 classes that the import, the hashing and the video readers use first on a thread, first thing in `main()`. The generated `get_type` functions are `G_GNUC_CONST`, so the values have to be used or the C compiler drops the calls (the first version of the fix did nothing for that reason). Checked with the shim: no registration on a thread in imports of the sets `real3k`, `raw600`, `formats`, `videos`, `synth-video` (and `rawjpeg600`, `formats-good`, `s1-n99-pairs` before the AVI classes were added) and in a start-up run; the old build has 15 to 26 of them in each. **Not shown:** that the hang no longer happens (it happened once in about 20 runs; the check is of the cause, not of the rate), and that no other class is registered on a thread by a code path that those sets do not take (the list is the registrations that were seen). The fix belongs in the branch of the import (PR 64), whose threads expose it; it is not in that branch yet.
+
+## The steady-state profile of the composite (2026-12-02)
+
+Build `composite-v2h` (`joe/composite-v2` with TieredList and the type registration fix), snapshot `cv2t-1000000` (made by the build, no schema upgrade), monitor on, `PERF_STARTUP=1 PERF_MODE=fp`, `import_start_s` 8.68 s (the unprofiled median is 9.2 s), 5,327 samples of the main thread. Files: `import-measurements/startup-2026-12-02/profile-steady/` (`kids.txt`, `kids2.txt`: direct children of the nodes below; `children-top150.txt`: inclusive shares). Seconds are share times 8.68 s. Shares overlap.
+
+| Part | Share | Seconds | What it is |
+|---|---:|---:|---|
+| `view_collection_monitor_source_collection` of the Photos page | 16.7% | 1.45 | a view and a `Thumbnail` for every photo (`add_many` 15.1%; `Thumbnail` construction 2.9%; the sort `sorted_list_add_sorted_batch` 4.5%, of which the merge sort 2.9%; `notify_items_added` 5.7%) |
+| `LibraryPhotoSourceCollection.notify_contents_altered` | 10.2% | 0.89 | per photo: `media_source_collection` notify 6.5% (0.56 s), `g_signal_connect_data` 3.0% (0.26 s) |
+| `Event.init` | 10.5% | 0.92 | `Event.construct` 8.5%, of it the `ViewCollection.add_many` of the 33,325 events 5.5% (0.48 s) |
+| `AppWindow` construction (GTK) | 8.2% | 0.71 | the window and its layout; not Shotwell's own work |
+| `PhotoTable.get_all` | 6.7% | 0.58 | the SQLite read of the rows (sqlite 2.8%); the floor of reading them |
+| `FoldersBranch.on_media_contents_altered` | 5.5% | 0.48 | still, after channel 1 |
+| `DirectoryMonitor` discovery | 5.9% | 0.51 | after the window (`file_info_map_update` 3.2%) |
+| `basic_properties` | 4.5% | 0.39 | after the window; only when the properties pane is shown (`CommonDisplayBasicProperties` true), computed over the whole page when nothing is selected |
+| `CoreTracker.include_uninclude` | 3.2% | 0.28 | |
+| `install_view_filter` | 2.5% | 0.22 | |
+
+**What the user waits for.** `library_window_present` is called before the main loop starts, so the window is shown at about 81% of the window (`application_start`, which is 18.8%, comes after): about 7.0 s at 1,000,000 photos. The 1.6 s after it (the monitor's discovery, the properties of the page, `MetadataWriter`) keep the main thread busy but are not time before a window exists; they are in `import_start_s` because the benchmark's import starts after them.
+
+**Candidates, with what the profile says they are worth** (not tried): the per-event `ViewCollection` (up to 0.5 s, and the memory of a second `DataView` for each photo); the `g_signal_connect_data` for each photo (0.26 s; a handler list insert is 3.5% of the window with `handler_insert`); the folders branch (0.48 s); the properties of a whole page computed at once (0.39 s, could be computed when the pane is first drawn, or in an idle step); the discovery of the monitor (0.51 s, after the window). Together about 2.1 s of 8.7 s. What remains is building a view and a `Thumbnail` for each of 1,000,000 photos (1.45 s), their `DataSet` and `SortedList` (0.4 s), the rows (0.6 s) and GTK (0.7 s): that is the structure of the application, and only building it lazily changes it.
