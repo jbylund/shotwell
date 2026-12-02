@@ -85,7 +85,12 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
         return ((flags & selector) != 0);
     }
 
+    // The collection that holds the media is told before the handlers of master_replaced run.
     protected virtual void notify_master_replaced(File old_file, File new_file) {
+        MediaSourceCollection? collection = get_membership() as MediaSourceCollection;
+        if (collection != null)
+            collection.internal_notify_master_replaced(this, old_file, new_file);
+        
         master_replaced(old_file, new_file);
     }
     
@@ -599,8 +604,6 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
             foreach (DataObject object in added) {
                 MediaSource media = (MediaSource) object;
                 
-                media.master_replaced.connect(on_master_replaced);
-                
                 ImportID import_id = media.get_import_id();
                 if (import_id.is_valid()) {
                     sorted_import_ids.add(import_id);
@@ -628,7 +631,6 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
                 
                 bool is_removed = by_master_file.unset(media.get_master_file());
                 assert(is_removed);
-                media.master_replaced.disconnect(on_master_replaced);
                 
                 ImportID import_id = media.get_import_id();
                 if (import_id.is_valid()) {
@@ -653,7 +655,8 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
         base.notify_contents_altered(added, removed);
     }
     
-    private void on_master_replaced(MediaSource media, File old_file, File new_file) {
+    // Called by a member whose master file is replaced, from MediaSource.notify_master_replaced().
+    public void internal_notify_master_replaced(MediaSource media, File old_file, File new_file) {
         bool is_removed = by_master_file.unset(old_file);
         assert(is_removed);
         
