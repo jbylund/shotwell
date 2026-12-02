@@ -493,11 +493,21 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
     }
     
+    // The library collection that holds the photo is told before the handlers of the signal run.
     protected virtual void notify_editable_replaced(File? old_file, File? new_file) {
+        LibraryPhotoSourceCollection? collection = get_membership() as LibraryPhotoSourceCollection;
+        if (collection != null)
+            collection.internal_notify_editable_replaced(this, old_file, new_file);
+        
         editable_replaced(old_file, new_file);
     }
     
+    // The library collection that holds the photo is told before the handlers of the signal run.
     protected virtual void notify_raw_development_modified() {
+        LibraryPhotoSourceCollection? collection = get_membership() as LibraryPhotoSourceCollection;
+        if (collection != null)
+            collection.internal_notify_raw_development_modified(this);
+        
         raw_development_modified();
     }
     
@@ -4713,13 +4723,11 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
                 File? editable = photo.get_editable_file();
                 if (editable != null)
                     by_editable_file.set(editable, photo);
-                photo.editable_replaced.connect(on_editable_replaced);
                 
                 Gee.Collection<File> raw_list = photo.get_raw_developer_files();
                 if (raw_list != null)
                     foreach (File f in raw_list)
                         by_raw_development_file.set(f, photo);
-                photo.raw_development_modified.connect(on_raw_development_modified);
             }
             
             if (filesizes_thread == null)
@@ -4735,13 +4743,11 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
                     bool is_removed = by_editable_file.unset(photo.get_editable_file());
                     assert(is_removed);
                 }
-                photo.editable_replaced.disconnect(on_editable_replaced);
                 
                 Gee.Collection<File> raw_list = photo.get_raw_developer_files();
                 if (raw_list != null)
                     foreach (File f in raw_list)
                         by_raw_development_file.unset(f);
-                photo.raw_development_modified.disconnect(on_raw_development_modified);
                 
                 int64 master_filesize = photo.get_master_photo_row().filesize;
                 int64 editable_filesize = photo.get_editable_photo_row() != null
@@ -4772,7 +4778,8 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
             filesizes_thread.join();
     }
     
-    private void on_editable_replaced(Photo photo, File? old_file, File? new_file) {
+    // Called by a member whose editable file is replaced, from Photo.notify_editable_replaced().
+    public void internal_notify_editable_replaced(Photo photo, File? old_file, File? new_file) {
         if (old_file != null) {
             bool is_removed = by_editable_file.unset(old_file);
             assert(is_removed);
@@ -4782,7 +4789,8 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
             by_editable_file.set(new_file, (LibraryPhoto) photo);
     }
     
-    private void on_raw_development_modified(Photo _photo) {
+    // Called by a member whose RAW developments change, from Photo.notify_raw_development_modified().
+    public void internal_notify_raw_development_modified(Photo _photo) {
         LibraryPhoto? photo = _photo as LibraryPhoto;
         if (photo == null)
             return;
