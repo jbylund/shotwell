@@ -1,0 +1,86 @@
+--- /tmp/DiscoveredCamera.base.vala	2026-11-17 21:03:41
++++ /tmp/DiscoveredCamera.enum.vala	2026-11-17 21:04:22
+@@ -587,6 +587,28 @@
+         protected override void do_execute() {
+             this.result = this.camera.get_file_info (this.fulldir, this.file_name, out this.info, this.context);
+         }
++    }
++
++    private const int INFO_LOOK_AHEAD = 32;
++
++    private class InfoLoad : Object {
++        public string filename;
++        public GetFileInfo job;
++        public GPhoto.Result result = GPhoto.Result.OK;
++        public bool done = false;
++        public SourceFunc? waiter = null;
++
++        public InfoLoad(string filename, GetFileInfo job) {
++            this.filename = filename;
++            this.job = job;
++        }
++    }
++
++    private async void fetch_info(InfoLoad load, Workers workers) {
++        load.result = yield load.job.run(workers);
++        load.done = true;
++        if (load.waiter != null)
++            Idle.add((owned) load.waiter);
+     }
+ 
+     public async GPhoto.Result enumerate_files(int fsid, string dir, Gee.ArrayList<ImportSource> import_list) {
+@@ -607,21 +629,42 @@
+         }
+         list_files.files.sort();
+ 
+-        for (int ctr = 0; ctr < list_files.files.count(); ctr++) {
++        // Queue the file info jobs ahead, so the camera worker does not wait for each one to be
++        // handled on the main thread before it gets the next.
++        int file_count = list_files.files.count();
++        var infos = new Gee.ArrayQueue<InfoLoad>();
++        int next_info = 0;
++        for (int ctr = 0; ctr < file_count; ctr++) {
+             if (is_cancelled())
+                 return GPhoto.Result.OK;
+-            string filename;
+-            result = list_files.files.get_name(ctr, out filename);
+-            if (result != GPhoto.Result.OK) {
+-                warning("Unable to get the name of file %d in %s: %s", ctr, fulldir,
+-                    result.to_full_string());
+-                
+-                return result;
+-            }
+-            
+-            var info = new GetFileInfo(this, context, gcamera, fulldir, filename, this.cancellable);
++
++            while (infos.size < INFO_LOOK_AHEAD && next_info < file_count) {
++                string queued_name;
++                result = list_files.files.get_name(next_info, out queued_name);
++                if (result != GPhoto.Result.OK) {
++                    warning("Unable to get the name of file %d in %s: %s", next_info, fulldir,
++                        result.to_full_string());
++                    
++                    return result;
++                }
++                next_info++;
++
++                var queued = new InfoLoad(queued_name, new GetFileInfo(this, context, gcamera, fulldir,
++                    queued_name, this.cancellable));
++                infos.offer(queued);
++                fetch_info.begin(queued, workers);
++            }
++
++            var head = infos.peek();
+             int64 bench_i0 = get_monotonic_time();
+-            result = yield info.run(workers);
++            if (!head.done) {
++                head.waiter = enumerate_files.callback;
++                yield;
++            }
++            infos.poll();
++            string filename = head.filename;
++            var info = head.job;
++            result = head.result;
+             BenchStats.t_info_us += get_monotonic_time() - bench_i0;
+             BenchStats.t_info_n++;
+             if (result != GPhoto.Result.OK) {

@@ -1,0 +1,175 @@
+diff --git a/src/camera/CameraTable.vala b/src/camera/CameraTable.vala
+index 6f274084..d30d9580 100644
+--- a/src/camera/CameraTable.vala
++++ b/src/camera/CameraTable.vala
+@@ -48,7 +48,8 @@ public class CameraTable {
+     private bool delayed_init() {
+         // We disable this here so cameras that are already connected at the time
+         // the application is launched don't interfere with normal navigation...
+-        ((LibraryWindow) AppWindow.get_instance()).set_page_switching_enabled(false);
++        if (Environment.get_variable("SHOTWELL_BENCH_CAMERA_DIR") == null)
++            ((LibraryWindow) AppWindow.get_instance()).set_page_switching_enabled(false);
+         
+         try {
+             init_camera_table();
+@@ -128,6 +129,11 @@ public class CameraTable {
+             detected_map.set(port, name);
+         }
+         
++        // BENCH-ONLY: pretend DIR is a mass storage camera
++        string? bench_dir = Environment.get_variable("SHOTWELL_BENCH_CAMERA_DIR");
++        if (bench_dir != null)
++            detected_map.set("disk:" + bench_dir, "Mass Storage Camera");
++
+         // find cameras that have disappeared
+         DiscoveredCamera[] missing = new DiscoveredCamera[0];
+         foreach (DiscoveredCamera camera in camera_map.values) {
+@@ -192,6 +198,8 @@ public class CameraTable {
+             string tmp_path;
+             
+             do_op(port_info_list.get_info(index, out port_info), "get port info for %s".printf(port));
++            if (bench_dir != null && port == "disk:" + bench_dir)
++                port_info.set_path(port);
+             port_info.get_path(out tmp_path);
+             
+             // this should match, every time
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index d41e57bc..620882ba 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -190,6 +190,44 @@ class PhotoImportSource : ImportSource {
+         this.exposure_time_cache = null;
+     }
+ 
++    // BENCH-ONLY: one line that describes everything the page shows about this item
++    public string bench_dump_fields() {
++        var sb = new StringBuilder();
++        sb.append_printf("%s/%s size=%lu mtime=%" + int64.FORMAT + " fmt=%d", get_fulldir(),
++            get_filename(), get_filesize(), get_modification_time().to_unix(), (int) file_format);
++        sb.append_printf(" exposure=%" + int64.FORMAT, get_exposure_time().to_unix());
++        var p = get_preview();
++        if (p == null) {
++            sb.append(" preview=none");
++        } else {
++            sb.append_printf(" preview=%dx%d ch=%d pixmd5=%s", p.get_width(), p.get_height(),
++                p.get_n_channels(), Checksum.compute_for_bytes(ChecksumType.MD5, p.read_pixel_bytes()));
++        }
++        sb.append_printf(" md5=%s", preview_md5 != null ? preview_md5 : "none");
++        if (metadata == null) {
++            sb.append(" meta=none");
++        } else {
++            long iso = -1;
++            metadata.get_iso(out iso);
++            var dims = metadata.get_pixel_dimensions();
++            sb.append_printf(" meta make=%s model=%s orient=%d iso=%ld dims=%s exp=%s ap=%s fl=%s previews=%u",
++                metadata.get_camera_make(), metadata.get_camera_model(), (int) metadata.get_orientation(),
++                iso, dims != null ? dims.to_string() : "none", metadata.get_exposure_string(),
++                metadata.get_aperture_string(), metadata.get_focal_length_string(),
++                metadata.get_preview_count());
++        }
++
++        return sb.str;
++    }
++
++    public string bench_dump() {
++        string line = bench_dump_fields();
++        if (associated != null)
++            line += "\n  assoc " + associated.bench_dump_fields();
++
++        return line;
++    }
++
+     public override DateTime get_exposure_time() {
+         // Parsing the EXIF date is expensive, and the properties bar asks for the exposure time of
+         // every item each time one is added, so only do it once.
+@@ -922,7 +960,70 @@ public class ImportPage : CheckerboardPage {
+         yield;
+     }
+ 
++    // BENCH-ONLY
++    private int bench_items_at_cancel = -1;
++
++    private void bench_arm_cancel() {
++        string? after = Environment.get_variable("SHOTWELL_BENCH_CANCEL_AFTER");
++        if (after == null)
++            return;
++
++        int n = int.parse(after);
++        Timeout.add(1, () => {
++            if (refresh_cancellable == null)
++                return false;
++            if (import_sources.get_count() >= n) {
++                bench_items_at_cancel = import_sources.get_count();
++                on_cancel_refresh();
++
++                return false;
++            }
++
++            return true;
++        });
++    }
++
++    private void bench_report(int64 t0, int64 pass0, int64 pass1, bool was_cancelled) {
++        string? path = Environment.get_variable("SHOTWELL_BENCH_REPORT");
++        if (path == null)
++            return;
++
++        string? dump_path = Environment.get_variable("SHOTWELL_BENCH_DUMP");
++        if (dump_path != null) {
++            var lines = new Gee.ArrayList<string>();
++            foreach (var obj in import_sources.get_all()) {
++                var photo = obj as PhotoImportSource;
++                if (photo != null)
++                    lines.add(photo.bench_dump());
++            }
++            lines.sort((a, b) => strcmp(a, b));
++            var sb = new StringBuilder();
++            foreach (var line in lines)
++                sb.append(line).append_c('\n');
++            try {
++                FileUtils.set_contents(dump_path, sb.str);
++            } catch (Error e) {
++                warning("bench dump: %s", e.message);
++            }
++        }
++
++        string json = "{\"items\": %d, \"busy\": %s, \"cancelled\": %s, \"items_at_cancel\": %d, ".printf(
++            import_sources.get_count(), busy ? "true" : "false", was_cancelled ? "true" : "false",
++            bench_items_at_cancel)
++            + "\"init_listing_s\": %.3f, \"preview_pass_s\": %.3f, \"total_s\": %.3f}\n".printf(
++            (pass0 - t0) / 1000000.0, (pass1 - pass0) / 1000000.0, (get_monotonic_time() - t0) / 1000000.0);
++        try {
++            FileUtils.set_contents(path, json);
++        } catch (Error e) {
++            warning("bench report: %s", e.message);
++        }
++        Posix._exit(0);   // not exit(): pool threads may still run exiv2 and exit() destroys its static tables
++    }
++
+     private async RefreshResult refresh_camera() {
++        int64 bench_t0 = get_monotonic_time();
++        int64 bench_pass0 = bench_t0;
++        int64 bench_pass1 = bench_t0;
+         dcamera.attach(camera_workers);
+ 
+         refresh_attempted = true;
+@@ -1064,8 +1165,11 @@ public class ImportPage : CheckerboardPage {
+         auto_match_raw_jpeg(import_list);
+                 
+         progress_bar.set_text(_("Getting preview images and image metadata"));
++        bench_pass0 = get_monotonic_time();
++        bench_arm_cancel();
+         if (!refresh_cancellable.is_cancelled())
+             yield load_previews_and_metadata(import_list);
++        bench_pass1 = get_monotonic_time();
+                 
+         progress_bar.visible = false;
+         progress_bar.set_ellipsize(Pango.EllipsizeMode.NONE);
+@@ -1097,6 +1201,7 @@ public class ImportPage : CheckerboardPage {
+         }
+         
+         on_view_changed();
++        bench_report(bench_t0, bench_pass0, bench_pass1, was_cancelled);
+ 
+         if (was_cancelled)
+             return RefreshResult.CANCELLED;

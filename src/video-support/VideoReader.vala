@@ -98,8 +98,8 @@ public class VideoReader {
 
         var timestamp = coarsify_date_time(info.get_modification_date_time());
 
-        // make sure params has a valid md5
-        assert(params.md5 != null);
+        // make sure params has a valid hash
+        assert(params.xxh3 != null);
 
         DateTime exposure_time = params.exposure_time_override;
         string title = "";
@@ -155,7 +155,7 @@ public class VideoReader {
         params.row.exposure_time = exposure_time;
         params.row.import_id = params.import_id;
         params.row.event_id = EventID();
-        params.row.md5 = params.md5;
+        params.row.xxh3 = params.xxh3;
         params.row.time_created = 0;
         params.row.title = title;
         params.row.comment = comment;

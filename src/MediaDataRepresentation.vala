@@ -6,20 +6,21 @@ public class BackingFileState {
     public string filepath;
     public int64 filesize;
     public DateTime modification_time;
-    public string? md5;
+    public ContentHashes? hashes;
     
-    public BackingFileState(string filepath, int64 filesize, DateTime modification_time, string? md5) {
+    public BackingFileState(string filepath, int64 filesize, DateTime modification_time,
+        ContentHashes? hashes) {
         this.filepath = filepath;
         this.filesize = filesize;
         this.modification_time = modification_time;
-        this.md5 = md5;
+        this.hashes = hashes;
     }
     
-    public BackingFileState.from_photo_row(BackingPhotoRow photo_row, string? md5) {
+    public BackingFileState.from_photo_row(BackingPhotoRow photo_row, ContentHashes? hashes) {
         this.filepath = photo_row.filepath;
         this.filesize = photo_row.filesize;
         this.modification_time = photo_row.timestamp;
-        this.md5 = md5;
+        this.hashes = hashes;
     }
     
     public File get_file() {
@@ -195,7 +196,8 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
     public abstract void mark_offline();
     public abstract void mark_online();
     
-    public abstract string get_master_md5();
+    // The hashes of the master file; a hash that the row does not have is null
+    public abstract ContentHashes get_master_hashes();
 
     // WARNING: some child classes of MediaSource (e.g. Photo) implement this method in a
     //          non-thread safe manner for efficiency.
@@ -262,6 +264,14 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
     
     public abstract DateTime? get_exposure_time();
 
+    // The exposure time as seconds since the epoch, or int64.MIN if there is none. The exposure
+    // time sort compares this. Sources that keep the time as a number override it, so that a
+    // comparison does not need a DateTime.
+    public virtual int64 get_exposure_time_unix() {
+        DateTime? time = get_exposure_time();
+        return (time != null) ? time.to_unix() : int64.MIN;
+    }
+
     public abstract ImportID get_import_id();
 }
 
@@ -278,9 +288,9 @@ public class MediaSourceHoldingTank : DatabaseSourceHoldingTank {
         return master_file_map.get(file);
     }
     
-    public MediaSource? fetch_by_md5(string md5) {
+    public MediaSource? fetch_by_hashes(ContentHashes hashes) {
         foreach (MediaSource source in master_file_map.values) {
-            if (source.get_master_md5() == md5) {
+            if (source.get_master_hashes().matches(hashes)) {
                 return source;
             }
         }

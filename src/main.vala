@@ -45,7 +45,8 @@ void library_exec(string[] mounts) {
     Db.VerifyResult result = Db.verify_database(out app_version, out schema_version);
     switch (result) {
         case Db.VerifyResult.OK:
-            // do nothing; no problems
+            // no problems; find out which rows can only be matched by their MD5
+            LegacyHashes.initialize();
         break;
         
         case Db.VerifyResult.FUTURE_VERSION:
@@ -185,6 +186,10 @@ void library_exec(string[] mounts) {
     library_window.present();
 
     WelcomeServiceEntry[] selected_import_entries = new WelcomeServiceEntry[0];
+#if BENCHMARK
+    if (CommandlineOptions.benchmark_import != null)
+        Config.Facade.get_instance().set_show_welcome_dialog(false);
+#endif
     if (Config.Facade.get_instance().get_show_welcome_dialog() &&
         LibraryPhoto.global.get_count() == 0) {
         WelcomeDialog welcome = new WelcomeDialog(library_window);
@@ -205,6 +210,30 @@ void library_exec(string[] mounts) {
          */
         run_system_pictures_import();
     }
+#if BENCHMARK
+    if (CommandlineOptions.benchmark_import != null)
+        BenchmarkImport.start(CommandlineOptions.benchmark_import);
+#endif
+    
+    // Photos of a library that an older version made get their XXH3 in the background (see
+    // HashBackfill), unless this is a benchmark, which it would disturb.
+    bool backfill_later = !CommandlineOptions.no_runtime_monitoring;
+#if BENCHMARK
+    if (CommandlineOptions.benchmark_import != null)
+        backfill_later = false;
+#endif
+    if (CommandlineOptions.convert_hashes) {
+        HashBackfill.get_instance().finished.connect(() => {
+            AppWindow.get_instance().close();
+        });
+        HashBackfill.get_instance().start();
+    } else if (backfill_later) {
+        Timeout.add_seconds(30, () => {
+            HashBackfill.get_instance().start();
+            
+            return false;
+        });
+    }
         
     debug("%lf seconds to Gtk.main()", startup_timer.elapsed());
     
@@ -216,6 +245,7 @@ void library_exec(string[] mounts) {
     Event.terminate();
     LibraryPhoto.terminate();
     MediaCollectionRegistry.terminate();
+    HashBackfill.terminate();
     LibraryMonitorPool.terminate();
     Tombstone.terminate();
     ThumbnailCache.terminate();
@@ -346,16 +376,21 @@ bool no_startup_progress = false;
 string? data_dir = null;
 bool show_version = false;
 bool no_runtime_monitoring = false;
+bool convert_hashes = false;
 bool fullscreen = false;
 bool show_metadata = false;
 string? profile = null;
 bool create_profile = false;
 bool list_profiles = false;
 bool browse_profiles = false;
+#if BENCHMARK
+string? benchmark_import = null;
+#endif
 
 const OptionEntry[] entries = {
     { "datadir", 'd', 0, OptionArg.FILENAME, ref data_dir, N_("Path to Shotwell’s private data"), N_("DIRECTORY") },
     { "no-runtime-monitoring", 0, 0, OptionArg.NONE, ref no_runtime_monitoring, N_("Do not monitor library directory at runtime for changes"), null },
+    { "convert-hashes", 0, 0, OptionArg.NONE, ref convert_hashes, N_("Give the photos of a library made by an older version their XXH3 hashes, then quit"), null },
     { "no-startup-progress", 0, 0, OptionArg.NONE, ref no_startup_progress, N_("Don’t display startup progress meter"), null },
     { "version", 'V', 0, OptionArg.NONE, ref show_version, N_("Show the application’s version") },
     { "fullscreen", 'f', 0, OptionArg.NONE, ref fullscreen, N_("Start the application in fullscreen mode"), null },
@@ -364,11 +399,26 @@ const OptionEntry[] entries = {
     { "profile-browser", 'b', 0, OptionArg.NONE, ref browse_profiles, N_("Start with a browser of available profiles"), null },
     { "create", 'c', 0, OptionArg.NONE, ref create_profile, N_("If PROFILE given with --profile does not exist, create it"), null },
     { "list-profiles", 'l', 0, OptionArg.NONE, ref list_profiles, N_("Show available profiles"), null },
+#if BENCHMARK
+    // Developer only, not translated
+    { "benchmark-import", 0, 0, OptionArg.FILENAME, ref benchmark_import, "Import DIR into the library, print a JSON report to stdout and exit (benchmark build only)", "DIR" },
+#endif
     { null, 0, 0, 0, null, null, null }
 };
 }
 
+#if BENCHMARK
+int main(string[] args) {
+    BenchCounters.init();
+    real_main(args);
+    
+    return (CommandlineOptions.benchmark_import != null) ? BenchmarkImport.get_exit_status() : 0;
+}
+
+void real_main(string[] args) {
+#else
 void main(string[] args) {
+#endif
     Shotwell.Widgets.init();
     Application.timezone = new TimeZone.local();
 

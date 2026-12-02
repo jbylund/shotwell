@@ -5,9 +5,13 @@
 public class DetectedPhotoInformation {
     public PhotoFileFormat file_format = PhotoFileFormat.UNKNOWN;
     public PhotoMetadata? metadata = null;
+    // md5 and thumbnail_md5 are the hashes of a library that was made before XXH3; a sniffer
+    // does not set them any more
     public string? md5 = null;
     public string? exif_md5 = null;
     public string? thumbnail_md5 = null;
+    public string? xxh3 = null;
+    public string? thumbnail_xxh3 = null;
     public string? format_name = null;
     public Dimensions image_dim = Dimensions();
     public Gdk.Colorspace colorspace = Gdk.Colorspace.RGB;

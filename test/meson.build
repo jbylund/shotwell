@@ -15,14 +15,44 @@ jfif_support_test = executable('jfif-support-test',
                                 'jfif/Dimensions.vala',
                                 'jfif/string.vala',
                                 'jfif/file.vala',
+                                'jfif/ContentHash.vala',
                                 'jfif/util_core-stub.vala',
                                 'jfif/ProgressMonitor-stub.vala',
                                 'jfif/PhotoMetadata-stub.vala',
                                 'jfif/PhotoFileFormat-jfifstub.vala',
                                 'jfif/util_image-stub.vala'],
                                dependencies : [gio, gee, gtk, gexiv2, math, glycin],
+                               include_directories : [vapi_incdir, xxhash_incdir],
+                               vala_args : ['--pkg', 'xxh3'],
                                c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
                              )
+
+raw_developer_test = executable('raw-developer-test',
+                                ['raw-developer/RawDeveloper-Test.vala',
+                                 'raw-developer/RawSupport.vala',
+                                 'raw-developer/GRaw.vala',
+                                 'raw-developer/PhotoFileSniffer.vala',
+                                 'raw-developer/PhotoFileAdapter.vala',
+                                 'raw-developer/JfifSupport.vala',
+                                 'raw-developer/GlycinSupport.vala',
+                                 'raw-developer/KeyValueMap.vala',
+                                 'raw-developer/Dimensions.vala',
+                                 'raw-developer/string.vala',
+                                 'raw-developer/file.vala',
+                                 'raw-developer/ContentHash.vala',
+                                 'raw-developer/RawDeveloper-stubs.vala',
+                                 'jfif/util_core-stub.vala',
+                                 'jfif/ProgressMonitor-stub.vala',
+                                 'jfif/PhotoFileFormat-jfifstub.vala',
+                                 'jfif/util_image-stub.vala'],
+                                dependencies : [gio, gee, gtk, libraw, math, glycin],
+                                include_directories : [vapi_incdir, xxhash_incdir],
+                                vala_args : ['--pkg', 'xxh3'],
+                                c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
+                              )
+sorted_list_test = executable('sorted-list-test',
+                              ['SortedList-Test.vala', 'SortedList.vala'],
+                              dependencies : [gee, gio])
 
 regexp_replace_test = executable('regexp-replace-test',
                                  ['RegexpReplace.vala', 'DatabaseTable.vala'],
@@ -34,5 +64,21 @@ asyncable_background_job_test = executable('asyncable-background-job-test',
 
 test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
+test('raw-developer', raw_developer_test)
+test('sorted-list', sorted_list_test)
 test('regexp-replace', regexp_replace_test)
 test('asyncable-background-job', asyncable_background_job_test)
+
+byte_budget_test = executable('byte-budget-test',
+  ['testByteBudget.vala'],
+  dependencies: [gee, gio, threads_lib_dep])
+
+test('byte-budget', byte_budget_test)
+
+content_hash_test = executable('content-hash-test',
+  ['ContentHash-Test.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
+  dependencies: [gio])
+
+test('content-hash', content_hash_test)

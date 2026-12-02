@@ -14,6 +14,9 @@ public abstract class GlycinReader : PhotoFileReader {
     }
     
     public override Gdk.Pixbuf unscaled_read() throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.glycin_decode(get_file()); bench_scope.start();
+#endif
         var loader = new Gly.Loader(get_file());
         loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
         loader.set_apply_transformations(false);
@@ -88,6 +91,9 @@ public abstract class GlycinWriter : PhotoFileWriter {
     }
 
     protected async void do_write_async(int io_priority, Cancellable? cancellable) throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.encode(get_file_format() == PhotoFileFormat.JFIF); bench_scope.start();
+#endif
         var image = yield creator.create_async(cancellable);
         var data = image.get_data();
 
@@ -98,6 +104,9 @@ public abstract class GlycinWriter : PhotoFileWriter {
     }
 
     protected void do_write() throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.encode(get_file_format() == PhotoFileFormat.JFIF); bench_scope.start();
+#endif
         var image = creator.create();
         var data = image.get_data();
 
@@ -148,6 +157,9 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
     }
     
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.GLYCIN_SNIFF); bench_scope.start();
+#endif
         detected = new DetectedPhotoInformation();
         is_corrupted = false;
         
@@ -179,9 +191,9 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             detected.image_dim = Dimensions((int)frame.get_width(), (int)frame.get_height());
         }
             
-        Checksum? md5_checksum = null;
+        ContentHasher? hasher = null;
         if (calc_md5)
-            md5_checksum = new Checksum(ChecksumType.MD5);
+            hasher = new ContentHasher(HashAlgorithm.XXH3_128);
         
         detected.metadata = new PhotoMetadata();
         try {
@@ -192,7 +204,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
         }
         
         if (calc_md5 && detected.metadata != null) {
-            detected.thumbnail_md5 = detected.metadata.thumbnail_hash();
+            detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
         }
     
         if (calc_md5) {
@@ -210,13 +222,13 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
                 
                 count += bytes_read;
                 
-                md5_checksum.update(buffer, bytes_read);                            
+                hasher.update(buffer, bytes_read);                            
             }
                     
             if (fins != null)
                 fins.close(null);
             
-            detected.md5 = md5_checksum.get_string();
+            detected.xxh3 = hasher.get_string();
         }
                 
         return detected;

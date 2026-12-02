@@ -103,6 +103,9 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
         LibraryMonitor.blacklist_file(dest, "LibraryFiles.duplicate");
     
     try {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, src); bench_scope.start();
+#endif
         if (use_fallback_copy_func) {
             fallback_copy(src, dest, progress_callback);
         } else {
@@ -112,7 +115,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
             LibraryMonitor.unblacklist_file(dest);
     } catch (Error err) {
         message("There was a problem copying %s: %s", src.get_path(), err.message);
-        if (blacklist && (md5_file(src) != md5_file(dest)))
+        if (blacklist && (content_hash_file(src, HashAlgorithm.XXH3_128) != content_hash_file(dest, HashAlgorithm.XXH3_128)))
             LibraryMonitor.unblacklist_file(dest);
     }
     
