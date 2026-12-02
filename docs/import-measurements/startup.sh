@@ -15,8 +15,7 @@
 # A run copies the snapshot (hard links for the files, a copy of the database), starts the
 # application with the library monitor as MONITOR says (default 1) and one file to import, and
 # prints one line: import_start_s is the time from the start of the process to the start of that
-# import, the library being ready. FINGERPRINT=1 adds what start-up built (see below). Environment:
-# MONITOR (1), SETTLE_MS (2000), FINGERPRINT (0), PERF_STARTUP (1:
+# import, the library being ready. Environment: MONITOR (1), SETTLE_MS (2000), PERF_STARTUP (1:
 # record the main thread from the start of the process to the start of the import; needs
 # --privileged and an image with perf), PERF_MODE (dwarf or fp).
 set -euo pipefail
@@ -40,7 +39,6 @@ environment() {
     chmod 0700 "$XDG_RUNTIME_DIR"
     export GSETTINGS_BACKEND=memory GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1
     export SHOTWELL_BENCHMARK_SETTLE_MS="${SETTLE_MS:-2000}"
-    export SHOTWELL_BENCHMARK_FINGERPRINT="${FINGERPRINT:-0}"
     data_dir="$HOME_DIR/data"
 }
 
@@ -110,17 +108,7 @@ run)
             graph=(--call-graph dwarf,16384); [ "${PERF_MODE:-dwarf}" = fp ] && graph=(-g)
             perf record -e cpu-clock -F 499 "${graph[@]}" -t "$pid" -o "$HOME_DIR/perf.data" > "$out/$tag.perf.log" 2>&1 &
             rec=$!
-            # the CPU time of every thread of the application, once a second, with the name of the thread
-            ( while kill -0 "$pid" 2>/dev/null; do
-                  echo "T $(date +%s.%N)"
-                  for t in /proc/"$pid"/task/*; do
-                      [ -r "$t/stat" ] && echo "$(basename "$t") $(cat "$t/comm" 2>/dev/null) $(cut -d' ' -f3,14,15 "$t/stat" 2>/dev/null)"
-                  done
-                  sleep 1
-              done > "$out/$tag.threads.txt" ) &
-            sampler=$!
             wait $app || true
-            wait $sampler 2>/dev/null || true
             kill -INT $rec; wait $rec || true
             cp "$HOME_DIR/perf.data" "$out/$tag.perf.data"
         else
@@ -137,13 +125,8 @@ try:
     start = d["import_start_s"]
 except Exception as e:
     start = float("nan")
-    d = {}
-fingerprint = d.get("startup_fingerprint")
-line = "STARTUP build=%s snapshot=%s run=%s monitor=%s import_start_s=%.2f copy_s=%.1f process_s=%.1f" % (
-    build, name, i, monitor, start, float(t1) - float(t0), float(t3) - float(t2))
-if fingerprint:
-    line += " fingerprint=" + json.dumps(fingerprint, sort_keys=True, separators=(",", ":"))
-print(line, flush=True)
+print("STARTUP build=%s snapshot=%s run=%s monitor=%s import_start_s=%.2f copy_s=%.1f process_s=%.1f" % (
+    build, name, i, monitor, start, float(t1) - float(t0), float(t3) - float(t2)), flush=True)
 EOF
         rm -rf "$HOME_DIR"
     done

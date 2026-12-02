@@ -184,3 +184,21 @@ From the agents' reports (the first three are by their own measurement or readin
 2. Fix the `sorted-list` entry that channel 1's branch dropped from `test/meson.build` (or leave the branch and take the integration branch's file).
 3. Profile `joe/startup/all` at 1,000,000 photos (`PERF_STARTUP=1`, `PERF_MODE=fp` or timers: DWARF stacks lose frames below Gee and GLib) to see what the 10.5 s are made of now.
 4. Decide how the changes are split into pull requests (they are already one logical change each: nine commits across the three channels plus the baseline's seven and the sidebar change of PR 66); upstream candidates need the measurements above and the fingerprint.
+
+## Profile of `joe/startup/all` at 1,000,000 photos (2026-12-02)
+
+One run, `PERF_STARTUP=1 PERF_MODE=fp`, monitor off, snapshot `up-1000000`, debug symbols: `import_start_s` 10.27 s (10.49 s median unprofiled). About 6,000 samples of the main thread. Inclusive shares of the window (they overlap; the whole list is `docs/import-measurements/startup-2026-12-02/profile-all/children.txt`):
+
+| Part | Share | What it is |
+|---|---|---|
+| `LibraryWindow` construction | 41.6% | the window, the sidebar, the first page (`Library.MainPage` 16.4%, which makes the thumbnail view of all photos) |
+| `Library.Photo.init` (the objects) | 22.7% | `PhotoTable.get_all` 5.2%, `Thumbnail` construction 5.7% |
+| `DataCollection.add_many` | 26.2% | the sources and the views being filled (overlaps the two above) |
+| `ViewCollection.install_view_filter` | 10.6% | `toggle_search_bar` installs the search filter, which runs the predicate over every photo (`default_search_view_filter_predicate` 8.7%) |
+| `Event.init` | 9.5% | the event objects |
+| main loop after the window (`Application.start`) | 14.3% | directory monitor 6.6%, `MetadataWriter.terminate` 5.7%, `display_basic_properties` 4.1% |
+| `FoldersBranch` | 4.8% | after channel 1 |
+
+Self time is spread over GObject: type checks (`g_type_check_instance_is_a`, `_interface_peek`, `_is_fundamentally_a`) 14%, `g_object_unref` 5.3%, `invalid_closure_notify` 4.3%, `g_object_ref` 2.2%, malloc 2%.
+
+What this says (read from the profile, not tried): the largest piece that does no work for the user is the search filter's first pass over all photos (10.6%, for a filter that is empty at start-up). The main loop work after the window (`MetadataWriter.terminate`, `display_basic_properties`) is counted in `import_start_s` only because the benchmark import starts after it. Both are candidates for a fourth channel; neither is changed.
