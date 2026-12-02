@@ -387,6 +387,8 @@ private string compute_startup_fingerprint(LibraryWindow window) {
     }
 
     uint64 view_hash = (uint64) 0xcbf29ce484222325;
+    // the size of every item of the page, which its text lines (title, comment, tags) decide
+    uint64 geometry_hash = (uint64) 0xcbf29ce484222325;
     int view_count = 0;
     string page_name = "";
     Page? page = window.get_current_page();
@@ -398,11 +400,31 @@ private string compute_startup_fingerprint(LibraryWindow window) {
                 continue;
 
             view_hash = fnv1a(view_hash, view.get_source().get_source_id());
+            CheckerboardItem? item = view as CheckerboardItem;
+            if (item != null)
+                geometry_hash = fnv1a(geometry_hash, "%dx%d".printf(item.requisition.width,
+                    item.requisition.height));
             view_count++;
         }
     }
 
     string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
+    // each tag's path, its number of photos and its photos (a sum, so independent of their order);
+    // the tags are summed too
+    uint64 tag_sum = 0;
+    int tag_memberships = 0;
+    foreach (DataObject object in Tag.global.get_all()) {
+        Tag tag = (Tag) object;
+        uint64 members = 0;
+        int count = 0;
+        foreach (MediaSource media in tag.get_sources()) {
+            members += fnv1a((uint64) 0xcbf29ce484222325, media.get_source_id());
+            count++;
+        }
+        tag_memberships += count;
+        tag_sum += fnv1a((uint64) 0xcbf29ce484222325, ("%s|%d|" + hash_format).printf(tag.get_path(),
+            count, members));
+    }
     uint64 photo_sum, photo_order, event_sum, event_order;
     int event_media;
     fingerprint_objects(out photo_sum, out photo_order, out event_sum, out event_order, out event_media);
@@ -414,10 +436,12 @@ private string compute_startup_fingerprint(LibraryWindow window) {
         photo_sum.to_string(hash_format), photo_order.to_string(hash_format));
     json.append_printf("\"event_fields_hash\": \"%s\", \"event_order_hash\": \"%s\", \"event_media\": %d, ",
         event_sum.to_string(hash_format), event_order.to_string(hash_format), event_media);
+    json.append_printf("\"tag_memberships\": %d, \"tag_hash\": \"%s\", ", tag_memberships,
+        tag_sum.to_string(hash_format));
     json.append_printf("\"sidebar_rows\": %d, \"sidebar_hash\": \"%s\", ", sidebar_rows,
         sidebar_hash.to_string(hash_format));
-    json.append_printf("\"page\": %s, \"view_count\": %d, \"view_hash\": \"%s\" }", escape(page_name),
-        view_count, view_hash.to_string(hash_format));
+    json.append_printf("\"page\": %s, \"view_count\": %d, \"view_hash\": \"%s\", \"geometry_hash\": \"%s\" }",
+        escape(page_name), view_count, view_hash.to_string(hash_format), geometry_hash.to_string(hash_format));
 
     return json.str;
 }
