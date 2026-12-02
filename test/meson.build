@@ -64,6 +64,10 @@ data_collection_test = executable('data-collection-test',
                                    'SortedList.vala'],
                                   dependencies : [gee, gio])
 
+tiered_list_test = executable('tiered-list-test',
+  ['TieredList-Test.vala', 'TieredList.vala'],
+  dependencies: [gee])
+
 regexp_replace_test = executable('regexp-replace-test',
                                  ['RegexpReplace.vala', 'DatabaseTable.vala'],
                                  dependencies: [gee, gio, sqlite])
@@ -92,6 +96,7 @@ test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
 test('raw-developer', raw_developer_test)
 test('sorted-list', sorted_list_test)
+test('tiered-list', tiered_list_test)
 test('data-collection', data_collection_test)
 test('regexp-replace', regexp_replace_test)
 test('asyncable-background-job', asyncable_background_job_test)
