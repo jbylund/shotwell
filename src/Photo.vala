@@ -4770,8 +4770,48 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
         return PhotoFileFormat.is_file_supported(file);
     }
     
+    // Adds the photos to the maps of file sizes. Only the main thread and, for a big batch, the thread
+    // that fills these maps use them.
+    private void add_filesizes(Gee.Iterable<DataObject> added) {
+        foreach (DataObject object in added) {
+            LibraryPhoto photo = (LibraryPhoto) object;
+            
+            int64 master_filesize = photo.get_master_photo_row().filesize;
+            int64 editable_filesize = photo.get_editable_photo_row() != null
+                ? photo.get_editable_photo_row().filesize
+                : -1;
+            filesize_to_photo.set(master_filesize, photo);
+            photo_to_master_filesize.set(photo, master_filesize);
+            if (editable_filesize >= 0) {
+                filesize_to_photo.set(editable_filesize, photo);
+                photo_to_editable_filesize.set(photo, editable_filesize);
+            }
+            
+            Gee.Collection<BackingPhotoRow>? raw_rows = photo.get_raw_development_photo_rows();
+            if (raw_rows != null) {
+                foreach (BackingPhotoRow row in raw_rows) {
+                    if (row.filesize >= 0) {
+                        filesize_to_photo.set(row.filesize, photo);
+                        photo_to_raw_development_filesize.set(photo, row.filesize);
+                    }
+                 }
+            }
+        }
+    }
+    
     protected override void notify_contents_altered(Gee.Iterable<DataObject>? added,
         Gee.Iterable<DataObject>? removed) {
+        // A big batch (the library at start-up) fills the maps of file sizes on another thread while
+        // this one does the rest; the thread is joined before this method returns.
+        Thread<void*>? filesizes_thread = null;
+        if (added != null && removed == null && is_big_batch(added)) {
+            filesizes_thread = new Thread<void*>("photo-filesizes", () => {
+                add_filesizes(added);
+                
+                return null;
+            });
+        }
+        
         if (added != null) {
             foreach (DataObject object in added) {
                 LibraryPhoto photo = (LibraryPhoto) object;
@@ -4786,28 +4826,10 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
                     foreach (File f in raw_list)
                         by_raw_development_file.set(f, photo);
                 photo.raw_development_modified.connect(on_raw_development_modified);
-                
-                int64 master_filesize = photo.get_master_photo_row().filesize;
-                int64 editable_filesize = photo.get_editable_photo_row() != null
-                    ? photo.get_editable_photo_row().filesize
-                    : -1;
-                filesize_to_photo.set(master_filesize, photo);
-                photo_to_master_filesize.set(photo, master_filesize);
-                if (editable_filesize >= 0) {
-                    filesize_to_photo.set(editable_filesize, photo);
-                    photo_to_editable_filesize.set(photo, editable_filesize);
-                }
-                
-                Gee.Collection<BackingPhotoRow>? raw_rows = photo.get_raw_development_photo_rows();
-                if (raw_rows != null) {
-                    foreach (BackingPhotoRow row in raw_rows) {
-                        if (row.filesize >= 0) {
-                            filesize_to_photo.set(row.filesize, photo);
-                            photo_to_raw_development_filesize.set(photo, row.filesize);
-                        }
-                     }
-                }
             }
+            
+            if (filesizes_thread == null)
+                add_filesizes(added);
         }
         
         if (removed != null) {
@@ -4851,6 +4873,9 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
         }
         
         base.notify_contents_altered(added, removed);
+        
+        if (filesizes_thread != null)
+            filesizes_thread.join();
     }
     
     private void on_editable_replaced(Photo photo, File? old_file, File? new_file) {

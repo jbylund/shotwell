@@ -559,15 +559,44 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
         base.items_altered(items);
     }
 
+    // Batches of this many are given to other threads to fill maps that nothing else uses meanwhile.
+    private const int BIG_BATCH = 10000;
+    
+    protected static bool is_big_batch(Gee.Iterable<DataObject> objects) {
+        Gee.Collection<DataObject>? collection = objects as Gee.Collection<DataObject>;
+        
+        return collection != null && collection.size >= BIG_BATCH;
+    }
+    
+    private void add_master_files(Gee.Iterable<DataObject> added) {
+        foreach (DataObject object in added) {
+            MediaSource media = (MediaSource) object;
+            by_master_file.set(media.get_master_file(), media);
+        }
+    }
+    
     protected override void notify_contents_altered(Gee.Iterable<DataObject>? added,
         Gee.Iterable<DataObject>? removed) {
         bool import_roll_changed = false;
         bool flagged_altered = false;
+        
+        // A big batch fills by_master_file on another thread while this one does the rest; the thread
+        // is joined before the maps are used again.
+        Thread<void*>? master_files_thread = null;
+        if (added != null && removed == null && is_big_batch(added)) {
+            master_files_thread = new Thread<void*>("media-master-files", () => {
+                add_master_files(added);
+                
+                return null;
+            });
+        } else if (added != null) {
+            add_master_files(added);
+        }
+        
         if (added != null) {
             foreach (DataObject object in added) {
                 MediaSource media = (MediaSource) object;
                 
-                by_master_file.set(media.get_master_file(), media);
                 media.master_replaced.connect(on_master_replaced);
                 
                 ImportID import_id = media.get_import_id();
@@ -586,6 +615,9 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
                         flagged_altered = flagged.remove(media) || flagged_altered;
                 }
             }
+            
+            if (master_files_thread != null)
+                master_files_thread.join();
         }
         
         if (removed != null) {
