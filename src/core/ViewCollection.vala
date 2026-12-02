@@ -1234,6 +1234,19 @@ public class ViewCollection : DataCollection {
         return sources;
     }
     
+    // The first source of get_sources_of_type(t), or null.
+    public DataSource? get_first_source_of_type(Type t) {
+        assert(t.is_a(typeof(DataSource)));
+        
+        foreach (DataObject object in get_all()) {
+            DataSource source = ((DataView) object).get_source();
+            if (source.get_type().is_a(t))
+                return source;
+        }
+        
+        return null;
+    }
+    
     public Gee.List<DataSource> get_selected_sources() {
         Gee.List<DataSource> sources = new Gee.ArrayList<DataSource>();
         
