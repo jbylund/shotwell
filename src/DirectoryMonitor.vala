@@ -132,10 +132,46 @@ public class DirectoryMonitor : Object {
             file_equal);
         private Gee.HashMap<string, File> id_map = new Gee.HashMap<string, File>(null, null,
             file_equal);
-        
+        // find_match() looks files up by size and modification time without scanning the map.
+        // size_time_map holds the files of each size and time; size_time_of remembers the key
+        // each file was entered under, so that it can be taken out again.
+        private Gee.HashMultiMap<string, File> size_time_map = new Gee.HashMultiMap<string, File>(
+            null, null, file_hash, file_equal);
+        private Gee.HashMap<File, string> size_time_of = new Gee.HashMap<File, string>(file_hash,
+            file_equal);
+
         public FileInfoMap() {
         }
-        
+
+        private static string? size_time_key(FileInfo info) {
+            DateTime? time = info.get_modification_date_time();
+            if (time == null)
+                return null;
+
+            return "%s:%s".printf(info.get_size().to_string(),
+                (time.to_unix() * 1000000 + time.get_microsecond()).to_string());
+        }
+
+        private void map_set(File file, FileInfo info) {
+            map_unset(file);
+
+            map.set(file, info);
+
+            string? key = size_time_key(info);
+            if (key != null) {
+                size_time_map.set(key, file);
+                size_time_of.set(file, key);
+            }
+        }
+
+        private bool map_unset(File file) {
+            string? key = null;
+            if (size_time_of.unset(file, out key))
+                size_time_map.remove(key, file);
+
+            return map.unset(file);
+        }
+
         protected bool normalize_file(File file, FileInfo? info, out File normalized, out string id) {
             // if no info is supplied, see if file straight-up corresponds .. if not, we're out of
             // luck
@@ -169,7 +205,7 @@ public class DirectoryMonitor : Object {
         public bool update(File file, FileInfo info) {
             // if the file out-and-out exists, remove it now
             if (map.has_key(file)) {
-                bool removed = map.unset(file);
+                bool removed = map_unset(file);
                 assert(removed);
             }
             
@@ -185,9 +221,9 @@ public class DirectoryMonitor : Object {
             if (!normalize_file(file, info, out normalized, out id))
                 return false;
             
-            map.set(normalized, info);
+            map_set(normalized, info);
             id_map.set(id, normalized);
-            
+
             return true;
         }
         
@@ -197,7 +233,7 @@ public class DirectoryMonitor : Object {
             if (!normalize_file(file, info, out normalized, out id))
                 return false;
             
-            map.unset(normalized);
+            map_unset(normalized);
             id_map.unset(id);
             
             return true;
@@ -286,29 +322,23 @@ public class DirectoryMonitor : Object {
             if (match_id == null)
                 return null;
             
-            // get all the interesting matchable items from the supplied FileInfo
-            int64 match_size = match.get_size();
-            var match_time = match.get_modification_date_time();
-            
-            foreach (File file in map.keys) {
-                FileInfo info = map.get(file);
-                
-                // file id match is instant match
-                if (get_file_info_id(info) == match_id)
-                    return file;
-                
-                // if file size *and* modification time match, stop
-                if (match_size != info.get_size())
-                    continue;
-                
-                var time = info.get_modification_date_time();
-                
-                if (!time.equal(match_time))
-                    continue;
-                
-                return file;
+            // file id match is instant match.  id_map can hold an id that its file has since
+            // lost (update() only replaces the id of the new FileInfo), so check the file itself.
+            File? by_id = id_map.get(match_id);
+            if (by_id != null) {
+                FileInfo? by_id_info = map.get(by_id);
+                if (by_id_info != null && get_file_info_id(by_id_info) == match_id)
+                    return by_id;
             }
-            
+
+            // otherwise a file with the same size *and* modification time matches
+            string? key = size_time_key(match);
+            if (key == null)
+                return null;
+
+            foreach (File file in size_time_map.get(key))
+                return file;
+
             return null;
         }
         
