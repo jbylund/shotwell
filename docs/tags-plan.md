@@ -70,16 +70,21 @@ S1, S2 and S3 are one schema version each if done separately; S2 and S3 can shar
 | **L2** | A tag is loaded when first used: at start-up only its name (the sidebar shows no counts); its view built when its page is opened or something asks for its photos | the 1.08 s of `Tag.init`, more with more tags | every caller of a tag's photos has to be found and made to build it or read the table; the first opening of a large tag costs (to be measured; target well under a second) | the first opening of a tag's page is slower |
 | **L3** | A photo's tags from the index, only for what is shown (with the virtual library page: the rows on screen); the search bar's tag filter the same | the rest of the per-photo tag work | needs S1 or later; fits the virtual page, which is separate work | none |
 
-## Recommendation (a proposal, not a decision)
+## Decided (the owner, 2026-12-02)
+
+- **The end state is S3**: tags as a tree, only the terminal tags stored, a photo's ancestors implied. To be confirmed with it: S3's one visible change, that removing a parent tag from photos removes its subtree from them.
+- **No tag counts at start-up.** The sidebar shows none today; if counts are wanted later, the sidebar shows the tags first and fills the counts in after the window is up, from a query (one pass over the memberships in photo order, or one `COUNT(DISTINCT ...)` per tag), rather than storing them. A query on another thread needs its own SQLite connection, and whether it can read while the main thread writes depends on the journal mode (not looked at).
+
+## Recommendation (a proposal for the order, not a decision)
 
 1. **L1 first.** It is small, changes nothing visible, works on today's storage, and the profile says it takes most of the heavy cost. Measure it at 100,000 and 1,000,000 heavy and light.
 2. **Then the 1,000,000-photo tagged snapshots and the tag fingerprint** (each tag's name and count and a hash of its memberships; for S3, each photo's visible tags), so every later step can be checked.
-3. **Then S2 with S3 in one schema version** if the owner accepts S3's one visible change (removing a parent removes its subtree from those photos); S2 alone otherwise. S1 alone is not worth a migration: it keeps the string parsing.
+3. **Then S2 with S3 in one schema version** (one migration for users), the code in two commits: the tree and the join table behaving as today, then the parents dropped from the memberships.
 4. **Then L2 and L3**, L3 together with the virtual library page.
 
 ## Open questions
 
-- Which of S1, S2, S3 (and whether S3's change to removing a parent is acceptable).
+- Confirm S3's change to removing a parent tag from photos (it then removes the subtree from them).
 - Whether L2's slower first opening of a tag is acceptable, and how slow is too slow.
 - Name matching in the new unique index: bytes, as the database does now, or the application's collation.
 - **The dates of the seed**: every photo's date is drawn over 20 years, so the 30 photos of an event span years, not a day, and events bunch in a few start months (3,000 to 4,000 a month: the events branch's `TreeSet` costs 0.46 s because of it). A date per event would be closer to a real library but changes every baseline.
