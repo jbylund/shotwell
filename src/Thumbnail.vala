@@ -45,8 +45,14 @@ public class Thumbnail : MediaSourceItem {
     private bool exposure = false;
     
     public Thumbnail(MediaSource media, int scale = DEFAULT_SCALE) {
-        base (media, media.get_dimensions().get_scaled(scale, true), media.get_name(),
-            media.get_comment());
+        // each of these is read once: the dimensions are computed from the transformations of the
+        // photo, the name and the comment are read under the photo's lock
+        this.with_values(media, media.get_dimensions(), media.get_name(), media.get_comment(), scale);
+    }
+    
+    private Thumbnail.with_values(MediaSource media, Dimensions original_dim, string name,
+        string? comment, int scale) {
+        base (media, original_dim.get_scaled(scale, true), name, comment);
 
         this.media = media;
         this.scale = scale;
@@ -56,13 +62,15 @@ public class Thumbnail : MediaSourceItem {
         
         assert((media is LibraryPhoto) || (media is Video));
 
-        original_dim = media.get_dimensions();
+        this.original_dim = original_dim;
         dim = original_dim.get_scaled(scale, true);
         
         // initialize title and tags text line so they're properly accounted for when the display
         // size is calculated
-        update_title(true);
-        update_comment(true);
+        if (is_string_empty(name))
+            clear_title();
+        if (is_string_empty(comment))
+            clear_comment();
         update_tags(true);
     }
 
