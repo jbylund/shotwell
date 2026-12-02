@@ -106,7 +106,7 @@ namespace @NS@ {
 
         // (a) growing from 0 to n by sorted batches at random places
         if (wanted(groups, "grow") && n > 0 && n <= grow_max) {
-            int repeats = int.max(1, 200000 / n);
+            int repeats = int.max(1, 1000000 / n);
             double total = 0;
             int batches = 0;
             for (int rep = 0; rep < repeats; rep++) {
@@ -127,7 +127,7 @@ namespace @NS@ {
 
         // (a) at steady state: a batch in, then (e) the same batch out
         if (wanted(groups, "batch")) {
-            int reps = FLUSHES * int.max(1, 100000 / int.max(n, 1000));
+            int reps = FLUSHES * int.max(1, 1000000 / int.max(n, 1000));
             double t_add = 0;
             double t_remove = 0;
             for (int rep = -1; rep < reps; rep++) {
@@ -155,7 +155,7 @@ namespace @NS@ {
         if (n == 0)
             return;
 
-        int total_items = int.max(n, 1000000);
+        int total_items = int.max(n, 4000000);
         int passes = (total_items + n - 1) / n;
 
         // (b) get in order and at random
@@ -167,7 +167,7 @@ namespace @NS@ {
             }
             emit(label, subject, n, "get_seq", (now_us() - t0) * 1000 / ((double) passes * n), "ns");
 
-            int probes = 1000000;
+            int probes = 4000000;
             int[] at = new int[probes];
             for (int ctr = 0; ctr < probes; ctr++)
                 at[ctr] = rnd.int_range(0, n);
@@ -197,27 +197,35 @@ namespace @NS@ {
             emit(label, subject, n, "iterator", (now_us() - t0) * 1000 / ((double) passes * n), "ns");
         }
 
-        // (d) one insert and one remove at the front, the middle and the back
+        // (d) one insert and one remove at the front, the middle and the back: a chunk of inserts
+        // at the place, then as many removes, repeated
         if (wanted(groups, "ends")) {
-            int count = (n <= 100000) ? 1000 : 100;
-            Item[] extra = new Item[count];
-            for (int ctr = 0; ctr < count; ctr++)
+            int chunk = (n <= 100000) ? 1000 : 100;
+            Item[] extra = new Item[chunk];
+            for (int ctr = 0; ctr < chunk; ctr++)
                 extra[ctr] = new Item(0, next_id++);
             string[] wheres = { "front", "mid", "back" };
             foreach (string where in wheres) {
-                double t0 = now_us();
-                for (int ctr = 0; ctr < count; ctr++) {
-                    int pos = (where == "front") ? 0 : (where == "mid") ? list.size / 2 : list.size;
-                    list.insert(pos, extra[ctr]);
+                int repeats = (where == "back") ? 100 : int.max(1, int.min(100, 100000 / n));
+                double t_insert = 0;
+                double t_remove = 0;
+                for (int rep = 0; rep < repeats; rep++) {
+                    double t0 = now_us();
+                    for (int ctr = 0; ctr < chunk; ctr++) {
+                        int pos = (where == "front") ? 0 : (where == "mid") ? list.size / 2 : list.size;
+                        list.insert(pos, extra[ctr]);
+                    }
+                    double t1 = now_us();
+                    for (int ctr = 0; ctr < chunk; ctr++) {
+                        int pos = (where == "front") ? 0 : (where == "mid") ? list.size / 2 : list.size - 1;
+                        list.remove_at(pos);
+                    }
+                    double t2 = now_us();
+                    t_insert += t1 - t0;
+                    t_remove += t2 - t1;
                 }
-                double t1 = now_us();
-                for (int ctr = 0; ctr < count; ctr++) {
-                    int pos = (where == "front") ? 0 : (where == "mid") ? list.size / 2 : list.size - 1;
-                    list.remove_at(pos);
-                }
-                double t2 = now_us();
-                emit(label, subject, n, "insert_" + where, (t1 - t0) * 1000 / count, "ns");
-                emit(label, subject, n, "remove_" + where, (t2 - t1) * 1000 / count, "ns");
+                emit(label, subject, n, "insert_" + where, t_insert * 1000 / ((double) repeats * chunk), "ns");
+                emit(label, subject, n, "remove_" + where, t_remove * 1000 / ((double) repeats * chunk), "ns");
             }
             if (list.size != n)
                 error("the list has %d items, not %d", list.size, n);
@@ -225,7 +233,7 @@ namespace @NS@ {
 
         // index_of(), which SortedList.remove() and contains() use
         if (wanted(groups, "indexof")) {
-            int count = int.max(3, int.min(1000, 1000000 / n));
+            int count = int.max(5, int.min(10000, 10000000 / n));
             Item[] wanted_items = new Item[count];
             for (int ctr = 0; ctr < count; ctr++)
                 wanted_items[ctr] = list.get(rnd.int_range(0, n));
