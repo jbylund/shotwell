@@ -69,7 +69,7 @@ The thread cases of the matrix (1/1 and 8/32) pass. The knobs that are older tha
 
 ### 3. The other readers use the bytes path: stopped at the owner's decision
 
-The size, read from the code: four calls of the interrogator on a file in `Photo.vala` (`read_developed_backing_photo()`, `create_pre_import()` for the direct viewer's `PhotoImportParams`, `query_backing_photo_row()` for re-import and the developments, `file_exif_updated()` after a write of the metadata); the metadata writer, which writes into the user's files through exiv2 in five places of `Photo.vala` and four of export; the readers of `ThumbnailCache` (six calls) that regeneration and the editor use. None of re-import, regeneration or the metadata writer is covered by the equivalence matrix, so each needs a harness of its own first (a library that both builds re-import or regenerate, compared with `equiv.py`; the bytes the metadata writer writes, compared). The file mode of the sniffers cannot be deleted while the direct viewer uses it. That is more than a few days of work, and the metadata writer is a change to what is written into the user's files. **The owner decides** whether this goes on this branch or on its own.
+The size, read from the code: four calls of the interrogator on a file in `Photo.vala` (`read_developed_backing_photo()`, `create_pre_import()` for the direct viewer's `PhotoImportParams`, `query_backing_photo_row()` for re-import and the developments, `file_exif_updated()` after a write of the metadata); the metadata writer, which writes into the user's files through exiv2 in five places of `Photo.vala` and four of export; the readers of `ThumbnailCache` (six calls) that regeneration and the editor use. None of re-import, regeneration or the metadata writer is covered by the equivalence matrix, so each needs a harness of its own first (a library that both builds re-import or regenerate, compared with `equiv.py`; the bytes the metadata writer writes, compared). The file mode of the sniffers cannot be deleted while the direct viewer uses it. That is more than a few days of work, and the metadata writer is a change to what is written into the user's files. It is now a round of its own: `import-v2-readers-goal.md` (the readers R1 to R6, including one inside the import that this count missed: `prepare_raw_development_for_import()` reads back the development it has just written; the harnesses each needs; the order; and the decisions that stay the owner's).
 
 ### 6. The concurrency model is written down (`9c17654f`)
 
@@ -98,7 +98,7 @@ The imports from folders are the same within the spread of the runs; the imports
 
 ## What is not done, or not checked
 
-- Item 3 (above): the owner's decision.
+- Item 3 (above): a round of its own, `import-v2-readers-goal.md`.
 - Videos are still read by GStreamer after their copy is written (partly, from the page cache in these runs); the developed JPEG of a RAW file is still read back to make the thumbnails of a pair.
 - `BatchImport.check_file()` still knows a format by the file's extension (rule 4).
 - After the commit, thumbnails are still written by a `ThumbnailWriterJob` on `Workers`, and the listing is an `ImportListJob` on `feeder_workers`: the import uses both concurrency models. Writing the thumbnails in `write()` needs the photo's id before the commit (the file name of a thumbnail comes from it) or a name that does not depend on it. Not done, as the goal said.
