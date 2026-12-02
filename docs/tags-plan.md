@@ -44,6 +44,35 @@ Profile of the heavy run (7.99 s; `import-measurements/tags-2026-12-02/`):
 
 At 1,000,000 heavy-tagged photos that is of the order of 60 s (a guess, scaled from 100,000): a run of that snapshot would cross the 60-second line of the hang rule, so its timeout has to be raised and said so.
 
+### L1 measured: the tag text made when a thumbnail is exposed (2026-12-02)
+
+Branch `joe/startup2/tags-text-lazy` (588ee407, on `joe/startup2/tags`), build `s2t-lazy`, against `s2t-base` (the branch before it, with the extended fingerprint). Only the first half of L1 was needed: tags are **shown by default** (`display-photo-tags` is `true`, `data/gsettings/org.yorba.shotwell.gschema.xml:71`), so "only when shown" would not help, but a thumbnail's size depends only on whether it has a line of tags (every line of text without a newline has the height of the first one measured, `CheckerboardItemText`), so a thumbnail whose photo has tags gets a placeholder line and makes its list of tags when it is exposed, as it already did again then. The first thumbnail reads its tags, so the cached line height is measured from real text. Interleaved, 3 rounds, `--max-host 150` (`lazy-text-100000-lines.txt`, `lazy-text-1000000-lines.txt`):
+
+| Snapshot | `s2t-base` | `s2t-lazy` | Change | Peak RSS |
+|---|---:|---:|---:|---:|
+| 100,000, no tags | 0.92 s | 0.88 s | -4% | 455 to 459 MB |
+| 100,000, light | 1.28 s | 1.00 s | -22% | 571 to 517 MB |
+| 100,000, heavy | 7.76 s | 2.04 s | **-74%** | 861 to 802 MB |
+| 1,000,000, light | 14.23 s (18.23 12.96 14.23) | 10.38 s | -27% | 4,291 to 4,127 MB |
+| 1,000,000, heavy | 82.0 s (84.21 79.85, one disturbed run of 86.65) | 21.82 s | **-73%** | 7,084 to 6,709 MB |
+
+**The fingerprint is equal in every run**, including the new `geometry_hash` (the size of every item of the page before any is exposed: the placeholder leaves the layout as it was) and `tag_hash` (6,904,803 memberships in the heavy 1,000,000). The light baseline at 1,000,000 fell from run to run (18.2, 14.2, 13.0 s; the snapshot was new, so perhaps a cold page cache): its -27% is less sure than the spread of the fix's runs (9.9 to 10.5 s).
+
+**The tags still cost a lot, and more than linearly**: untagged, 1,000,000 photos start in 8.3 to 9.0 s (`s2-all`); light tags add about 1.8 s and heavy tags about 13 s after this change (at 100,000: 0.1 and 1.1 s). Profile of `s2t-lazy` on the heavy 1,000,000 snapshot (one run, 22.73 s; `profile-lazy-text-heavy-1000000-kids.txt`):
+
+| Part | Seconds | What it is |
+|---|---:|---|
+| `Tag.init` | 13.36 | |
+| of it: `TagSourceCollection.notify_container_contents_added` | 5.03 | the maps from each photo to its tags: a `TreeSet` per photo (adds 1.92 s), a list per photo, hash lookups (1.04 s), for each of the 6.9 million memberships |
+| of it: `MediaCollectionRegistry.fetch_media` | 2.68 | each membership's photo found from its source-id string |
+| of it: the tags' views | 3.73 | `ViewCollection.add_many` 2.43 s and a `ThumbnailView` per membership 1.30 s |
+| of it: `TagTable.get_all_rows` | 0.75 | the strings split into sets of strings |
+| the window | 4.71 | the library page 2.10 s, about as without tags |
+| photos, events, the rest | 4.7 | as without tags |
+| peak RSS | | 6.7 GB against 3.5 GB untagged: the tags' views, maps and strings take about 3 GB |
+
+What each option would take of the 13 s (read from the profile, not measured): L2 (no views until first use) the 3.7 s of views and much of the memory; S2 or S3 (numeric ids) most of the 2.7 s of `fetch_media` and the 0.75 s of splitting; S3 (about a third of the memberships) about two thirds of what is left of the maps (5.0 s) and of everything per membership; L3 (a photo's tags looked up for what is shown, not kept for every photo) the maps altogether.
+
 ## Options
 
 They are of two kinds that can be combined: how tags are **stored** (S) and what is **built at start-up** (L). Each option lists what it gains, what it costs, and what it changes that a user could see.
