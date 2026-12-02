@@ -1,0 +1,150 @@
+   100.00%     0.00%  [.] __libc_start_call_main
+   100.00%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+   100.00%     0.00%  [.] _vala_main (inlined)
+   100.00%     0.00%  [.] call_init (inlined)
+   100.00%     0.00%  [.] main
+   100.00%     0.00%  [.] real_main
+    99.98%     0.00%  [.] _start
+    99.42%     0.00%  [.] library_exec
+    38.16%     0.00%  [.] library_window_construct
+    31.33%     0.06%  [.] data_collection_real_add_many
+    27.80%     0.00%  [.] library_photo_init
+    18.85%     0.00%  [.] application_start
+    18.85%     0.00%  [.] g_application_run
+    18.85%     0.00%  [.] g_main_context_iteration
+    18.83%     0.00%  [.] g_main_context_iterate_unlocked.isra.0
+    16.71%     0.00%  [.] view_collection_monitor_source_collection
+    16.33%     0.04%  [.] view_collection_add_sources
+    15.13%     0.00%  [.] sidebar_simple_page_entry_real_get_page
+    15.06%     0.06%  [.] g_signal_emit
+    15.06%     0.04%  [.] view_collection_real_add_many
+    15.00%     0.00%  [.] g_signal_emit_valist
+    14.94%     0.08%  [.] signal_emit_valist_unlocked
+    13.63%     0.04%  [.] signal_emit_unlocked_R.isra.0
+    13.63%     0.00%  [.] library_main_page_construct
+    13.63%     0.00%  [.] library_main_page_new (inlined)
+    13.63%     0.00%  [.] library_photos_entry_real_create_page
+    13.52%     0.00%  [.] accumulate (inlined)
+    13.50%     0.00%  [.] g_closure_invoke
+    13.44%     0.00%  [.] closure_invoke_notifiers (inlined)
+    12.07%     0.39%  [.] g_type_create_instance
+    11.71%     0.11%  [.] g_object_new
+    11.04%     0.02%  [.] g_main_dispatch
+    11.04%     0.00%  [.] g_main_context_dispatch_unlocked (inlined)
+    10.55%     0.00%  [.] event_init
+    10.32%     0.11%  [.] g_object_new_internal.part.0
+    10.25%     0.00%  [.] event_new (inlined)
+    10.23%     0.00%  [.] library_photo_source_collection_real_notify_contents_altered
+     9.78%     0.08%  [.] g_object_new_valist
+     9.42%     0.00%  [.] g_object_new_internal (inlined)
+     8.45%     0.00%  [.] event_construct
+     8.24%     0.00%  [.] app_window_construct
+     8.24%     0.00%  [.] library_window_instance_init
+     8.24%     0.00%  [.] page_window_construct
+     7.90%     3.40%  [.] g_object_unref
+     6.66%     0.00%  [.] photo_table_get_all
+     6.51%     0.00%  [.] g_action_change_state
+     6.48%     0.00%  [.] media_source_collection_real_notify_contents_altered
+     6.42%     0.00%  [.] library_window_switch_to_page
+     6.27%     0.00%  [.] library_window_create_layout (inlined)
+     6.03%     0.00%  [.] data_collection_internal_add_many (inlined)
+     5.86%     0.00%  [.] _directory_monitor_notify_directory_files_co_gsource_func
+     5.78%     0.00%  [.] directory_monitor_notify_directory_files_co.isra.0
+     5.65%     0.00%  [.] view_collection_real_notify_items_added
+     5.63%     1.31%  [.] g_object_ref
+     5.63%     0.15%  [.] g_signal_connect_data
+     5.56%     0.79%  [.] gee_iterator_next
+     5.54%     0.00%  [.] folders_branch_construct
+     5.52%     0.00%  [.] sidebar_tree_associate_branch
+     5.52%     0.00%  [.] sidebar_tree_associate_children
+     5.52%     0.00%  [.] sidebar_tree_graft
+     5.46%     0.00%  [.] folders_branch_on_media_contents_altered
+     5.41%     5.37%  [.] g_type_interface_peek
+     4.66%     0.00%  [.] data_set_add_many
+     4.64%     0.00%  [.] sorted_list_real_add_all
+     4.54%     0.06%  [.] sorted_list_add_sorted_batch
+     4.49%     0.00%  [.] basic_properties_real_get_properties
+     4.49%     0.00%  [.] basic_properties_real_internal_update_properties
+     4.49%     0.00%  [.] properties_real_get_properties
+     4.49%     0.00%  [.] properties_update_properties
+     4.47%     0.00%  [.] _library_window_on_display_basic_properties_gsimple_action_change_state_callback
+     4.47%     0.00%  [.] library_window_load_configuration (inlined)
+     4.47%     0.00%  [.] library_window_on_display_basic_properties (inlined)
+     4.39%     4.39%  [.] g_type_check_instance_is_fundamentally_a
+     4.37%     0.00%  [.] basic_properties_real_get_multiple_properties
+     4.37%     0.00%  [.] 0xffff8000800115a0
+     4.32%     1.18%  [.] g_source_iter_next
+     4.15%     0.00%  [.] 0x0000ffff7f6c4038
+     4.07%     0.00%  [.] sidebar_tree_associate_entry
+     4.05%     0.00%  [.] sidebar_tree_associate_wrapper
+     3.92%     0.00%  [.] type_lookup_iface_vtable_I (inlined)
+     3.92%     0.00%  [.] 0x0000ffff7f6c3e04
+     3.68%     0.00%  [.] 0xffff8000814cea00
+     3.62%     0.68%  [.] g_main_context_prepare_unlocked.part.0
+     3.57%     3.57%  [.] g_type_check_instance_is_a
+     3.51%     0.15%  [.] handler_insert
+     3.42%     0.79%  [.] g_main_context_check_unlocked
+     3.42%     0.00%  [.] handler_list_ensure (inlined)
+     3.25%     0.00%  [.] directory_monitor_real_internal_notify_file_discovered
+     3.19%     0.00%  [.] directory_monitor_file_info_map_update
+     3.17%     1.75%  [.] object_ref
+     3.15%     0.00%  [.] core_tracker_include_uninclude
+     3.13%     0.00%  [.] 0x0000ffff7f659d08
+     3.10%     0.00%  [.] 0xffff80008003fd18
+     3.10%     0.00%  [.] 0xffff80008003fdd4
+     3.10%     0.00%  [.] 0xffff8000814cd920
+     2.95%     2.76%  [.] __aarch64_cas4_acq_rel
+     2.89%     0.08%  [.] checkerboard_item_real_notify_membership_changed
+     2.89%     0.04%  [.] core_view_tracker_mux_real_include
+     2.85%     0.88%  [.] _sorted_list_merge_sort.isra.0
+     2.85%     0.02%  [.] thumbnail_construct
+     2.80%     0.02%  [.] sqlite3_step
+     2.76%     0.17%  [.] g_realloc
+     2.72%     0.09%  [.] view_collection_filter_altered_items
+     2.68%     0.00%  [.] events_branch_add_event
+     2.68%     0.00%  [.] events_branch_construct
+     2.67%     0.00%  [.] sqlite3Step (inlined)
+     2.63%     0.00%  [.] g_timeout_dispatch
+     2.55%     2.50%  [.] type_node_check_conformities_UorL
+     2.55%     0.00%  [.] lookup_iface_entry_I (inlined)
+     2.52%     0.02%  [.] media_accumulator_real_include
+     2.52%     0.00%  [.] view_collection_install_view_filter
+     2.52%     0.00%  [.] view_collection_on_view_filter_refresh
+     2.50%     1.90%  [.] g_source_unref_internal
+     2.48%     0.39%  [.] realloc
+     2.29%     0.30%  [.] g_malloc0
+     2.25%     0.00%  [.] library_photo_construct
+     2.23%     0.04%  [.] g_signal_connect_closure
+     2.22%     0.47%  [.] tiered_list_iter_real_get
+     2.20%     1.76%  [.] _int_malloc
+     2.18%     0.86%  [.] sqlite3VdbeExec
+     2.18%     0.00%  [.] folders_branch_add_entry
+     2.16%     0.00%  [.] database_source_collection_real_notify_items_added
+     2.16%     0.00%  [.] 0x0000ffff7f67b8c4
+     2.14%     0.00%  [.] directory_monitor_file_info_map_map_set (inlined)
+     2.05%     0.00%  [.] collection_page_real_add_actions
+     2.05%     0.00%  [.] data_collection_real_set_comparator
+     2.05%     0.00%  [.] data_set_set_comparator
+     2.05%     0.00%  [.] media_page_real_add_actions
+     2.05%     0.00%  [.] media_page_real_on_sort_changed
+     2.05%     0.00%  [.] media_page_real_switched_to
+     2.05%     0.00%  [.] media_page_set_view_comparator
+     2.05%     0.00%  [.] page_real_switched_to
+     2.03%     0.38%  [.] signal_id_lookup
+     2.03%     0.00%  [.] photo_construct
+     2.01%     0.00%  [.] library_photo_new (inlined)
+     1.97%     0.38%  [.] _int_realloc
+     1.97%     0.00%  [.] media_source_real_notify_membership_changed
+     1.95%     0.00%  [.] event_init
+     1.93%     1.20%  [.] g_hash_table_lookup
+     1.93%     0.00%  [.] event_real_get_name
+     1.91%     0.00%  [.] event_get_formatted_daterange
+     1.90%     0.13%  [.] g_bsearch_array_insert
+     1.88%     0.00%  [.] library_window_init_view_filter
+     1.84%     0.02%  [.] media_source_update_indexable_keywords
+     1.82%     0.02%  [.] sidebar_branch_graft
+     1.82%     0.00%  [.] events_branch_graft_event
+     1.80%     0.08%  [.] g_object_new_with_properties
+     1.80%     0.00%  [.] data_object_construct
+     1.80%     0.00%  [.] event_construct
+     1.75%     0.53%  [.] gee_iterator_get

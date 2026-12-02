@@ -1,0 +1,75 @@
+samples 5327
+== sidebar_simple_page_entry_real_get_page: 15.1% (806)
+    13.6%  library_photos_entry_real_create_page
+     1.5%  library_last_import_sidebar_entry_real_create_page
+== library_main_page_construct: 13.6% (726)
+    13.6%  view_collection_monitor_source_collection
+== app_window_construct: 8.2% (439)
+     8.2%  page_window_construct
+== library_window_switch_to_page: 6.4% (342)
+     2.0%  media_page_real_switched_to
+     1.9%  library_window_init_view_filter
+     1.6%  library_window_real_switched_pages
+     0.6%  library_window_toggle_search_bar
+     0.1%  app_window_set_menubar
+     0.1%  gtk_widget_add_controller
+     0.0%  checkerboard_page_real_switching_from
+== sidebar_tree_graft: 5.5% (294)
+     5.5%  sidebar_tree_associate_branch
+== g_action_change_state: 6.5% (347)
+     6.5%  g_signal_emit
+== g_application_run: 18.8% (1004)
+    18.8%  g_main_context_iteration
+== event_construct: 10.2% (546)
+     5.5%  view_collection_real_add_many
+     1.3%  event_media_index_add_media_of_event
+     1.1%  data_collection_construct
+     0.5%  data_view_construct
+     0.4%  g_signal_connect_closure
+     0.3%  g_object_unref
+     0.3%  g_object_ref
+     0.3%  g_signal_emit
+     0.2%  g_signal_connect_object
+     0.1%  gee_array_list_construct
+== library_photo_source_collection_real_notify_contents_altered: 10.2% (545)
+     6.5%  media_source_collection_real_notify_contents_altered
+     3.0%  g_signal_connect_data
+     0.3%  [unknown]
+     0.2%  photo_get_editable_file
+     0.1%  photo_get_raw_developer_files
+     0.1%  gee_iterator_get
+     0.0%  gee_iterator_next
+     0.0%  gee_iterator_get@plt
+     0.0%  g_object_unref@plt
+== view_collection_real_notify_items_added: 5.7% (301)
+     3.2%  g_signal_emit
+     1.6%  [unknown]
+     0.2%  g_object_ref
+     0.2%  g_object_unref
+     0.1%  gee_iterator_next
+     0.1%  gee_iterator_get
+     0.1%  data_view_is_visible
+     0.1%  data_view_get_source
+     0.0%  data_view_is_selected
+     0.0%  g_object_ref@plt
+== photo_table_get_all: 6.7% (355)
+     2.2%  sqlite3_step
+     1.3%  [unknown]
+     0.7%  sqlite3_column_int64
+     0.6%  sqlite3_column_text
+     0.6%  photo_row_construct
+     0.5%  sqlite3_column_int
+     0.2%  g_date_time_new_from_unix_utc_usec
+     0.2%  g_strdup
+     0.1%  sqlite3_column_double
+     0.1%  gee_abstract_collection_add
+== view_collection_real_add_many: 15.1% (802)
+    13.7%  data_collection_real_add_many
+     0.6%  view_collection_filter_altered_items
+     0.3%  [unknown]
+     0.2%  g_object_unref
+     0.1%  gee_iterator_get
+     0.0%  data_view_internal_set_visible
+     0.0%  (self)
+     0.0%  gee_iterator_next@plt
+     0.0%  checkerboard_item_real_notify_membership_changed
