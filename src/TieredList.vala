@@ -498,8 +498,19 @@ public class TieredList<G> : Gee.AbstractList<G> {
         insert_raw(index, acquire(item));
     }
     
+    // Nothing moves: the item goes into the slot after the last, straight into the leaf when the
+    // list is one leaf
     public override bool add(G item) {
-        insert(count, item);
+        void *pointer = acquire(item);
+        if (count == capacity)
+            grow_for(count + 1);
+        
+        stamp++;
+        if (top == 0 && root.items != null)
+            raw(root.items)[(count + root.leaf_offsets[0]) & ((1 << leaf_bits) - 1)] = pointer;
+        else
+            swap_at(root, top, 0, count, pointer);
+        count++;
         
         return true;
     }
