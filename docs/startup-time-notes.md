@@ -95,3 +95,22 @@ Per photo, in microseconds: upstream 28, 32, 38 (it grows with the size); upstre
 - **v2 is another 29% to 36% faster than upstream + PR 66** (1.82 against 2.55 s, 9.07 against 13.9 s, 18.9 against 29.7 s). v2 carries the work of the composite (the sorted list, the "do not sort a DataSet that is already in order" change, and others); which of them it is has not been measured. For upstream based work the baseline is **upstream + PR 66: 29.7 s at 1,000,000 photos**.
 - **The monitor is not a factor in start-up:** v2 with the monitor off is 9.12 s and 19.3 s, the same as with it on (9.07 and 18.9 s; the difference is under 2%).
 - The floor estimated above is 2 to 3 s for 1,000,000 photos with every photo in memory and nothing derived; upstream is 13 to 19 times that, v2 6 to 9 times.
+
+## Where v2's start-up gain over upstream comes from (2026-12-02)
+
+Same snapshots, monitor on, 3 runs each, medians of `import_start_s` in seconds. Raw lines: `import-measurements/startup-2026-12-02/attribution-lines.txt`.
+
+| Build | 500,000 photos | 1,000,000 photos |
+|---|---:|---:|
+| Upstream master | 16.2 | 38.0 |
+| Upstream + PR 60 only (`up-sortadd`: the sorted list's batch insert) | 16.2 | 37.7 |
+| Upstream + PR 66 only (the sidebar) | 13.9 | 29.7 |
+| Upstream + the seven sorting and comparing commits (`up-g1`) | 11.7 | 26.6 |
+| `joe/composite` (upstream + all 52 commits of the open performance branches, without PR 66 and without v2) | 10.7 | 26.0 |
+| v2 with PR 66 (`v2sb`) | 9.07 | 18.9 |
+
+`up-g1` is upstream master with, in this order: `search: Refresh the view only when the filter changed`, `Thumbnail: Keep the collation key of the file name`, `MediaSourceItem: Return the natural collation key without copying it`, `core: Do not sort a DataSet that is already in the order asked for`, `SortedList: Sort the items as plain pointers`, `Thumbnail: Compare exposure times as integers`, `SortedList: Sort by an integer key when there is one` (all seven apply to upstream without conflicts).
+
+- **The seven commits give 28% to 30% of start-up on their own** (16.2 to 11.7 s, 38.0 to 26.6 s), which is nearly all of the composite's 32% to 34%; PR 60 (the batch insert) contributes nothing to start-up. They are the commits that sort the collections the library builds for its pages, so start-up pays for sorting 1,000,000 photos with a comparator. **Which of the seven it is has not been bisected**; the likely ones are the sort by integer key and by plain pointers, and the `DataSet` that is not sorted again.
+- **The effects add up roughly:** upstream 38.0 s, minus about 8 s from PR 66, minus about 11 s from the seven commits, is about 19 s, which is v2's 18.9 s. So v2's start-up gain is these two things (the sidebar and the sorting), not the import pipeline.
+- **For the channels** (the folders branch, the views, the objects), the baseline that matters is upstream with PR 66 and these seven commits: the sort is a cost that is already solved on a branch, and what is left on top of it is what the channels have to attack. That build has not been measured yet (`up-g1` + PR 66); it should be about 17 to 19 s at 1,000,000 photos.
