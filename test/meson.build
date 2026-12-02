@@ -61,7 +61,8 @@ data_collection_test = executable('data-collection-test',
                                    'core/DataObject.vala',
                                    'core/DataSet.vala',
                                    'core/Alteration.vala',
-                                   'SortedList.vala'],
+                                   'SortedList.vala',
+                                   'TieredList.vala'],
                                   dependencies : [gee, gio])
 
 tiered_list_test = executable('tiered-list-test',
