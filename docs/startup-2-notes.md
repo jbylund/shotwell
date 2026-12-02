@@ -196,3 +196,13 @@ Against the undisturbed runs of `s2-all` of the last session (8.62 to 9.10 s), `
 1. **The library page is a third of start-up at 1,000,000 photos** (about 3 s). A virtual page keeps a cost of its own (the order of the photos, the thumbnails on screen), so its gain is somewhat below that, but it is the largest by far.
 2. **The events' sidebar rows are worth more than their profile share** (0.7 s against 0.29 s for the events branch in the profile; the rows' share of the tree graft and the formatting of the names are in it).
 3. **A lighter per-event structure alone is not worth a redesign**: 0.14 s measured, perhaps 0.3 to 0.5 s with the empty collections and the `DateTime` comparisons of the sort removed as well.
+
+**The three together** (`joe/startup2/x-all3`, the three experiment branches merged; local, not pushed): 1,000,000 photos, 4 interleaved rounds with `s2-all` and `x-page`, every run completed its import (`all-three-cuts-lines.txt`):
+
+| Build | Median | Against `s2-all` | Runs | Peak RSS |
+|---|---:|---:|---|---:|
+| `s2-all` | 8.31 s | | 8.52 8.02 8.68 8.11 | 3,529 MB |
+| `x-page` | 5.67 s | -2.6 s (-32%) | 5.46 5.44 5.92 5.89 | 2,948 MB |
+| `x-all3` | **4.27 s** | **-4.0 s (-49%)** | 4.12 4.27 4.40 [4.43] | 2,691 MB |
+
+The two cuts of the events give 1.4 s together on top of the page's, more than the 0.85 s they gave one at a time; why is not looked at (a guess: the smaller working set leaves fewer cache misses in what remains). These are upper bounds: a virtual page and rows built on demand cost something of their own, so 4.5 to 5 s at 1,000,000 photos is a realistic target for the two redesigns that matter (the page and the events' rows), against 8.3 to 9.0 s now.
