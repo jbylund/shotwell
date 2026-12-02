@@ -827,12 +827,14 @@ public class TieredList<G> : Gee.AbstractList<G> {
         return all;
     }
     
-    // Builds the tree (with at least needed items of room) from these items, which it owns
+    // Builds the tree (with at least needed items of room) from these items, which it owns.  The
+    // tree is empty (take_all()); its nodes are used again unless it has to grow.
     private void load(void *[] items, int needed) {
-        if (capacity < needed)
+        if (capacity < needed) {
             set_layout_for(needed);
+            root = new Node<G>();
+        }
         
-        root = new Node<G>();
         put_range(root, top, 0, items.length, items, 0);
         count = items.length;
     }
