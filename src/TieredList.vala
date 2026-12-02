@@ -57,6 +57,9 @@ public class TieredList<G> : Gee.AbstractList<G> {
     private int node_bits;
     private Node<G> root;
     private int count = 0;
+    // changes whenever items move, so that an iterator knows when the leaf it is in is no longer
+    // where its position is
+    private int stamp = 0;
     private Gee.EqualDataFunc<G> equal_func;
     
     public TieredList(owned Gee.EqualDataFunc<G>? equal_func = null) {
@@ -382,6 +385,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         if (count == capacity)
             grow_for(count + 1);
 
+        stamp++;
         // at the back nothing moves
         if (index == count) {
             swap_at(root, top, index, pointer);
@@ -404,6 +408,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
     }
 
     private void *remove_raw(int index) {
+        stamp++;
         void *removed;
         if (index == count - 1) {
             removed = swap_at(root, top, index, null);
@@ -445,15 +450,30 @@ public class TieredList<G> : Gee.AbstractList<G> {
     }
     
     public override void clear() {
+        stamp++;
         set_layout_for(1);
         root = new Node<G>();
         count = 0;
     }
     
+    // Goes through the leaves, as foreach() does
     public override int index_of(G item) {
-        for (int ctr = 0; ctr < count; ctr++) {
-            if (equal_func(get(ctr), item))
-                return ctr;
+        int mask = (1 << leaf_bits) - 1;
+        int position = 0;
+        while (position < count) {
+            int in_leaf;
+            int run;
+            unowned Node<G> leaf = leaf_at(position, out in_leaf, out run);
+            if (run > count - position)
+                run = count - position;
+            
+            int offset = leaf.offset;
+            for (int ctr = 0; ctr < run; ctr++) {
+                if (equal_func(leaf.items[(in_leaf + ctr + offset) & mask], item))
+                    return position + ctr;
+            }
+            
+            position += run;
         }
         
         return -1;
@@ -515,12 +535,20 @@ public class TieredList<G> : Gee.AbstractList<G> {
         return result;
     }
     
-    // Goes through the list by index, the way the iterator of Gee.ArrayList does
+    // Goes through the list by index, the way the iterator of Gee.ArrayList does.  It remembers the
+    // leaf of the last item it read, and the positions that follow in it, until the list changes.
     private class Iter<G> : Object, Gee.Traversable<G>, Gee.Iterator<G>, Gee.BidirIterator<G>,
         Gee.ListIterator<G> {
         private TieredList<G> list;
         private int position = -1;
         private bool removed = false;
+        private unowned Node<G>? leaf = null;
+        // the positions leaf_start .. leaf_start + leaf_run - 1 are in the leaf from slot
+        // leaf_slot (before its offset) on
+        private int leaf_start = 0;
+        private int leaf_slot = 0;
+        private int leaf_run = 0;
+        private int leaf_stamp = 0;
         
         public Iter(TieredList<G> list) {
             this.list = list;
@@ -579,7 +607,15 @@ public class TieredList<G> : Gee.AbstractList<G> {
         public new G get() {
             assert(valid);
             
-            return list.get(position);
+            if (leaf == null || leaf_stamp != list.stamp || position < leaf_start
+                || position >= leaf_start + leaf_run) {
+                leaf = list.leaf_at(position, out leaf_slot, out leaf_run);
+                leaf_start = position;
+                leaf_stamp = list.stamp;
+            }
+            
+            return leaf.items[(leaf_slot + position - leaf_start + leaf.offset)
+                & ((1 << list.leaf_bits) - 1)];
         }
         
         public new void set(G item) {
@@ -842,6 +878,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
     // Builds the tree (with at least needed items of room) from these items, which it owns.  The
     // tree is empty (take_all()); its nodes are used again unless it has to grow.
     private void load(void *[] items, int needed) {
+        stamp++;
         if (capacity < needed) {
             set_layout_for(needed);
             root = new Node<G>();
@@ -868,6 +905,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         if (count + k > capacity)
             grow_for(count + k);
         
+        stamp++;
         void **tmp = spare_for(k);
         if (index < count / 2) {
             root.offset = (root.offset - k) & (capacity - 1);
@@ -881,6 +919,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
     
     // Takes out the items at index .. index + length - 1 and returns them (owned pointers)
     private void *[] remove_run_raw(int index, int length) {
+        stamp++;
         void *[] removed = new void *[length];
         void **tmp = spare_for(length);
         if (index < count / 2) {
@@ -995,6 +1034,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
             }
         }
         
+        stamp++;
         ensure_storage(root, 0);
         int size = capacity;
         int mask = size - 1;
@@ -1039,6 +1079,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
             }
         }
         
+        stamp++;
         ensure_storage(root, 0);
         int size = capacity;
         int mask = size - 1;
