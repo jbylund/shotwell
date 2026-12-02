@@ -1074,6 +1074,7 @@ public class BatchImport : Object {
                     
                     photo.set_default_raw_developer(d);
                     photo.set_raw_developer(d, false, false);
+                    set_developments_hidden(photo, true);
                 }
             }
             
@@ -1137,6 +1138,8 @@ public class BatchImport : Object {
             warning("Failed to import %s: unable to write thumbnails (%s)",
                 completed.source.to_string(), completed.batch_result.result.to_string());
             
+            if (completed.source is Photo)
+                set_developments_hidden((Photo) completed.source, false);
             if (completed.source is LibraryPhoto)
                 LibraryPhoto.import_failed(completed.source as LibraryPhoto);
             else if (completed.source is Video)
@@ -1162,6 +1165,8 @@ public class BatchImport : Object {
         
         log_status("on_thumbnail_writer_cancelled");
         
+        if (completed.source is Photo)
+            set_developments_hidden((Photo) completed.source, false);
         if (completed.source is LibraryPhoto)
             LibraryPhoto.import_failed(completed.source as LibraryPhoto);
         else if (completed.source is Video)
@@ -1171,6 +1176,28 @@ public class BatchImport : Object {
         file_import_complete();
         
         flush_import_jobs();
+    }
+    
+    // LibraryMonitor finds the developments of a RAW photo through LibraryPhoto.global, and
+    // flush_ready_sources() adds an imported photo to LibraryPhoto.global only after its
+    // thumbnails are written. Before that, the monitor does not know that a development belongs
+    // to a photo, and with auto-import on it imports the file as a new photo. So the
+    // developments stay on the monitor's blacklist from the moment they are written (on the
+    // main thread, before the monitor can see them) until the photo is in LibraryPhoto.global or
+    // its import has failed. The camera JPEG of a RAW+JPEG pair is not included:
+    // LibraryFiles.duplicate() blacklists it while it is copied.
+    private static void set_developments_hidden(Photo photo, bool hidden) {
+        foreach (RawDeveloper d in new RawDeveloper[] { RawDeveloper.SHOTWELL, RawDeveloper.EMBEDDED }) {
+            BackingPhotoRow? development = photo.get_raw_development_photo_row(d);
+            if (development == null)
+                continue;
+            
+            File file = File.new_for_path(development.filepath);
+            if (hidden)
+                LibraryMonitor.blacklist_file(file, "BatchImport: RAW development");
+            else
+                LibraryMonitor.unblacklist_file(file);
+        }
     }
     
     //
@@ -1208,6 +1235,10 @@ public class BatchImport : Object {
         
         LibraryPhoto.global.import_many(photos);
         Video.global.import_many(videos);
+        
+        // LibraryMonitor knows the developments of the photos now
+        foreach (LibraryPhoto photo in photos)
+            set_developments_hidden(photo, false);
         
         // allow the BatchImportJob to perform final work on the MediaSource
         foreach (MediaSource media in completion_list.keys) {
