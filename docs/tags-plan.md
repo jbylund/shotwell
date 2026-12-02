@@ -58,6 +58,8 @@ Branch `joe/startup2/tags-text-lazy` (588ee407, on `joe/startup2/tags`), build `
 
 **The fingerprint is equal in every run**, including the new `geometry_hash` (the size of every item of the page before any is exposed: the placeholder leaves the layout as it was) and `tag_hash` (6,904,803 memberships in the heavy 1,000,000). The light baseline at 1,000,000 fell from run to run (18.2, 14.2, 13.0 s; the snapshot was new, so perhaps a cold page cache): its -27% is less sure than the spread of the fix's runs (9.9 to 10.5 s).
 
+**On upstream** (master 50284cf0 with and without the same change, `joe/gitlab/thumbnail-tags-on-expose`, fork PR 71, labelled "upstream candidate"; builds with the overlay `joe/bench-fingerprint-tags`, which adds the tag and geometry hashes to the fingerprint; tagged snapshots made by upstream, `up-tags-light-100000` and `up-tags-heavy-100000`; `upstream-lazy-text-100000-lines.txt`): no tags 3.00 to 2.99 s; light 3.50 to 3.12 s (-11%); heavy 10.19 to 4.47 s (**-56%**); fingerprint equal in every run, geometry and tags included. Upstream keeps more of the tags' cost than the composite because it also connects two handlers to `Tag.global` for every thumbnail (fork PR 65) and has none of the start-up changes.
+
 **The tags still cost a lot, and more than linearly**: untagged, 1,000,000 photos start in 8.3 to 9.0 s (`s2-all`); light tags add about 1.8 s and heavy tags about 13 s after this change (at 100,000: 0.1 and 1.1 s). Profile of `s2t-lazy` on the heavy 1,000,000 snapshot (one run, 22.73 s; `profile-lazy-text-heavy-1000000-kids.txt`):
 
 | Part | Seconds | What it is |
