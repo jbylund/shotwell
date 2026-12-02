@@ -22,7 +22,8 @@
 # main, bench_counters_init, library_window_present and GTK's gsk_renderer_render, recorded
 # system-wide with the exec of the process; adds window_s, the time from BenchCounters.init, the
 # clock of import_start_s, to the call of present(), first_frame_s, to the first frame rendered
-# after it, and exec_to_main_s; needs --privileged; the probes are removed after the run).
+# after it, and exec_to_main_s; needs --privileged; the probes are removed after the run), SHIM
+# (1: log the registrations of fundamental types and their threads, see below).
 set -euo pipefail
 mode="$1"; build="$2"; name="$3"
 shotwell="/builds/$build/build/src/shotwell"
@@ -106,6 +107,9 @@ run)
         mon=(); [ "${MONITOR:-1}" = 0 ] && mon=(--no-runtime-monitoring)
         tag="startup-$name-$build-$i"
         rm -f "$out/$tag.win.txt"
+        # SHIM=1: g_type_register_shim.c (built as /builds/shim.so) logs each registration of a
+        # fundamental type with its thread to $tag.shim.txt
+        pre=(); [ "${SHIM:-0}" = 1 ] && { rm -f "$out/$tag.shim.txt"; pre=(env LD_PRELOAD=/builds/shim.so SHIM_LOG="$out/$tag.shim.txt"); }
         t2=$(date +%s.%N)
         if [ "${WINDOW_PROBE:-0}" = 1 ]; then
             mountpoint -q /sys/kernel/tracing || mount -t tracefs nodev /sys/kernel/tracing
@@ -145,7 +149,7 @@ run)
             kill -INT $rec; wait $rec || true
             cp "$HOME_DIR/perf.data" "$out/$tag.perf.data"
         else
-            dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress "${mon[@]}" \
+            dbus-run-session -- ${pre[@]+"${pre[@]}"} "$shotwell" --datadir="$data_dir" --no-startup-progress "${mon[@]}" \
                 --benchmark-import="$stage" > "$out/$tag.json" 2> "$out/$tag.log" || true
         fi
         t3=$(date +%s.%N)

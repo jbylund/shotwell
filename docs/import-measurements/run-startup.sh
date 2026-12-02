@@ -30,7 +30,7 @@ sys.exit(subprocess.call(sys.argv[2:]))' "$lock" "$@"
 priv=(); [ "${PERF_STARTUP:-0}" = 1 ] || [ "${WINDOW_PROBE:-0}" = 1 ] && priv=(--privileged)
 docker_run() {
     locked docker run --rm ${priv[@]+"${priv[@]}"} \
-        -e MONITOR="${MONITOR:-1}" -e SETTLE_MS="${SETTLE_MS:-2000}" -e PERF_STARTUP="${PERF_STARTUP:-0}" -e PERF_MODE="${PERF_MODE:-dwarf}" -e FINGERPRINT="${FINGERPRINT:-0}" -e WINDOW_PROBE="${WINDOW_PROBE:-0}" -e FINGERPRINT_DUMP="${FINGERPRINT_DUMP:-}" \
+        -e MONITOR="${MONITOR:-1}" -e SETTLE_MS="${SETTLE_MS:-2000}" -e PERF_STARTUP="${PERF_STARTUP:-0}" -e PERF_MODE="${PERF_MODE:-dwarf}" -e FINGERPRINT="${FINGERPRINT:-0}" -e WINDOW_PROBE="${WINDOW_PROBE:-0}" -e FINGERPRINT_DUMP="${FINGERPRINT_DUMP:-}" -e SHIM="${SHIM:-0}" \
         -v shotwell-bench-builds:/builds -v shotwell-bench-corpus:/corpus:ro -v shotwell-bench-work:/work \
         -v "$here:/scenario:ro" -v "$out:/out" "$image" "$@"
 }
