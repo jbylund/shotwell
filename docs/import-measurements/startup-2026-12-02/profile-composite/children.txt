@@ -1,0 +1,70 @@
+   100.00%     0.00%  [.] __libc_start_call_main
+   100.00%     0.00%  [.] __libc_start_main@@GLIBC_2.34
+   100.00%     0.00%  [.] call_init (inlined)
+    99.98%     0.00%  [.] _start
+    99.98%     0.00%  [.] _vala_main (inlined)
+    99.98%     0.00%  [.] main
+    99.93%     0.00%  [.] real_main
+    99.27%     0.00%  [.] library_exec
+    36.78%     0.00%  [.] library_window_construct
+    29.55%     0.02%  [.] data_collection_real_add_many
+    26.30%     0.00%  [.] library_photo_init
+    16.08%     0.00%  [.] application_start
+    15.82%     0.00%  [.] view_collection_monitor_source_collection
+    15.43%     0.03%  [.] view_collection_add_sources
+    14.33%     0.00%  [.] sidebar_simple_page_entry_real_get_page
+    14.05%     0.02%  [.] view_collection_real_add_many
+    13.84%     0.00%  [.] accumulate (inlined)
+    13.04%     0.00%  [.] library_main_page_construct
+    13.04%     0.00%  [.] library_main_page_new (inlined)
+    13.04%     0.00%  [.] library_photos_entry_real_create_page
+    11.15%     0.00%  [.] event_init
+     9.96%     0.00%  [.] library_photo_source_collection_real_notify_contents_altered
+     9.12%     0.02%  [.] sqlite3_step
+     9.03%     0.00%  [.] event_new (inlined)
+     8.99%     0.00%  [.] event_construct
+     8.71%     0.00%  [.] _directory_monitor_notify_directory_files_co_gsource_func
+     8.57%     0.00%  [.] directory_monitor_notify_directory_files_co.isra.0
+     8.50%     1.42%  [.] sqlite3VdbeExec
+     7.77%     0.00%  [.] app_window_construct
+     7.77%     0.00%  [.] library_window_instance_init
+     7.77%     0.00%  [.] page_window_construct
+     7.14%     0.00%  [.] sqlite3Step (inlined)
+     6.35%     0.00%  [.] media_source_collection_real_notify_contents_altered
+     6.19%     0.00%  [.] library_window_switch_to_page
+     6.07%     0.00%  [.] library_window_create_layout (inlined)
+     5.76%     0.00%  [.] db_verify_database
+     5.76%     0.00%  [.] el0t_64_sync
+     5.76%     0.00%  [.] el0t_64_sync_handler
+     5.39%     0.00%  [.] folders_branch_construct
+     5.25%     0.00%  [.] view_collection_real_notify_items_added
+     5.21%     0.00%  [.] sidebar_tree_associate_branch
+     5.21%     0.00%  [.] sidebar_tree_associate_children
+     5.21%     0.00%  [.] sidebar_tree_graft
+     5.18%     0.00%  [.] folders_branch_on_media_contents_altered
+     5.18%     0.00%  [.] photo_table_get_all
+     5.16%     0.00%  [.] database_table_ensure_index
+     5.16%     0.00%  [.] db_upgrade_database
+     5.16%     0.00%  [.] photo_table_construct (inlined)
+     5.16%     0.00%  [.] photo_table_new (inlined)
+     5.14%     0.00%  [.] photo_table_get_instance
+     5.00%     0.75%  [k] el0_svc
+     4.85%     0.00%  [.] directory_monitor_real_internal_notify_file_discovered
+     4.78%     0.02%  [.] directory_monitor_file_info_map_update
+     4.71%     0.00%  [.] basic_properties_real_get_properties
+     4.71%     0.00%  [.] basic_properties_real_internal_update_properties
+     4.71%     0.00%  [.] properties_real_get_properties
+     4.71%     0.00%  [.] properties_update_properties
+     4.69%     0.00%  [.] _library_window_on_display_basic_properties_gsimple_action_change_state_callback
+     4.69%     0.00%  [.] library_window_load_configuration (inlined)
+     4.69%     0.00%  [.] library_window_on_display_basic_properties (inlined)
+     4.62%     0.00%  [.] basic_properties_real_get_multiple_properties
+     4.44%     0.00%  [.] data_set_add_many
+     4.44%     0.00%  [.] sorted_list_real_add_all
+     4.43%     0.03%  [.] sorted_list_add_sorted_batch
+     4.20%     0.05%  [.] do_el0_svc
+     4.15%     0.12%  [.] invoke_syscall.constprop.0
+     3.81%     0.00%  [.] sidebar_tree_associate_entry
+     3.81%     0.00%  [.] sidebar_tree_associate_wrapper
+     3.76%     0.00%  [.] type_lookup_iface_vtable_I (inlined)
+     3.66%     0.00%  [.] data_collection_internal_add_many (inlined)

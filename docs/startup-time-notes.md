@@ -202,3 +202,32 @@ One run, `PERF_STARTUP=1 PERF_MODE=fp`, monitor off, snapshot `up-1000000`, debu
 Self time is spread over GObject: type checks (`g_type_check_instance_is_a`, `_interface_peek`, `_is_fundamentally_a`) 14%, `g_object_unref` 5.3%, `invalid_closure_notify` 4.3%, `g_object_ref` 2.2%, malloc 2%.
 
 What this says (read from the profile, not tried): the largest piece that does no work for the user is the search filter's first pass over all photos (10.6%, for a filter that is empty at start-up). The main loop work after the window (`MetadataWriter.terminate`, `display_basic_properties`) is counted in `import_start_s` only because the benchmark import starts after it. Both are candidates for a fourth channel; neither is changed.
+
+## The composite (`joe/composite-v2`, fork PR 70): start-up, profile and a hang (2026-12-02)
+
+**Snapshots made by the build itself.** The snapshots `up-*` are made by upstream (schema 24). The first start of the composite upgrades the schema of the copy (`db_upgrade_database`, `PhotoTable` `ensure_index`: SQLite builds an index over 1,000,000 rows, 5.2% of the window, about 0.5 s) and every run of the harness pays it, where a user pays it once. So the start-up of the composite is measured on snapshots that it made (`cv2t-100000`, `-500000`, `-1000000`, `run-startup.sh snapshot composite-v2t cv2t-N N`). On the upstream snapshots the same build took 10.3 to 10.8 s at 1,000,000 photos.
+
+| Photos | Array behind `SortedList` (`composite-v2`) | TieredList of PR 62 (`composite-v2t`) |
+|---:|---:|---:|
+| 100,000 | 0.93 s | 0.98 s |
+| 500,000 | 4.43 s | 4.53 s |
+| 1,000,000 | 9.13 s (2 runs) | 9.21 s |
+
+Medians of 3 interleaved runs (the third run of the array build at 1,000,000 hung, see below); monitor on; `import_start_s`; raw lines `import-measurements/startup-2026-12-02/composite-steady-lines.txt`. The TieredList costs 1 to 5% at start-up (the lists are filled in large batches, which gains nothing). Start-up is still linear in the size of the library: about 9 microseconds per photo.
+
+**Profile** of the composite at 1,000,000 photos (`PERF_STARTUP=1 PERF_MODE=fp`, monitor off, upstream snapshot so the schema upgrade is in it, 9.63 s, 5,715 samples of the main thread; `profile-composite/children.txt`, direct children by `kids.py`: `profile-composite/kids.txt`). Inclusive shares of the window:
+
+| Part | Share | Children |
+|---|---:|---|
+| `LibraryWindow` construction | 36.8% | `Sidebar.SimplePageEntry.get_page` (the main page and its views) 13.0%, `AppWindow` construction 7.8%, `switch_to_page` 6.1%, `Sidebar.Tree.graft` 5.2%, the action that shows the properties 4.7% |
+| `Library.Photo.init` | 26.3% | `DataCollection.add_many` 16.8%, `PhotoTable.get_all` 6.1%, `Library.Photo` construction 2.2% |
+| after the window (`g_application_run`) | 16.1% | the directory monitor's discovery (`DirectoryMonitor.notify_directory_files`, `file_info_map_update`) 8.7%, the properties of the page (`basic_properties`) 4.7%, `MetadataWriter.force_rescan` 1.5% |
+| `Event.init` | 11.1% | `Event.construct` 9.0% (a `ViewCollection` for each of the 33,325 events), the event media indexes 0.4% |
+| the schema upgrade | 5.8% | `ensure_index` 5.2% (once per library) |
+| `ViewCollection.add_sources` | 15.4% | (inside the window and the objects) `add_many` 9.3%, `Thumbnail` construction 2.5% |
+| `LegacyHashes.initialize` | 1.4% | |
+| `ViewCollection.install_view_filter` | 2.4% | the empty filter: 10.6% before PR 68, now about 0.2 s, **not worth a change of its own** |
+
+What it says (read from the profile, not tried): the sums of the three parts that build everything (window 37%, objects 26%, events 11%) are the same structures as before the channels, 74% of the window. The candidates that are left and have an owner in the profile: the per-event `ViewCollection` (about 1.0 s), the properties of the whole page when nothing is selected (4.7%, about 0.45 s; it is in the window only because the pane is visible by default), the directory monitor's discovery after the window (8.7%, which does not block the user but is in `import_start_s`). The floor of the first screen is not measured.
+
+**A hang.** One run in about 20 (`composite-v2`, array behind `SortedList`, 1,000,000 photos, monitor on, round 3 of 3) did not finish: the process stayed at 0.4% CPU for 40 minutes until I killed it. The main thread was in `g_cond_wait` inside `g_once_init_enter_pointer`, called from `monitorable_updates_get_type`, from `MediaMonitor` instance init, from `VideoMonitor` construction in `LibraryMonitor.discovery_started`. None of the other 22 threads has a frame of Shotwell, and none is in a type registration: the once-initialisation was marked "in progress" and nobody finishes it. Stacks of all threads: `import-measurements/startup-2026-12-02/hang-composite-v2-cv2t-1000000-run3.stacks.txt`. **Not known:** whether it is a GLib or an aarch64 race that upstream also has, or something that the composite added (the threads of the new import, the threaded fill of the maps of channel 3, which had no stress test). One occurrence in about 40 starts of the composite so far (the 18 runs above, the 6 runs of the import curve, the harness runs of the day); the fix has not been looked for yet.

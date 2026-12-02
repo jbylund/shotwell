@@ -1,0 +1,17 @@
+build=composite-v2 snapshot=cv2t-100000 import_start_s=0.93
+build=composite-v2t snapshot=cv2t-100000 import_start_s=0.99
+build=composite-v2 snapshot=cv2t-500000 import_start_s=4.43
+build=composite-v2t snapshot=cv2t-500000 import_start_s=4.53
+build=composite-v2 snapshot=cv2t-1000000 import_start_s=9.11
+build=composite-v2t snapshot=cv2t-1000000 import_start_s=9.21
+build=composite-v2 snapshot=cv2t-100000 import_start_s=0.94
+build=composite-v2t snapshot=cv2t-100000 import_start_s=0.98
+build=composite-v2 snapshot=cv2t-500000 import_start_s=4.47
+build=composite-v2t snapshot=cv2t-500000 import_start_s=4.58
+build=composite-v2 snapshot=cv2t-1000000 import_start_s=9.15
+build=composite-v2t snapshot=cv2t-1000000 import_start_s=9.29
+build=composite-v2 snapshot=cv2t-100000 import_start_s=0.91
+build=composite-v2t snapshot=cv2t-100000 import_start_s=0.97
+build=composite-v2 snapshot=cv2t-500000 import_start_s=4.37
+build=composite-v2t snapshot=cv2t-500000 import_start_s=4.40
+build=composite-v2t snapshot=cv2t-1000000 import_start_s=9.19

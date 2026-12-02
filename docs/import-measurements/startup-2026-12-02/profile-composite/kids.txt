@@ -1,0 +1,50 @@
+samples 5715
+== library_exec: 99.3% (5673)
+    36.8%  library_window_construct
+    26.3%  library_photo_init
+    16.1%  application_start
+    11.1%  event_init
+     5.8%  db_verify_database
+     1.5%  metadata_writer_init
+     1.4%  legacy_hashes_initialize
+     0.1%  g_object_unref
+     0.1%  library_window_present
+     0.1%  metadata_writer_terminate
+== library_window_construct: 36.8% (2102)
+    13.0%  sidebar_simple_page_entry_real_get_page
+     7.8%  app_window_construct
+     6.1%  library_window_switch_to_page
+     5.2%  sidebar_tree_graft
+     4.7%  g_action_change_state
+== library_photo_init: 26.3% (1503)
+    16.8%  data_collection_real_add_many
+     6.1%  photo_table_get_all
+     2.2%  library_photo_construct
+     0.9%  g_object_unref
+     0.3%  [unknown]
+     0.0%  gee_abstract_list_get
+     0.0%  gee_abstract_collection_add
+== application_start: 16.1% (919)
+    16.1%  g_application_run
+== event_init: 11.1% (637)
+     9.0%  event_construct
+     1.5%  event_source_collection_init
+     0.4%  media_collection_registry_create_event_media_indexes
+     0.1%  data_collection_real_add_many
+     0.1%  event_table_get_events
+     0.0%  g_object_unref
+     0.0%  event_row_ref
+== view_collection_add_sources: 15.4% (882)
+     9.3%  view_collection_real_add_many
+     2.5%  thumbnail_construct
+     1.2%  tiered_list_iter_real_get
+     0.8%  gee_iterator_next
+     0.3%  g_object_unref
+     0.3%  [unknown]
+     0.2%  gee_iterator_get
+     0.1%  media_page_real_create_thumbnail
+     0.1%  last_import_page_last_import_view_manager_real_include_in_view
+     0.1%  g_object_ref
+== db_verify_database: 5.8% (329)
+     5.2%  db_upgrade_database
+     0.6%  photo_table_clean_comments

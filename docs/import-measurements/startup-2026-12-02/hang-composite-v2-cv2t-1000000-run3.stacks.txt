@@ -1,0 +1,216 @@
+PID 75 - process
+TID 75:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89db4c3c g_once_init_enter_pointer
+#3  0x0000aaaad921757c monitorable_updates_get_type
+#4  0x0000aaaad9218534 media_monitor_instance_init
+#5  0x0000ffff89ee3094 g_type_create_instance
+#6  0x0000ffff89ec9288
+#7  0x0000ffff89eca958 g_object_new_with_properties
+#8  0x0000ffff89ecb750 g_object_new
+#9  0x0000aaaad9218710 media_monitor_construct
+#10 0x0000aaaad9223d84 video_monitor_construct
+#11 0x0000aaaad91d32ec library_monitor_real_discovery_started
+#12 0x0000ffff89eb5774 g_closure_invoke
+#13 0x0000ffff89ed53ec
+#14 0x0000ffff89ed7094
+#15 0x0000ffff89ed73ec g_signal_emit_valist
+#16 0x0000ffff89ed7498 g_signal_emit
+#17 0x0000aaaad91d0738 directory_monitor_start_discovery
+#18 0x0000aaaad91d3fbc _library_monitor_pool_on_start_monitor_gsource_func
+#19 0x0000ffff89d8144c
+#20 0x0000ffff89d7f738
+#21 0x0000ffff89d80d34
+#22 0x0000ffff89d80e80 g_main_context_iteration
+#23 0x0000ffff8a027740 g_application_run
+#24 0x0000aaaad91e22e4 application_start
+#25 0x0000aaaad910517c library_exec
+#26 0x0000aaaad9106794 real_main
+#27 0x0000aaaad8fb30a4 main
+#28 0x0000ffff87f02f1c
+#29 0x0000ffff87f0305c __libc_start_main
+#30 0x0000aaaad8fb3170 _start
+TID 76:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db53bc
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 77:
+#0  0x0000ffff87f75ae8
+#1  0x0000ffff87f68440
+#2  0x0000ffff87f68490
+#3  0x0000ffff87fcbe6c ppoll
+#4  0x0000ffff89d80dac
+#5  0x0000ffff89d80e80 g_main_context_iteration
+#6  0x0000ffff89d80edc
+#7  0x0000ffff89db4e68
+#8  0x0000ffff87f6c248
+#9  0x0000ffff87fd692c
+TID 78:
+#0  0x0000ffff87f75ae8
+#1  0x0000ffff87f68440
+#2  0x0000ffff87f68490
+#3  0x0000ffff87fcbe6c ppoll
+#4  0x0000ffff89d80dac
+#5  0x0000ffff89d8102c g_main_loop_run
+#6  0x0000ffff8a062b84
+#7  0x0000ffff89db4e68
+#8  0x0000ffff87f6c248
+#9  0x0000ffff87fd692c
+TID 79:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89d47cf8 g_async_queue_pop
+#4  0x0000ffff8742d858
+#5  0x0000ffff89db4e68
+#6  0x0000ffff87f6c248
+#7  0x0000ffff87fd692c
+TID 82:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 83:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 84:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 85:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 86:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 87:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 88:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 89:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 90:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 91:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 92:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 93:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 94:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 95:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 96:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 97:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 98:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
+TID 99:
+#0  0x0000ffff87fd46e4 syscall
+#1  0x0000ffff89daba64 g_cond_wait
+#2  0x0000ffff89d47c74
+#3  0x0000ffff89db600c
+#4  0x0000ffff89db4e68
+#5  0x0000ffff87f6c248
+#6  0x0000ffff87fd692c
