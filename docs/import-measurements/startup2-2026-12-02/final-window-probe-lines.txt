@@ -1,0 +1,4 @@
+STARTUP build=s2-base snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=9.44 copy_s=5.2 process_s=14.5 window_s=9.43 first_frame_s=9.52 exec_to_main_s=0.011 round=1 host=108
+STARTUP build=s2-all snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=9.10 copy_s=5.2 process_s=13.5 window_s=9.09 first_frame_s=9.20 exec_to_main_s=0.012 round=1 host=89
+STARTUP build=s2-all snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=8.63 copy_s=5.2 process_s=13.4 window_s=8.62 first_frame_s=8.71 exec_to_main_s=0.012 round=2 host=121
+STARTUP build=s2-base snapshot=cv2t-1000000 run=1 monitor=1 import_start_s=9.71 copy_s=5.3 process_s=14.5 window_s=9.70 first_frame_s=9.81 exec_to_main_s=0.011 round=2 host=100

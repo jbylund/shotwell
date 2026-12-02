@@ -1,0 +1,167 @@
+cut at library_window_present: 5218 of 6284 samples, 10.77 s of samples
+== library_exec: 100.0%  10.88 s (5218)
+     49.8%   5.42 s  library_window_construct
+     33.3%   3.63 s  library_photo_init
+     14.4%   1.57 s  event_init
+      2.1%   0.23 s  metadata_writer_init
+      0.2%   0.02 s  db_verify_database
+      0.1%   0.01 s  g_object_unref
+      0.1%   0.01 s  g_object_set
+      0.0%   0.00 s  video_init
+      0.0%   0.00 s  [unknown]
+== library_window_construct:  49.8%   5.42 s (2599)
+     15.8%   1.72 s  sidebar_simple_page_entry_real_get_page
+     14.3%   1.56 s  app_window_construct
+      7.3%   0.80 s  library_window_create_layout
+      6.5%   0.70 s  sidebar_tree_graft
+      5.9%   0.64 s  library_window_load_configuration
+      0.0%   0.00 s  search_filter_toolbar_construct
+== library_photo_init:  33.3%   3.63 s (1739)
+     22.0%   2.40 s  data_collection_real_add_many
+      7.2%   0.78 s  photo_table_get_all
+      2.5%   0.28 s  library_photo_new
+      1.2%   0.13 s  g_object_unref
+      0.2%   0.02 s  [unknown]
+      0.1%   0.01 s  gee_array_list_real_add
+      0.0%   0.00 s  gee_abstract_collection_add
+      0.0%   0.00 s  library_photo_source_collection_new
+      0.0%   0.00 s  photo_table_marshall_all_transformations
+      0.0%   0.00 s  photo_row_ref
+      0.0%   0.00 s  gee_abstract_list_get
+      0.0%   0.00 s  gee_abstract_list_get@plt
+== event_init:  14.4%   1.57 s (752)
+     11.5%   1.25 s  event_new
+      2.1%   0.23 s  event_source_collection_init
+      0.5%   0.05 s  media_collection_registry_create_event_media_indexes
+      0.2%   0.02 s  data_collection_real_add_many
+      0.1%   0.01 s  g_object_unref
+      0.0%   0.00 s  event_table_get_events
+      0.0%   0.00 s  [unknown]
+      0.0%   0.00 s  gee_array_list_real_get
+== event_construct:  11.5%   1.25 s (600)
+      6.1%   0.66 s  view_collection_real_add_many
+      1.2%   0.14 s  event_media_index_add_media_of_event
+      1.2%   0.14 s  data_collection_construct
+      0.5%   0.06 s  g_signal_connect_closure
+      0.5%   0.05 s  g_object_unref
+      0.5%   0.05 s  data_view_construct
+      0.3%   0.04 s  g_signal_connect_object
+      0.2%   0.03 s  g_object_ref
+      0.2%   0.02 s  g_signal_emit
+      0.2%   0.02 s  gee_array_list_construct
+      0.1%   0.01 s  gee_array_list_real_add
+      0.1%   0.01 s  media_collection_registry_fetch_media
+      0.1%   0.01 s  [unknown]
+      0.0%   0.00 s  data_object_construct
+== data_collection_real_add_many:  37.9%   4.12 s (1978)
+     13.1%   1.43 s  library_photo_source_collection_real_notify_contents_altered
+      7.6%   0.82 s  data_collection_internal_add_many
+      6.3%   0.69 s  view_collection_real_notify_items_added
+      3.0%   0.33 s  checkerboard_item_real_notify_membership_changed
+      2.9%   0.31 s  database_source_collection_real_notify_items_added
+      2.5%   0.27 s  media_source_real_notify_membership_changed
+      0.4%   0.04 s  [unknown]
+      0.3%   0.03 s  gee_iterator_next@plt
+      0.2%   0.03 s  data_collection_internal_contains
+      0.2%   0.03 s  g_object_unref
+      0.2%   0.02 s  data_object_notify_membership_changed
+      0.2%   0.02 s  gee_array_list_real_add
+      0.1%   0.01 s  gee_iterator_next
+      0.1%   0.01 s  g_object_ref
+== library_photo_source_collection_real_notify_contents_altered:  13.1%   1.43 s (685)
+      8.1%   0.89 s  media_source_collection_real_notify_contents_altered
+      4.4%   0.48 s  g_signal_connect_data
+      0.2%   0.03 s  photo_get_raw_developer_files
+      0.2%   0.02 s  [unknown]
+      0.1%   0.01 s  photo_get_editable_file
+      0.0%   0.00 s  _g_object_ref0
+      0.0%   0.00 s  gee_iterator_next
+      0.0%   0.00 s  (self)
+      0.0%   0.00 s  gee_array_list_iterator_real_get
+      0.0%   0.00 s  g_object_unref
+== media_source_collection_real_notify_contents_altered:   8.1%   0.89 s (425)
+      3.7%   0.40 s  gee_abstract_multi_map_real_set
+      3.4%   0.37 s  g_signal_connect_data
+      0.3%   0.03 s  gee_tree_set_real_add.lto_priv.0
+      0.2%   0.02 s  [unknown]
+      0.1%   0.01 s  flaggable_is_flagged
+      0.1%   0.01 s  photo_is_flag_set
+      0.1%   0.01 s  _g_object_ref0
+      0.1%   0.01 s  gee_hash_set_real_remove
+      0.1%   0.01 s  __GI___pthread_mutex_unlock_usercnt
+      0.1%   0.01 s  gee_iterator_get
+      0.0%   0.00 s  g_rec_mutex_unlock
+      0.0%   0.00 s  gee_iterator_next
+      0.0%   0.00 s  media_source_get_import_id
+      0.0%   0.00 s  g_closure_ref
+== folders_branch_on_media_contents_altered:   8.7%   0.95 s (454)
+      2.9%   0.31 s  folders_branch_add_entry
+      1.9%   0.21 s  g_signal_connect_closure
+      1.8%   0.19 s  g_signal_connect_object
+      1.2%   0.13 s  gee_iterator_next
+      0.2%   0.03 s  [unknown]
+      0.2%   0.02 s  tiered_list_iter_real_get
+      0.2%   0.02 s  g_object_unref
+      0.1%   0.01 s  gee_iterator_get
+      0.1%   0.01 s  g_type_check_instance_is_fundamentally_a
+      0.1%   0.01 s  tiered_list_iter_real_next
+      0.1%   0.01 s  g_signal_connect_object@plt
+      0.0%   0.00 s  g_object_ref
+      0.0%   0.00 s  handler_insert
+      0.0%   0.00 s  gee_iterator_next@plt
+== basic_properties_real_get_multiple_properties:   5.8%   0.63 s (304)
+      2.7%   0.30 s  gee_iterator_next
+      1.9%   0.21 s  g_object_unref
+      0.5%   0.06 s  g_date_time_compare
+      0.2%   0.02 s  g_date_time_ref
+      0.1%   0.01 s  g_object_ref
+      0.1%   0.01 s  [unknown]
+      0.1%   0.01 s  tiered_list_iter_real_get
+      0.0%   0.00 s  photo_source_get_type
+      0.0%   0.00 s  gee_iterator_get
+      0.0%   0.00 s  (self)
+      0.0%   0.00 s  media_source_get_exposure_time
+      0.0%   0.00 s  tiered_list_iter_real_next
+      0.0%   0.00 s  data_view_get_source
+      0.0%   0.00 s  g_date_time_unref
+== g_signal_connect_data:   7.8%   0.85 s (406)
+      4.1%   0.44 s  handler_insert
+      1.8%   0.20 s  signal_parse_name
+      0.5%   0.05 s  g_cclosure_new
+      0.3%   0.04 s  handler_new
+      0.2%   0.02 s  g_hash_table_insert_node
+      0.2%   0.02 s  (self)
+      0.2%   0.02 s  [unknown]
+      0.1%   0.01 s  g_type_check_instance
+      0.1%   0.01 s  g_mutex_unlock
+      0.1%   0.01 s  g_closure_unref
+      0.1%   0.01 s  node_check_deprecated
+      0.1%   0.01 s  g_closure_sink
+      0.1%   0.01 s  g_closure_ref
+      0.0%   0.00 s  _g_object_set_has_signal_handler
+== events_branch_add_event:   5.3%   0.58 s (276)
+      4.3%   0.47 s  events_branch_graft_event
+      0.5%   0.05 s  g_date_time_to_local
+      0.3%   0.03 s  event_real_get_start_time
+      0.2%   0.02 s  events_branch_find_event_month.constprop.0
+      0.0%   0.00 s  g_object_unref
+== view_collection_real_notify_items_added:   6.3%   0.69 s (330)
+      3.7%   0.40 s  g_signal_emit
+      1.9%   0.20 s  gee_hash_map_real_set.lto_priv.0
+      0.2%   0.02 s  g_object_unref
+      0.1%   0.01 s  [unknown]
+      0.1%   0.01 s  g_object_ref
+      0.1%   0.01 s  gee_iterator_get
+      0.1%   0.01 s  gee_iterator_next
+      0.1%   0.01 s  data_view_get_source
+      0.1%   0.01 s  _g_object_ref0
+      0.0%   0.00 s  gee_array_list_iterator_real_get
+      0.0%   0.00 s  data_view_is_visible
+      0.0%   0.00 s  gee_array_list_real_iterator
+      0.0%   0.00 s  object_ref
+      0.0%   0.00 s  g_object_unref@plt
+== library_window_instance_init:  14.3%   1.56 s (746)
+      8.9%   0.97 s  folders_branch_construct
+      5.3%   0.58 s  events_branch_construct
+      0.0%   0.00 s  library_branch_construct
+      0.0%   0.00 s  camera_branch_construct

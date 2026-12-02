@@ -1,0 +1,21 @@
+# rowfloor.c on a copy of cv2t-1000000's photo.db (468 MB, warm page cache), in shotwell-bench:p8, 2026-12-02
+# first pass, 3 repetitions of each mode in turn
+rowfloor mode=read rows=1000000 s=0.827
+rowfloor mode=read rows=1000000 s=0.845
+rowfloor mode=read rows=1000000 s=0.840
+rowfloor mode=struct rows=1000000 s=0.819
+rowfloor mode=struct rows=1000000 s=0.814
+rowfloor mode=struct rows=1000000 s=0.820
+rowfloor mode=gobject rows=1000000 s=0.741
+rowfloor mode=gobject rows=1000000 s=0.732
+rowfloor mode=gobject rows=1000000 s=0.775
+rowfloor mode=hash rows=1000000 s=0.659
+rowfloor mode=hash rows=1000000 s=0.640
+rowfloor mode=hash rows=1000000 s=0.643
+rowfloor mode=hash2 rows=1000000 s=0.824
+rowfloor mode=hash2 rows=1000000 s=0.806
+rowfloor mode=hash2 rows=1000000 s=0.828
+# second pass, the modes interleaved, 3 rounds (the numbers used in the notes)
+step 0.222 0.213 0.213 | read 0.884 0.837 0.834 | struct 0.607 0.600 0.604 | gobject 0.630 0.618 0.623 | hash 0.642 0.654 0.844 | hash2 0.832 0.835 0.825
+# hash2 peak RSS 675112 kB; step peak RSS 7776 kB
+# "read" calls sqlite3_column_type and a conversion for each of the 34 columns and is slower than "struct", which reads each column with its own type
