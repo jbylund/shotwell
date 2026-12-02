@@ -196,6 +196,66 @@ private string escape(string? str) {
     return "\"" + str.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"";
 }
 
+// What the application has built when the library is ready, as a few numbers and hashes, so that a
+// change that makes start-up faster can be shown to build the same thing: the counts of the
+// collections, the rows of the sidebar (depth and name of each, in the order of the tree), and the
+// page that is open (its name, the size of its view and the order of its photos). Printed as the
+// "startup_fingerprint" of the result when SHOTWELL_BENCHMARK_FINGERPRINT is 1; it is computed
+// after the clock of the import is read, so it is not part of import_start_s.
+private string startup_fingerprint_json = "null";
+
+private uint64 fnv1a(uint64 hash, string text) {
+    for (int ctr = 0; ctr < text.length; ctr++)
+        hash = (hash ^ (uint64) text.data[ctr]) * 1099511628211;
+
+    return (hash ^ 0xff) * 1099511628211;
+}
+
+private string compute_startup_fingerprint(LibraryWindow window) {
+    uint64 sidebar_hash = (uint64) 0xcbf29ce484222325;
+    int sidebar_rows = 0;
+    Gtk.TreeModel? model = window.get_sidebar_model_for_benchmark();
+    if (model != null) {
+        model.foreach((m, path, iter) => {
+            Value name_value;
+            m.get_value(iter, 0, out name_value);
+            string? name = (string?) name_value;
+            sidebar_hash = fnv1a(sidebar_hash, "%d:%s".printf(path.get_depth(), name ?? ""));
+            sidebar_rows++;
+
+            return false;
+        });
+    }
+
+    uint64 view_hash = (uint64) 0xcbf29ce484222325;
+    int view_count = 0;
+    string page_name = "";
+    Page? page = window.get_current_page();
+    if (page != null) {
+        page_name = page.get_page_name();
+        foreach (DataObject object in page.get_view().get_all()) {
+            DataView? view = object as DataView;
+            if (view == null)
+                continue;
+
+            view_hash = fnv1a(view_hash, view.get_source().get_source_id());
+            view_count++;
+        }
+    }
+
+    string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
+    StringBuilder json = new StringBuilder("{ ");
+    json.append_printf("\"photos\": %d, \"videos\": %d, \"events\": %d, \"tags\": %d, ",
+        LibraryPhoto.global.get_count(), Video.global.get_count(), Event.global.get_count(),
+        Tag.global.get_count());
+    json.append_printf("\"sidebar_rows\": %d, \"sidebar_hash\": \"%s\", ", sidebar_rows,
+        sidebar_hash.to_string(hash_format));
+    json.append_printf("\"page\": %s, \"view_count\": %d, \"view_hash\": \"%s\" }", escape(page_name),
+        view_count, view_hash.to_string(hash_format));
+
+    return json.str;
+}
+
 // Called from library_exec() after the library window is presented and before the main loop
 // starts.
 public void start(string dir) {
@@ -219,6 +279,9 @@ public void start(string dir) {
     proc_io_start = read_proc_io();
     get_cpu_times(out cpu_user_start, out cpu_sys_start);
     start_us = BenchCounters.now_us();
+
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_FINGERPRINT") == "1")
+        startup_fingerprint_json = compute_startup_fingerprint((LibraryWindow) AppWindow.get_instance());
 
     lag_import = new LagStats();
     lag_settle = new LagStats();
@@ -312,6 +375,7 @@ private bool finish() {
     json.append_printf("  \"wall_s\": %.6f,\n", wall);
     // the probes' first_start_s count from the same origin as this
     json.append_printf("  \"import_start_s\": %.6f,\n", start_us / 1e6);
+    json.append_printf("  \"startup_fingerprint\": %s,\n", startup_fingerprint_json);
     json.append_printf("  \"first_imported_s\": %.6f,\n",
         first_imported_us >= 0 ? (first_imported_us - start_us) / 1e6 : -1.0);
     json.append_printf("  \"corpus_files\": %s,\n", corpus_files.to_string());
