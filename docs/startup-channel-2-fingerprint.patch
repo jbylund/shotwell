@@ -1,0 +1,72 @@
+diff --git a/src/BenchmarkImport.vala b/src/BenchmarkImport.vala
+index 9b9a8450..e8ca6934 100644
+--- a/src/BenchmarkImport.vala
++++ b/src/BenchmarkImport.vala
+@@ -243,6 +243,39 @@ private string compute_startup_fingerprint(LibraryWindow window) {
+         }
+     }
+ 
++    // the views of every page that exists (name, size and order of each, the pages taken by name),
++    // the events (id, number of photos, first and last time) and the photos with no event
++    Gee.TreeSet<string> page_lines = new Gee.TreeSet<string>();
++    foreach (Page other in window.get_pages_for_benchmark()) {
++        uint64 other_hash = (uint64) 0xcbf29ce484222325;
++        int other_count = 0;
++        foreach (DataObject object in other.get_view().get_all()) {
++            DataView? view = object as DataView;
++            if (view == null)
++                continue;
++            
++            other_hash = fnv1a(other_hash, view.get_source().get_source_id());
++            other_count++;
++        }
++        
++        string line_format = "%s=%d:%016" + uint64.FORMAT_MODIFIER + "x";
++        page_lines.add(line_format.printf(other.get_page_name(), other_count, other_hash));
++    }
++    
++    uint64 pages_hash = (uint64) 0xcbf29ce484222325;
++    foreach (string line in page_lines)
++        pages_hash = fnv1a(pages_hash, line);
++    
++    uint64 events_hash = (uint64) 0xcbf29ce484222325;
++    foreach (DataObject object in Event.global.get_all()) {
++        Event event = (Event) object;
++        DateTime? start = event.get_start_time();
++        DateTime? end = event.get_end_time();
++        events_hash = fnv1a(events_hash, "%s:%d:%s:%s".printf(event.get_event_id().id.to_string(),
++            event.get_media_count(), (start != null) ? start.to_unix().to_string() : "-",
++            (end != null) ? end.to_unix().to_string() : "-"));
++    }
++    
+     string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
+     StringBuilder json = new StringBuilder("{ ");
+     json.append_printf("\"photos\": %d, \"videos\": %d, \"events\": %d, \"tags\": %d, ",
+@@ -250,8 +283,11 @@ private string compute_startup_fingerprint(LibraryWindow window) {
+         Tag.global.get_count());
+     json.append_printf("\"sidebar_rows\": %d, \"sidebar_hash\": \"%s\", ", sidebar_rows,
+         sidebar_hash.to_string(hash_format));
+-    json.append_printf("\"page\": %s, \"view_count\": %d, \"view_hash\": \"%s\" }", escape(page_name),
++    json.append_printf("\"page\": %s, \"view_count\": %d, \"view_hash\": \"%s\", ", escape(page_name),
+         view_count, view_hash.to_string(hash_format));
++    json.append_printf("\"pages\": %d, \"pages_hash\": \"%s\", \"events_hash\": \"%s\", \"no_event\": %d }",
++        page_lines.size, pages_hash.to_string(hash_format), events_hash.to_string(hash_format),
++        Event.global.get_no_event_objects().size);
+ 
+     return json.str;
+ }
+diff --git a/src/library/LibraryWindow.vala b/src/library/LibraryWindow.vala
+index 6b7c46b1..6a432b6a 100644
+--- a/src/library/LibraryWindow.vala
++++ b/src/library/LibraryWindow.vala
+@@ -89,6 +89,10 @@ public class LibraryWindow : AppWindow {
+     public Gtk.TreeModel? get_sidebar_model_for_benchmark() {
+         return sidebar_tree.get_model();
+     }
++    
++    public Gee.Set<Page> get_pages_for_benchmark() {
++        return page_map.keys;
++    }
+ #endif
+     private Library.Branch library_branch = new Library.Branch();
+     private Tags.Branch tags_branch = new Tags.Branch();
