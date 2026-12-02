@@ -67,9 +67,12 @@ subdir('widgets')
 # Developer-only import benchmark (see build-aux/bench/README.md)
 benchmark_sources = []
 benchmark_vala_args = []
+benchmark_link_args = []
 if get_option('benchmark')
-    benchmark_sources = ['BenchCounters.vala', 'BenchmarkImport.vala']
+    benchmark_sources = ['BenchCounters.vala', 'BenchmarkImport.vala', 'util/type-registration-check.c']
     benchmark_vala_args = ['--define=BENCHMARK']
+    # every registration of a class with no base class goes through util/type-registration-check.c
+    benchmark_link_args = ['-Wl,--wrap=g_type_register_fundamental']
 endif
 
 executable(
@@ -321,6 +324,7 @@ executable(
         join_paths(meson.project_source_root(), 'data',
         'org.gnome.Shotwell.gresource.xml')
     ] + benchmark_vala_args,
+    link_args: benchmark_link_args,
     link_with: [
         sw_graphics_processor,
         threads_lib,

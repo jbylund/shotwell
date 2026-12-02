@@ -11,7 +11,9 @@
 // on the main thread, before any thread is started. A class that a thread is the first to use must be
 // listed; the list is the classes that a headless import of JPEGs, RAW files, RAW+JPEG pairs, other
 // formats and videos registers on a thread (found by logging the calls of g_type_register_fundamental
-// of an import, see docs/startup-time-notes.md).
+// of an import, see docs/startup-time-notes.md). In a -Dbenchmark build a registration on another thread
+// after this function stops the process with the name of the class (util/type-registration-check.c), so
+// that a missing entry is a failure of the benchmark and the equivalence matrix, not a hang.
 namespace TypeRegistration {
 
 public void register_types_used_by_threads() {
@@ -51,6 +53,16 @@ public void register_types_used_by_threads() {
     
     foreach (Type type in types)
         assert(type != Type.INVALID);
+
+#if BENCHMARK
+    // from here on a registration on any other thread stops the process (util/type-registration-check.c)
+    set_main_thread();
+#endif
 }
+
+#if BENCHMARK
+[CCode (cname = "type_registration_check_set_main_thread")]
+private extern void set_main_thread();
+#endif
 
 }
