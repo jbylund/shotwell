@@ -548,8 +548,9 @@ public class BatchImport : Object {
                 analysis.final_file.get_path(), null, result), request.is_video ? null : photo_analysis.get_preview());
             completed.encoded = request.is_video ? null : photo_analysis.thumbnails;
             completed.regenerate_thumbnails = regenerate_thumbnails;
-            // what was copied into the library for this photo, to be deleted if it is not imported after all
-            if (request.copy_to_library) {
+            // what was copied (or downloaded) into the library for this photo, to be deleted if it is not imported
+            // after all
+            if (request.copy_to_library || request.in_memory) {
                 completed.copies.add(analysis.final_file);
                 if (analysis.final_associated_file != null)
                     completed.copies.add(analysis.final_associated_file);
@@ -615,6 +616,8 @@ public class BatchImport : Object {
         // at the priority of the completions of the thumbnail writer, so that neither starves the other
         pipeline.deliver((outcome) => {
             process_outcome(outcome);
+            // a download that was not written: its claimed files are not wanted
+            ((ImportRequest) outcome.item.source_data).discard_unwritten();
             flush_import_jobs();
         }, null, Priority.LOW, OUTCOME_TICK_BUDGET_MSEC * 1000);
     }
@@ -646,8 +649,10 @@ public class BatchImport : Object {
             try {
                 analysis.final_associated_file.delete(null);
             } catch (Error err) {
-                warning("Unable to delete copy of file that is not imported %s: %s",
-                    analysis.final_associated_file.get_path(), err.message);
+                // the import page of a camera deletes the download of a file that failed, and may have been first
+                if (!(err is IOError.NOT_FOUND))
+                    warning("Unable to delete copy of file that is not imported %s: %s",
+                        analysis.final_associated_file.get_path(), err.message);
             }
         }
         
@@ -655,8 +660,10 @@ public class BatchImport : Object {
             try {
                 analysis.final_file.delete(null);
             } catch (Error err) {
-                warning("Unable to delete copy of file that is not imported %s: %s",
-                    analysis.final_file.get_path(), err.message);
+                // the import page of a camera deletes the download of a file that failed, and may have been first
+                if (!(err is IOError.NOT_FOUND))
+                    warning("Unable to delete copy of file that is not imported %s: %s",
+                        analysis.final_file.get_path(), err.message);
             }
         }
     }

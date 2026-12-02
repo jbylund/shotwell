@@ -59,6 +59,26 @@ public class BufferedFileReader {
             new Bytes.take((owned) data), hold);
     }
     
+    // The facts of a file whose bytes are in memory already (a download), hashed as read() hashes them; `hold` is
+    // what they hold in the budget. An associated file with its bytes goes into `associated`.
+    public static FileFacts from_memory(int64 sequence, string path, Bytes contents, bool with_md5,
+        BudgetHold? hold, string? associated_path = null, Bytes? associated_contents = null) {
+        FileFacts facts = new FileFacts(sequence, path, contents.length, 0, hash(contents, with_md5), contents, hold);
+        if (associated_path != null && associated_contents != null)
+            facts.associated = new FileFacts(sequence, associated_path, associated_contents.length, 0,
+                hash(associated_contents, false), associated_contents);
+        
+        return facts;
+    }
+    
+    private static ContentHashes hash(Bytes contents, bool with_md5) {
+        // the hashes are streamed, so one update over the whole is the same as one for each block
+        ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
+        builder.update(contents.get_data(), contents.length);
+        
+        return builder.get_hashes();
+    }
+    
     // The size of a regular file, or 0 if it is not one or cannot be looked at
     public static int64 size_of(string path) {
         Posix.Stat info;

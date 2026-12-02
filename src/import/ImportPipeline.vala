@@ -16,9 +16,38 @@ public class ImportItem {
     public int64 sequence = -1;
     // a file that goes with it and is read with it (the JPEG of a RAW+JPEG pair): FileFacts.associated
     public string? associated_path = null;
-
+    // The bytes of the file (and of the associated file), when its source has them in memory already (a
+    // download): the readers hash them and do not read the file. Counted in the budget by `hold` (reserve()).
+    public Bytes? contents = null;
+    public Bytes? associated_contents = null;
+    public BudgetHold? hold = null;
+    // the budget of the pipeline, while the item is prepared
+    internal ByteBudget? budget = null;
     // whatever the source wants to get back with the outcome (the job a file came from, for one)
     public Object? source_data;
+    
+    // For prepare: holds `bytes` in the budget of the pipeline for the contents it is about to make, and waits
+    // for room. False if the cancellable was cancelled first. The hold goes with the contents to the facts.
+    public bool reserve(int64 bytes, Cancellable cancellable) {
+        assert(budget != null && hold == null);
+        
+        BudgetHold reserved = new BudgetHold(budget, bytes);
+        if (!reserved.acquire(cancellable))
+            return false;
+        
+        hold = reserved;
+        
+        return true;
+    }
+    
+    // Gives back what reserve() holds, and the contents
+    public void release_contents() {
+        contents = null;
+        associated_contents = null;
+        if (hold != null)
+            hold.release();
+        hold = null;
+    }
     
     public ImportItem(string path, Object? source_data = null) {
         this.path = path;
@@ -283,8 +312,10 @@ public class ImportPipeline<A> : Object {
                 if (item.prepare != null) {
                     try {
                         cancellable.set_error_if_cancelled();
+                        item.budget = budget;
                         item.path = item.prepare(item, cancellable);
                     } catch (Error err) {
+                        item.release_contents();
                         results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
                         
                         continue;
@@ -312,10 +343,20 @@ public class ImportPipeline<A> : Object {
                 
                 FileFacts facts;
                 try {
-                    int64 extra = (item.associated_path != null)
-                        ? BufferedFileReader.size_of(item.associated_path) : 0;
-                    facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable, extra);
-                    if (item.associated_path != null && stages.wants_associated(facts)) {
+                    if (item.contents != null) {
+                        // a download: the bytes are here, and held in the budget already
+                        facts = BufferedFileReader.from_memory(item.sequence, item.path, item.contents, with_md5,
+                            item.hold, item.associated_path, item.associated_contents);
+                        item.contents = null;
+                        item.associated_contents = null;
+                        item.hold = null;
+                    } else {
+                        int64 extra = (item.associated_path != null)
+                            ? BufferedFileReader.size_of(item.associated_path) : 0;
+                        facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable,
+                            extra);
+                    }
+                    if (facts.associated == null && item.associated_path != null && stages.wants_associated(facts)) {
                         try {
                             BufferedFileReader.read_associated(facts, item.associated_path, cancellable);
                         } catch (Error err) {

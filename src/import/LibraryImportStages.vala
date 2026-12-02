@@ -17,6 +17,16 @@ public class ImportRequest : Object {
     public bool copy_to_library;
     public bool is_video = false;
     
+    // BatchImportJob.download(): the bytes of `file` and `associated`, which are claimed in the library and
+    // written by the stages; and a file whose attributes each is to be given (as File.copy() gives them), or null
+    public bool in_memory = false;
+    public Bytes? contents = null;
+    public Bytes? associated_contents = null;
+    public File? attributes_of = null;
+    public File? associated_attributes_of = null;
+    // the stages have written the bytes of a download into its files
+    public bool written = false;
+    
     public ImportRequest(BatchImportJob job, File? file, File? associated, BatchImportJob? associated_job,
         bool copy_to_library) {
         this.job = job;
@@ -37,8 +47,8 @@ public class ImportRequest : Object {
     // the thread that orders the files, for one file at a time, in the order of the files (a camera cannot
     // give two at once). Returns the path of the file, and gives the item the path of the associated file.
     public string prepare(ImportItem item, Cancellable cancellable) throws Error {
-        if (file == null && !job.prepare(out file, out copy_to_library, cancellable))
-            throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
+        if (file == null)
+            make_file(item, cancellable);
 
         // a job can make the file associated with its own (a camera downloads the JPEG of a RAW file with it)
         if (associated == null)
@@ -59,8 +69,53 @@ public class ImportRequest : Object {
         
         is_video = VideoReader.is_supported_video_file(file);
         item.associated_path = (associated != null) ? associated.get_path() : null;
+        if (in_memory) {
+            // the readers take the bytes from the item, and the stages write them from the facts
+            item.contents = contents;
+            item.associated_contents = associated_contents;
+            contents = null;
+            associated_contents = null;
+        }
         
         return file.get_path();
+    }
+    
+    // The job downloads its file into memory, held in the budget of the pipeline, or else makes it its own way
+    private void make_file(ImportItem item, Cancellable cancellable) throws Error {
+        uint64 size = job.get_download_size();
+        if (size > 0 && !item.reserve((int64) size, cancellable))
+            throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
+        
+        if (job.download(this, cancellable)) {
+            in_memory = true;
+            copy_to_library = false;
+            
+            return;
+        }
+        
+        item.release_contents();
+        if (!job.prepare(out file, out copy_to_library, cancellable))
+            throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
+    }
+    
+    // For a download whose bytes were not written (the file failed, was a duplicate, or the import was
+    // cancelled): deletes the files it claimed and takes them off the blacklist
+    public void discard_unwritten() {
+        if (!in_memory || written)
+            return;
+        
+        foreach (File? claimed in new File?[] { file, associated }) {
+            if (claimed == null)
+                continue;
+            
+            try {
+                claimed.delete(null);
+            } catch (Error err) {
+                if (!(err is IOError.NOT_FOUND))
+                    warning("Unable to delete %s, which was not written: %s", claimed.get_path(), err.message);
+            }
+            LibraryMonitor.unblacklist_file(claimed);
+        }
     }
     
     // The path of the file, also while the job has not made it: where the job says it is
@@ -69,9 +124,10 @@ public class ImportRequest : Object {
             : File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path();
     }
     
-    // never copy a file that is in the library directory already
+    // The import made the file in the library (a copy, or the bytes of a download), and deletes it if the file
+    // is not imported after all. Never copy a file that is in the library directory already.
     public bool is_copied() {
-        return copy_to_library && !file.has_prefix(AppDirs.get_import_dir());
+        return in_memory || (copy_to_library && !file.has_prefix(AppDirs.get_import_dir()));
     }
 }
 
@@ -200,9 +256,12 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         }
         
         PhotoAnalysis photo = analysis.photo;
-        // the copy is made from the bytes that were read, not by reading the file again
+        // the copy is made from the bytes that were read, not by reading the file again; the bytes of a download
+        // go into the file that the job claimed for them
         File final_file = request.file;
-        if (request.is_copied())
+        if (request.in_memory)
+            LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
+        else if (request.is_copied())
             final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true);
         
         analysis.final_file = final_file;
@@ -213,7 +272,12 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         // the camera JPEG of a pair, the same way, and its row
         if (request.associated != null) {
             File camera_file = request.associated;
-            if (request.is_copied()) {
+            if (request.in_memory) {
+                if (facts.associated == null)
+                    throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
+                LibraryFiles.write_claimed(request.associated, facts.associated.contents,
+                    request.associated_attributes_of);
+            } else if (request.is_copied()) {
                 camera_file = (photo.camera_contents != null)
                     ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true)
                     : LibraryFiles.duplicate(request.associated, null, true);
@@ -225,6 +289,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                 photo.camera_backing.timestamp = query_file_modified(camera_file);
             }
         }
+        request.written = true;
         
         // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
         // thread (the default developer decides what is made)
@@ -245,7 +310,10 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         // LibraryFiles.duplicate() chooses it; GStreamer then reads what it needs of the copy (the preview frame,
         // the duration) and the metadata again
         File final_file = request.file;
-        if (request.is_copied()) {
+        if (request.in_memory) {
+            LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
+            request.written = true;
+        } else if (request.is_copied()) {
             VideoMetadata? metadata = null;
             try {
                 metadata = new VideoReader(request.file).read_metadata();

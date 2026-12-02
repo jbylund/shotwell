@@ -133,6 +133,34 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     return dest;
 }
 
+// Writes the bytes of a download (BatchImportJob.download()) into `dest`, the file in the library that the job
+// claimed and blacklisted for them, and takes it off the blacklist. `attributes_of` is a file whose attributes
+// `dest` is given, as File.copy() gives them with ALL_METADATA, or null for none (a camera: the file is as a
+// download makes it). On a failure `dest` is left for the caller to delete.
+//
+// This function is thread-safe.
+public void write_claimed(File dest, Bytes contents, File? attributes_of) throws Error {
+    try {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
+#endif
+        FileUtils.set_data(dest.get_path(), contents.get_data());
+        if (attributes_of != null) {
+            try {
+                FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
+                    FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+                dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+            } catch (Error err) {
+                if (!(err is IOError.NOT_SUPPORTED))
+                    warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
+                        dest.get_path(), err.message);
+            }
+        }
+    } finally {
+        LibraryMonitor.unblacklist_file(dest);
+    }
+}
+
 // Writes a file whose bytes are in memory to the library, where duplicate() would have copied it from `src`: the
 // same choice of the folder (by the creation time in the metadata, else by the modification time of `src`) and
 // of the name, and the same attributes of `src` given to the copy (the ones File.copy() carries with

@@ -280,6 +280,62 @@ internal class LazyCopyJob : BatchImportJob {
     public override File? get_associated_file() {
         return (associated_row != null) ? File.new_for_path(associated_row.filepath) : null;
     }
+
+    public override uint64 get_download_size() {
+        return filesize + ((associated != null) ? associated.filesize : 0);
+    }
+
+    // The download of a camera into memory (CameraImportJob.download()): the source is read into memory, the
+    // files are claimed in the library, and the import writes them with the attributes of the source, as
+    // prepare()'s copy has them
+    public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
+        bool collision;
+        File? dest = LibraryFiles.generate_unique_file(source.get_basename(), null, modified, out collision);
+        if (dest == null)
+            throw new FileError.FAILED("Unable to generate a file name");
+
+        LibraryMonitor.blacklist_file(dest, "LazyCopyJob.download");
+        File? assoc_dest = null;
+        try {
+            request.contents = read_contents(source, cancellable);
+            request.attributes_of = source;
+            if (associated != null) {
+                associated_row = RawDeveloper.CAMERA.create_backing_row_for_development(dest.get_path(),
+                    associated.get_basename());
+                assoc_dest = File.new_for_path(associated_row.filepath);
+                LibraryMonitor.blacklist_file(assoc_dest, "LazyCopyJob.download");
+                request.associated_contents = read_contents(associated.source, cancellable);
+                request.associated_attributes_of = associated.source;
+            }
+        } catch (Error err) {
+            request.contents = null;
+            request.associated_contents = null;
+            foreach (File? claimed in new File?[] { dest, assoc_dest }) {
+                if (claimed != null) {
+                    try {
+                        claimed.delete(null);
+                    } catch (Error delete_err) {
+                        warning("benchmark: unable to delete %s: %s", claimed.get_path(), delete_err.message);
+                    }
+                    LibraryMonitor.unblacklist_file(claimed);
+                }
+            }
+
+            throw err;
+        }
+
+        request.file = dest;
+        request.associated = assoc_dest;
+
+        return true;
+    }
+
+    private static Bytes read_contents(File file, Cancellable? cancellable) throws Error {
+        uint8[] data;
+        file.load_contents(cancellable, out data, null);
+
+        return new Bytes.take((owned) data);
+    }
 }
 
 // Pairs the jobs the way the import page pairs the files of a camera: a RAW file and a JPEG of the same name in
