@@ -154,6 +154,63 @@ public class TieredList<G> : Gee.AbstractList<G> {
         return item;
     }
 
+    // Moves length slots of a leaf of size slots from logical position from to logical position
+    // to (the two may overlap), with a memory move for each part that does not wrap around
+    private static void move_slots(void **slots, int size, int offset, int from, int to, int length) {
+        if (length <= 0 || from == to)
+            return;
+        
+        int mask = size - 1;
+        if (to < from) {
+            int done = 0;
+            while (done < length) {
+                int source = (from + done + offset) & mask;
+                int target = (to + done + offset) & mask;
+                int run = int.min(length - done, int.min(size - source, size - target));
+                Memory.move(&slots[target], &slots[source], (size_t) run * sizeof(void *));
+                done += run;
+            }
+        } else {
+            // from the end, so that what is moved is not overwritten first
+            int left = length;
+            while (left > 0) {
+                int source_end = ((from + left - 1 + offset) & mask) + 1;
+                int target_end = ((to + left - 1 + offset) & mask) + 1;
+                int run = int.min(left, int.min(source_end, target_end));
+                Memory.move(&slots[target_end - run], &slots[source_end - run],
+                    (size_t) run * sizeof(void *));
+                left -= run;
+            }
+        }
+    }
+    
+    // Copies length slots of a leaf from logical position from to an array, and empties them if
+    // asked to; or the other way, from the array into the leaf
+    private static void copy_out(void **slots, int size, int offset, int from, void **to, int length,
+        bool empty) {
+        int mask = size - 1;
+        int done = 0;
+        while (done < length) {
+            int source = (from + done + offset) & mask;
+            int run = int.min(length - done, size - source);
+            Memory.copy(&to[done], &slots[source], (size_t) run * sizeof(void *));
+            if (empty)
+                Memory.set(&slots[source], 0, (size_t) run * sizeof(void *));
+            done += run;
+        }
+    }
+    
+    private static void copy_in(void **slots, int size, int offset, int to, void **from, int length) {
+        int mask = size - 1;
+        int done = 0;
+        while (done < length) {
+            int target = (to + done + offset) & mask;
+            int run = int.min(length - done, size - target);
+            Memory.copy(&slots[target], &from[done], (size_t) run * sizeof(void *));
+            done += run;
+        }
+    }
+    
     private unowned Node<G> child_of(Node<G> node, int height, int index) {
         if (node.children[index] == null) {
             Node<G> child = new Node<G>();
@@ -243,8 +300,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
             int mask = (1 << leaf_bits) - 1;
             int offset = node.offset;
             void *outgoing = slots[(first + length - 1 + offset) & mask];
-            for (int ctr = length - 1; ctr >= 1; ctr--)
-                slots[(first + ctr + offset) & mask] = slots[(first + ctr - 1 + offset) & mask];
+            move_slots(slots, mask + 1, offset, first, first + 1, length - 1);
             slots[(first + offset) & mask] = incoming;
 
             return outgoing;
@@ -292,8 +348,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
             int mask = (1 << leaf_bits) - 1;
             int offset = node.offset;
             void *outgoing = slots[(first + offset) & mask];
-            for (int ctr = 0; ctr < length - 1; ctr++)
-                slots[(first + ctr + offset) & mask] = slots[(first + ctr + 1 + offset) & mask];
+            move_slots(slots, mask + 1, offset, first + 1, first, length - 1);
             slots[(first + length - 1 + offset) & mask] = incoming;
 
             return outgoing;
@@ -725,12 +780,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         if (height == 0) {
             ensure_storage(node, 0);
             void **slots = raw(node.items);
-            int mask = (1 << leaf_bits) - 1;
-            for (int pos = lo; pos < hi; pos++) {
-                int slot = (pos + node.offset) & mask;
-                to[to_start + pos - lo] = slots[slot];
-                slots[slot] = null;
-            }
+            copy_out(slots, 1 << leaf_bits, node.offset, lo, &to[to_start], hi - lo, true);
             
             return;
         }
@@ -756,9 +806,7 @@ public class TieredList<G> : Gee.AbstractList<G> {
         if (height == 0) {
             ensure_storage(node, 0);
             void **slots = raw(node.items);
-            int mask = (1 << leaf_bits) - 1;
-            for (int pos = lo; pos < hi; pos++)
-                slots[(pos + node.offset) & mask] = from[from_start + pos - lo];
+            copy_in(slots, 1 << leaf_bits, node.offset, lo, &from[from_start], hi - lo);
             
             return;
         }
