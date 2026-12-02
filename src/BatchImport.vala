@@ -593,7 +593,9 @@ public class BatchImport : Object {
                 ordered_prepare_count++;
 #endif
             } else {
-                items.add(new ImportItem(request.file.get_path(), request));
+                ImportItem item = new ImportItem(request.file.get_path(), request);
+                item.associated_path = (request.associated != null) ? request.associated.get_path() : null;
+                items.add(item);
             }
         }
         

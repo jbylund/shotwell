@@ -35,8 +35,8 @@ public class ImportRequest : Object {
     
     // Makes the file of the job, if it does not have it yet, and its associated file: called by the pipeline on
     // the thread that orders the files, for one file at a time, in the order of the files (a camera cannot
-    // give two at once). Returns the path of the file.
-    public string prepare(Cancellable cancellable) throws Error {
+    // give two at once). Returns the path of the file, and gives the item the path of the associated file.
+    public string prepare(ImportItem item, Cancellable cancellable) throws Error {
         if (file == null && !job.prepare(out file, out copy_to_library, cancellable))
             throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
 
@@ -58,6 +58,7 @@ public class ImportRequest : Object {
         }
         
         is_video = VideoReader.is_supported_video_file(file);
+        item.associated_path = (associated != null) ? associated.get_path() : null;
         
         return file.get_path();
     }
@@ -117,6 +118,12 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         return (value == null || value.length == 0) ? 0 : int.parse(value);
     }
     
+    // The JPEG of a pair whose RAW file the library has is not read: the RAW file is a duplicate, and nothing is
+    // made of either
+    public override bool wants_associated(FileFacts facts) {
+        return !index.in_library(facts.hashes.xxh3);
+    }
+    
     public override ImportAnalysis analyze(FileFacts facts) throws Error {
         ImportRequest request = (ImportRequest) facts.source_data;
         ImportAnalysis analysis = new ImportAnalysis();
@@ -164,16 +171,9 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         if (request.is_video)
             return analysis;
         
-        // the JPEG that the camera made with a RAW file is read once, here
-        FileFacts? camera_jpeg = null;
-        if (request.associated != null && format == PhotoFileFormat.RAW) {
-            try {
-                camera_jpeg = BufferedFileReader.read(facts.sequence, request.associated.get_path(), false);
-            } catch (Error err) {
-                // it is copied from the disk, and associated, as it always was
-                debug("Not reading the camera JPEG %s: %s", request.associated.get_path(), err.message);
-            }
-        }
+        // the JPEG that the camera made with a RAW file, read with it; if it could not be read it is copied from
+        // the disk, and associated, as it always was
+        FileFacts? camera_jpeg = (format == PhotoFileFormat.RAW) ? facts.associated : null;
         
         PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id, camera_jpeg,
             default_raw_developer != RawDeveloper.SHOTWELL);
@@ -241,11 +241,18 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
     }
     
     private void write_video(FileFacts facts, ImportRequest request, ImportAnalysis analysis) throws Error {
+        // the copy is made from the bytes that were read, in the folder that the metadata of the video gives, as
+        // LibraryFiles.duplicate() chooses it; GStreamer then reads what it needs of the copy (the preview frame,
+        // the duration) and the metadata again
         File final_file = request.file;
         if (request.is_copied()) {
-            final_file = LibraryFiles.duplicate(request.file, null, true);
-            if (final_file == null)
-                throw new FileError.FAILED("Unable to copy %s".printf(request.file.get_path()));
+            VideoMetadata? metadata = null;
+            try {
+                metadata = new VideoReader(request.file).read_metadata();
+            } catch (Error err) {
+                // the folder is chosen by the modification time of the file, as duplicate() does
+            }
+            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true);
         }
         
         analysis.final_file = final_file;

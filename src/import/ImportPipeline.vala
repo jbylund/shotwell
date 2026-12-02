@@ -3,8 +3,9 @@
  */
 
 // Makes a file that does not exist yet, on the thread that gives the files their order (a camera gives its
-// files one at a time, in order): returns its path, or throws. See ImportItem.lazy().
-public delegate string ImportPrepareFunc(Cancellable cancellable) throws Error;
+// files one at a time, in order): returns its path, or throws. It may set what else the item has (its
+// associated_path). See ImportItem.lazy().
+public delegate string ImportPrepareFunc(ImportItem item, Cancellable cancellable) throws Error;
 
 // One file of an import, as the source of the import gives it.
 public class ImportItem {
@@ -13,6 +14,9 @@ public class ImportItem {
     public ImportPrepareFunc? prepare = null;
     // the place of the file in the enumeration; the pipeline sets it, and the outcomes come back in this order
     public int64 sequence = -1;
+    // a file that goes with it and is read with it (the JPEG of a RAW+JPEG pair): FileFacts.associated
+    public string? associated_path = null;
+
     // whatever the source wants to get back with the outcome (the job a file came from, for one)
     public Object? source_data;
     
@@ -60,6 +64,12 @@ public abstract class ImportStages<A> : Object {
     // Makes everything that is known from the file: a pure function of the facts. Throws for a file that
     // cannot be imported.
     public abstract A analyze(FileFacts facts) throws Error;
+    
+    // Whether the file that goes with this one (ImportItem.associated_path) is to be read too: asked by a reader
+    // when it has read and hashed the file. Called from the reader threads.
+    public virtual bool wants_associated(FileFacts facts) {
+        return true;
+    }
     
     // Writes what the import writes for the file, with its bytes still in memory (the copy into the
     // library, the thumbnails, the developed image of a RAW file).
@@ -273,7 +283,7 @@ public class ImportPipeline<A> : Object {
                 if (item.prepare != null) {
                     try {
                         cancellable.set_error_if_cancelled();
-                        item.path = item.prepare(cancellable);
+                        item.path = item.prepare(item, cancellable);
                     } catch (Error err) {
                         results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
                         
@@ -302,7 +312,18 @@ public class ImportPipeline<A> : Object {
                 
                 FileFacts facts;
                 try {
-                    facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable);
+                    int64 extra = (item.associated_path != null)
+                        ? BufferedFileReader.size_of(item.associated_path) : 0;
+                    facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable, extra);
+                    if (item.associated_path != null && stages.wants_associated(facts)) {
+                        try {
+                            BufferedFileReader.read_associated(facts, item.associated_path, cancellable);
+                        } catch (Error err) {
+                            facts.release();
+                            
+                            throw err;
+                        }
+                    }
                 } catch (Error err) {
                     results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
                     
