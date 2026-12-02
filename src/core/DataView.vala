@@ -7,6 +7,11 @@ public class DataView : DataObject {
     private bool selected = false;
     private bool visible = true;
     
+    // The frozen ViewCollection round (ViewCollection.next_frozen_round) in which this view has
+    // been queued as altered or as geometry altered; 0 when never.
+    private int64 view_altered_round = 0;
+    private int64 geometry_altered_round = 0;
+    
     // Indicates that the selection state has changed.
     public virtual signal void state_changed(bool selected) {
     }
@@ -77,6 +82,26 @@ public class DataView : DataObject {
     
     public bool is_visible() {
         return visible;
+    }
+    
+    // These methods are only called by ViewCollection. They return true the first time a view is
+    // queued in a round, so that a round holds a view once without a set.
+    public bool internal_queue_view_altered(int64 round) {
+        if (view_altered_round == round)
+            return false;
+        
+        view_altered_round = round;
+        
+        return true;
+    }
+    
+    public bool internal_queue_geometry_altered(int64 round) {
+        if (geometry_altered_round == round)
+            return false;
+        
+        geometry_altered_round = round;
+        
+        return true;
     }
     
     // This method is only called by ViewCollection.
