@@ -1181,6 +1181,35 @@ public class TieredList<G> : Gee.AbstractList<G> {
             pointers[ctr] = acquire(items[ctr]);
         }
         
+        insert_many_raw(positions, pointers);
+    }
+    
+    // Inserts items, a batch sorted by cmp, into the list, which is sorted by cmp too: each item
+    // after the items of the list equal to it, and the items of the batch in the order given.
+    // Each is placed by upper_bound() from the place of the one before, with the search path kept
+    // for the whole batch, and all go in as insert_many() puts them, without a list of the items.
+    public void insert_sorted(G[] items, TieredListCompare cmp) {
+        int total = items.length;
+        if (total == 0)
+            return;
+        
+        int[] positions = new int[total];
+        void *[] pointers = new void *[total];
+        finger_valid = false;
+        // all of them after the last: nothing to search
+        int low = (count == 0 || cmp(probe(count - 1), (void *) items[0]) <= 0) ? count : 0;
+        for (int ctr = 0; ctr < total; ctr++) {
+            low = gallop_upper_bound((void *) items[ctr], cmp, low);
+            positions[ctr] = low;
+            pointers[ctr] = acquire(items[ctr]);
+        }
+        
+        insert_many_raw(positions, pointers);
+    }
+    
+    // insert_many() of owned pointers
+    private void insert_many_raw(int[] positions, void *[] pointers) {
+        int total = pointers.length;
         if (top == 0 && count + total > capacity)
             grow_for(count + total);
         if (top == 0) {

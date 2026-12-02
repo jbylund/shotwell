@@ -786,6 +786,61 @@ void test_upper_bound() {
     }
 }
 
+// A sorted batch into a sorted list in one go, against an insert of each in the mirror; and the
+// references it takes
+void test_insert_sorted() {
+    int before = Item.live;
+    TieredList<Item>[] lists = sorted_lists();
+    for (int which = 0; which < lists.length; which++) {
+        TieredList<Item> list = lists[which];
+        Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+        Rand rand = new Rand.with_seed(800 + which);
+        for (int round = 0; round < 150; round++) {
+            // sometimes all after the list, sometimes all before it, mostly anywhere
+            int kind = rand.int_range(0, 6);
+            int lowest = (kind == 0) ? 400 : -50;
+            int highest = (kind == 1) ? -1 : (kind == 0 ? 450 : 403);
+            int total = rand.int_range(0, round < 100 ? 40 : 4);
+            int[] keys = new int[total];
+            for (int ctr = 0; ctr < total; ctr++)
+                keys[ctr] = rand.int_range(0, 3) == 0 && ctr > 0 ? keys[ctr - 1] : rand.int_range(lowest, highest + 1);
+            for (int i = 1; i < total; i++) {
+                int key = keys[i];
+                int j = i - 1;
+                while (j >= 0 && keys[j] > key) {
+                    keys[j + 1] = keys[j];
+                    j--;
+                }
+                keys[j + 1] = key;
+            }
+            Item[] batch = new Item[total];
+            for (int ctr = 0; ctr < total; ctr++)
+                batch[ctr] = keyed(keys[ctr]);
+            
+            list.insert_sorted(batch, key_cmp);
+            // each after the equal ones, the list's and the batch's before it
+            for (int ctr = 0; ctr < total; ctr++)
+                mirror.insert(expected_upper_bound(mirror, keys[ctr], 0), batch[ctr]);
+            check_same(list, mirror, "insert_sorted");
+            // the list's, the mirror's and the batch's
+            for (int ctr = 0; ctr < total; ctr++)
+                assert(batch[ctr].ref_count == 3);
+            
+            // and some out, so that it does not only grow
+            if (mirror.size > 300) {
+                int[] gone = new int[mirror.size / 3];
+                for (int ctr = 0; ctr < gone.length; ctr++)
+                    gone[ctr] = ctr * 3 + rand.int_range(0, 3);
+                list.remove_indexes(gone);
+                for (int ctr = gone.length - 1; ctr >= 0; ctr--)
+                    mirror.remove_at(gone[ctr]);
+            }
+        }
+    }
+    lists = null;
+    assert(Item.live == before);
+}
+
 void bench() {
     Rand rand = new Rand.with_seed(7);
     print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
@@ -996,6 +1051,7 @@ void main(string[] args) {
     Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);
     Test.add_func("/tiered-list/layouts", test_layouts);
     Test.add_func("/tiered-list/upper-bound", test_upper_bound);
+    Test.add_func("/tiered-list/insert-sorted", test_insert_sorted);
     if (Environment.get_variable("TIERED_LIST_BENCH") != null) {
         Test.add_func("/tiered-list/bench", bench);
         Test.add_func("/tiered-list/bench-batch", bench_batch);
