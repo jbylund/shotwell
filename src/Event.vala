@@ -206,7 +206,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         
         view = new ViewCollection("ViewCollection for Event %s".printf(event_id.id.to_string()));
         view.set_comparator(view_comparator, view_comparator_predicate);
-        view.add_many(event_thumbs);
+        view.add_many(sorted_by_exposure_seconds(event_thumbs));
         
         // need to do this manually here because only want to monitor ViewCollection contents after
         // initial batch has been added, but need to keep EventSourceCollection apprised
@@ -317,7 +317,70 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
 
         return nullsafe_date_time_comperator(time_a, time_b);
     }
-    
+
+    // The views ordered by the whole seconds of the exposure time (no time first), views that have
+    // the same seconds in the order they come in. Of two views, the one that view_comparator puts
+    // first has a key that is not greater, and views that it finds equal have the same key, so the
+    // stable sort of the view collection orders these views as it orders the views given, and for
+    // views that come sorted it only compares each with the one before it.
+    private static Gee.List<ThumbnailView> sorted_by_exposure_seconds(Gee.ArrayList<ThumbnailView> views) {
+        int count = views.size;
+        if (count < 2)
+            return views;
+
+        int64[] keys = new int64[count];
+        bool sorted = true;
+        for (int ctr = 0; ctr < count; ctr++) {
+            keys[ctr] = ((MediaSource) views[ctr].get_source()).get_exposure_time_unix();
+            if (ctr > 0 && keys[ctr] < keys[ctr - 1])
+                sorted = false;
+        }
+
+        if (sorted)
+            return views;
+
+        int[] order = new int[count];
+        for (int ctr = 0; ctr < count; ctr++)
+            order[ctr] = ctr;
+        merge_sort_by_key(order, new int[count], keys, 0, count);
+
+        Gee.ArrayList<ThumbnailView> result = new Gee.ArrayList<ThumbnailView>();
+        for (int ctr = 0; ctr < count; ctr++)
+            result.add(views[order[ctr]]);
+
+        return result;
+    }
+
+    // Sorts order[start, end) by keys[order[i]], keeping the order of indices that have the same key.
+    private static void merge_sort_by_key(int[] order, int[] scratch, int64[] keys, int start,
+        int end) {
+        if (end - start < 2)
+            return;
+
+        int middle = start + (end - start) / 2;
+        merge_sort_by_key(order, scratch, keys, start, middle);
+        merge_sort_by_key(order, scratch, keys, middle, end);
+        if (keys[order[middle - 1]] <= keys[order[middle]])
+            return;
+
+        int left = start;
+        int right = middle;
+        int out_index = start;
+        while (left < middle && right < end) {
+            if (keys[order[left]] <= keys[order[right]])
+                scratch[out_index++] = order[left++];
+            else
+                scratch[out_index++] = order[right++];
+        }
+        while (left < middle)
+            scratch[out_index++] = order[left++];
+        while (right < end)
+            scratch[out_index++] = order[right++];
+
+        for (int ctr = start; ctr < end; ctr++)
+            order[ctr] = scratch[ctr];
+    }
+
     private static bool view_comparator_predicate(DataObject object, Alteration alteration) {
         return alteration.has_detail("metadata", "exposure-time");
     }
