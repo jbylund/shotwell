@@ -292,6 +292,8 @@ private void add_lazy_jobs(Gee.List<BatchImportJob> jobs, File dir) {
     } catch (Error err) {
         warning("benchmark: %s: %s", dir.get_path(), err.message);
     }
+}
+
 // What the application has built when the library is ready, as a few numbers and hashes, so that a
 // change that makes start-up faster can be shown to build the same thing: the counts of the
 // collections, the rows of the sidebar (depth and name of each, in the order of the tree), and the
@@ -330,7 +332,7 @@ private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, o
             (exposure != null) ? exposure.to_unix() : int64.MIN, photo.get_event_id().id,
             photo.get_import_id().id, (int) photo.get_rating(), photo.get_flags(),
             (int) photo.get_orientation(), dim.width, dim.height,
-            (int) photo.get_master_file_format(), photo.get_master_md5(), photo.get_title() ?? "(null)",
+            (int) photo.get_master_file_format(), photo.get_master_hashes().xxh3 ?? "(null)", photo.get_title() ?? "(null)",
             photo.get_comment() ?? "(null)", photo.get_indexable_keywords() ?? "(null)",
             photo.get_basename(), photo.is_trashed() ? 1 : 0, photo.is_offline() ? 1 : 0,
             gps.has_gps, gps.latitude, gps.longitude, photo.get_editable_file() != null ? "e" : "-",
