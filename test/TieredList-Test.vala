@@ -574,6 +574,142 @@ void test_other_types() {
         assert(strings.get(ctr) == string_mirror[ctr]);
 }
 
+// The layouts a list can take: one leaf while it is small, then a tree whose leaves are as wide as
+// the nodes or of a width of their own.  Small widths, so that every change of layout happens
+// with a few hundred items.
+const int[] LAYOUTS = {
+    // flat_bits, leaf_bits, start_bits
+    3, 0, 1,
+    4, 2, 1,
+    2, 3, 1,
+    0, 1, 1,
+    0, 3, 2,
+    6, 0, 2,
+    5, 1, 3
+};
+
+TieredList<Item> new_layout(int layout) {
+    return new TieredList<Item>.with_layout(LAYOUTS[layout * 3], LAYOUTS[layout * 3 + 1],
+        LAYOUTS[layout * 3 + 2]);
+}
+
+int[] sorted_positions(Rand rand, int total, int upper) {
+    int[] positions = new int[total];
+    for (int ctr = 0; ctr < total; ctr++) {
+        positions[ctr] = rand.int_range(0, 4) == 0 && ctr > 0 ? positions[ctr - 1]
+            : rand.int_range(0, upper + 1);
+    }
+    for (int ctr = 1; ctr < total; ctr++) {
+        int moving = positions[ctr];
+        int pos = ctr;
+        while (pos > 0 && positions[pos - 1] > moving) {
+            positions[pos] = positions[pos - 1];
+            pos--;
+        }
+        positions[pos] = moving;
+    }
+    
+    return positions;
+}
+
+// Every operation, in every layout, against Gee.ArrayList, while the list grows through its
+// layouts and shrinks again
+void test_layouts() {
+    int before = Item.live;
+    for (int layout = 0; layout < LAYOUTS.length / 3; layout++) {
+        Rand rand = new Rand.with_seed(4000 + layout);
+        TieredList<Item> list = new_layout(layout);
+        Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+        
+        for (int op = 0; op < 6000; op++) {
+            // up to about 1,500 items, then down
+            int target = (op < 4000) ? 1500 : 0;
+            int kind = rand.int_range(0, 100);
+            if (kind < 60) {
+                bool insert = mirror.size == 0 || (mirror.size < target ? rand.int_range(0, 100) < 70
+                    : rand.int_range(0, 100) < 30);
+                if (insert) {
+                    int index = pick(rand, (Where) rand.int_range(0, 6), mirror.size);
+                    Item item = new_item();
+                    list.insert(index, item);
+                    mirror.insert(index, item);
+                } else {
+                    int index = pick(rand, (Where) rand.int_range(0, 6), mirror.size - 1);
+                    Item removed = list.remove_at(index);
+                    if (removed != mirror.remove_at(index))
+                        error("layout %d: remove_at(%d)", layout, index);
+                }
+            } else if (kind < 70) {
+                int total = rand.int_range(1, mirror.size < 8 ? 12 : mirror.size / 4);
+                int[] positions = sorted_positions(rand, total, mirror.size);
+                Gee.ArrayList<Item> added = new Gee.ArrayList<Item>();
+                for (int ctr = 0; ctr < total; ctr++)
+                    added.add(new_item());
+                list.insert_many(positions, added);
+                for (int ctr = total - 1; ctr >= 0; ctr--)
+                    mirror.insert(positions[ctr], added[ctr]);
+                check_same(list, mirror, "layout insert_many");
+            } else if (kind < 80 && mirror.size > 0) {
+                int percent = rand.int_range(1, op < 4000 ? 20 : 60);
+                int[] picked = new int[mirror.size];
+                int picked_count = 0;
+                for (int ctr = 0; ctr < mirror.size; ctr++) {
+                    bool in_run = picked_count > 0 && picked[picked_count - 1] == ctr - 1
+                        && rand.int_range(0, 3) > 0;
+                    if (in_run || rand.int_range(0, 100) < percent)
+                        picked[picked_count++] = ctr;
+                }
+                int[] indexes = picked[0 : picked_count];
+                list.remove_indexes(indexes);
+                for (int ctr = picked_count - 1; ctr >= 0; ctr--)
+                    mirror.remove_at(indexes[ctr]);
+                check_same(list, mirror, "layout remove_indexes");
+            } else if (kind < 88) {
+                int index = pick(rand, (Where) rand.int_range(0, 6), mirror.size);
+                int length = rand.int_range(1, 40);
+                Gee.ArrayList<Item> added = new Gee.ArrayList<Item>();
+                for (int ctr = 0; ctr < length; ctr++)
+                    added.add(new_item());
+                list.insert_all_at(index, added);
+                mirror.insert_all(index, added);
+            } else if (kind < 96 && mirror.size > 0) {
+                int from = pick(rand, (Where) rand.int_range(0, 6), mirror.size - 1);
+                int take = rand.int_range(0, int.min(mirror.size - from, 60) + 1);
+                list.remove_range(from, take);
+                for (int ctr = 0; ctr < take; ctr++)
+                    mirror.remove_at(from);
+            } else if (mirror.size > 0) {
+                Item item = mirror[rand.int_range(0, mirror.size)];
+                if (list.index_of(item) != mirror.index_of(item))
+                    error("layout %d: index_of", layout);
+                int position = 0;
+                foreach (Item seen in list)
+                    assert(seen == mirror[position++]);
+                position = 0;
+                list.foreach((seen) => {
+                    assert(seen == mirror[position++]);
+                    return true;
+                });
+                assert(position == mirror.size);
+            }
+            
+            if (op % 13 == 0)
+                check_same(list, mirror, "layout");
+        }
+        check_same(list, mirror, "layout end");
+        
+        list.clear();
+        mirror.clear();
+        for (int ctr = 0; ctr < 50; ctr++) {
+            Item item = new_item();
+            list.add(item);
+            mirror.add(item);
+        }
+        check_same(list, mirror, "layout after clear");
+    }
+    assert(Item.live == before);
+}
+
 void bench() {
     Rand rand = new Rand.with_seed(7);
     print("\n%10s %-14s %12s %12s\n", "items", "operation", "Gee us/op", "Tiered us/op");
@@ -782,6 +918,7 @@ void main(string[] args) {
     Test.add_func("/tiered-list/runs", test_runs);
     Test.add_func("/tiered-list/scattered", test_scattered);
     Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);
+    Test.add_func("/tiered-list/layouts", test_layouts);
     if (Environment.get_variable("TIERED_LIST_BENCH") != null) {
         Test.add_func("/tiered-list/bench", bench);
         Test.add_func("/tiered-list/bench-batch", bench_batch);
