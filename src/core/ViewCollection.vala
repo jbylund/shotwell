@@ -62,8 +62,13 @@ public class ViewCollection : DataCollection {
     private Gee.Set<ViewFilter> filters = new Gee.HashSet<ViewFilter>();
     private DataSet selected = new DataSet();
     private DataSet visible = null;
-    private Gee.HashSet<DataView> frozen_views_altered = null;
-    private Gee.HashSet<DataView> frozen_geometries_altered = null;
+    // Views altered while frozen, each once (see DataView.internal_queue_view_altered), in the
+    // order they were altered. The round is unique among all collections and all freezes.
+    private static int64 frozen_round_generator = 0;
+    private Gee.ArrayList<DataView> frozen_views_altered = null;
+    private int64 frozen_views_round = 0;
+    private Gee.ArrayList<DataView> frozen_geometries_altered = null;
+    private int64 frozen_geometries_round = 0;
     
     // TODO: source-to-view mapping ... for now, only one view is allowed for each source.
     // This may need to change in the future.
@@ -1255,9 +1260,13 @@ public class ViewCollection : DataCollection {
             notify_item_view_altered(view);
             notify_views_altered((Gee.Collection<DataView>) get_singleton(view));
         } else {
-            if (frozen_views_altered == null)
-                frozen_views_altered = new Gee.HashSet<DataView>();
-            frozen_views_altered.add(view);
+            if (frozen_views_altered == null) {
+                frozen_views_altered = new Gee.ArrayList<DataView>();
+                frozen_views_round = ++frozen_round_generator;
+            }
+            
+            if (view.internal_queue_view_altered(frozen_views_round))
+                frozen_views_altered.add(view);
         }
     }
     
@@ -1267,25 +1276,44 @@ public class ViewCollection : DataCollection {
             notify_item_geometry_altered(view);
             notify_geometries_altered((Gee.Collection<DataView>) get_singleton(view));
         } else {
-            if (frozen_geometries_altered == null)
-                frozen_geometries_altered = new Gee.HashSet<DataView>();
-            frozen_geometries_altered.add(view);
+            if (frozen_geometries_altered == null) {
+                frozen_geometries_altered = new Gee.ArrayList<DataView>();
+                frozen_geometries_round = ++frozen_round_generator;
+            }
+            
+            if (view.internal_queue_geometry_altered(frozen_geometries_round))
+                frozen_geometries_altered.add(view);
         }
+    }
+    
+    // item_view_altered and item_geometry_altered have no class handler that does anything, so
+    // with no handler connected emitting them once for each queued view does nothing.
+    private bool has_handler(string signal_name) {
+        return Signal.has_handler_pending(this, Signal.lookup(signal_name, typeof(ViewCollection)), 0,
+            true);
     }
     
     protected override void notify_thawed() {
         if (frozen_views_altered != null) {
-            foreach (DataView view in frozen_views_altered)
-                notify_item_view_altered(view);
-            notify_views_altered(frozen_views_altered);
+            Gee.ArrayList<DataView> altered = frozen_views_altered;
             frozen_views_altered = null;
+            
+            if (has_handler("item-view-altered")) {
+                foreach (DataView view in altered)
+                    notify_item_view_altered(view);
+            }
+            notify_views_altered(altered);
         }
         
         if (frozen_geometries_altered != null) {
-            foreach (DataView view in frozen_geometries_altered)
-                notify_item_geometry_altered(view);
-            notify_geometries_altered(frozen_geometries_altered);
+            Gee.ArrayList<DataView> altered = frozen_geometries_altered;
             frozen_geometries_altered = null;
+            
+            if (has_handler("item-geometry-altered")) {
+                foreach (DataView view in altered)
+                    notify_item_geometry_altered(view);
+            }
+            notify_geometries_altered(altered);
         }
         
         base.notify_thawed();
