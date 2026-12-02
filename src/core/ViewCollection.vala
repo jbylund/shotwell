@@ -365,6 +365,14 @@ public class ViewCollection : DataCollection {
         filter_altered_items((Gee.Collection<DataView>) base.get_all());
     }
     
+    private static bool is_in_filters(DataView view, ViewFilter[] filter_array) {
+        foreach (ViewFilter f in filter_array) {
+            if (!f.predicate(view))
+                return false;
+        }
+        return true;
+    }
+    
     // Runs predicate on all filters, returns ANDed result.
     private bool is_in_filter(DataView view) {
         foreach (ViewFilter f in filters) {
@@ -388,18 +396,25 @@ public class ViewCollection : DataCollection {
         // to take advantage of add_many()
         DataView created_view = null;
         Gee.ArrayList<DataView> created_views = null;
+        
+        // the monitors of the sources are looked up once, not for each source
+        Gee.ArrayList<MonitorImpl> source_monitors = new Gee.ArrayList<MonitorImpl>();
+        source_monitors.add_all(monitors.get(sources));
+        int monitor_count = source_monitors.size;
+        
         foreach (DataSource source in added) {
-            CreateView factory = null;
-            foreach (MonitorImpl monitor in monitors.get(sources)) {
-                if (monitor.manager.include_in_view(source)) {
-                    factory = monitor.manager.create_view;
+            ViewManager? manager = null;
+            for (int ctr = 0; ctr < monitor_count; ctr++) {
+                ViewManager candidate = source_monitors.get(ctr).manager;
+                if (candidate.include_in_view(source)) {
+                    manager = candidate;
                     
                     break;
                 }
             }
             
-            if (factory != null) {
-                DataView new_view = factory(source);
+            if (manager != null) {
+                DataView new_view = manager.create_view(source);
                 
                 // this bit of code is designed to avoid creating the ArrayList if only one item
                 // is being added to the ViewCollection
@@ -644,11 +659,14 @@ public class ViewCollection : DataCollection {
         Gee.ArrayList<DataView> to_show = null;
         Gee.ArrayList<DataView> to_hide = null;
         
+        // the filters are read once, not for each view
+        ViewFilter[] filter_array = filters.to_array();
+        
 #if MEASURE_VIEW_FILTERING
         filter_timer.start();
 #endif
         foreach (DataView view in views) {
-            if (is_in_filter(view)) {
+            if (is_in_filters(view, filter_array)) {
                 if (!view.is_visible()) {
                     if (to_show == null)
                         to_show = new Gee.ArrayList<DataView>();
