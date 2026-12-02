@@ -419,6 +419,9 @@ void real_main(string[] args) {
 #else
 void main(string[] args) {
 #endif
+    // Before any thread uses a class that has no base class for the first time
+    TypeRegistration.register_types_used_by_threads();
+    
     Shotwell.Widgets.init();
     Application.timezone = new TimeZone.local();
 

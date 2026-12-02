@@ -96,6 +96,7 @@ executable(
         'util/file.vala',
         'util/image.vala',
         'util/ContentHash.vala',
+        'util/TypeRegistration.vala',
         'LegacyHashes.vala',
         'HashBackfill.vala',
         'util/misc.vala',
