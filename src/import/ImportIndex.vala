@@ -24,6 +24,11 @@ public class ImportIndex {
         library = library_hashes;
     }
     
+    // True if the library has the contents (in any state)
+    public bool in_library(string? xxh3) {
+        return xxh3 != null && library.contains(xxh3);
+    }
+    
     // True if the contents are in the library, or if a file with a smaller sequence has them in this import.
     // The file with the smallest sequence is the one that is not a duplicate, whichever is looked at first.
     public bool is_duplicate(string? xxh3, int64 sequence) {

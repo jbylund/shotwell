@@ -1,11 +1,18 @@
 #!/bin/bash
 # In the container: run-camera2.sh BUILD OUTPREFIX
 # The camera card is mounted at /camera. Writes OUTPREFIX.report.json, .dump, .stderr.log and
-# prints "exit N after S s". SHOTWELL_BENCH_* variables from the environment reach the app.
+# prints "exit N after S s". SHOTWELL_BENCH_* variables from the environment reach the app. KEEP_DIR=DIR makes
+# the run in DIR and keeps its home and data folders there (the library, for build-aux/bench/equiv.py).
 set -uo pipefail
 build="$1"; out="$2"
-run_dir="$(mktemp -d /tmp/camrun.XXXXXX)"
-trap 'kill ${weston_pid:-0} 2>/dev/null; rm -rf "$run_dir"' EXIT
+if [ -n "${KEEP_DIR:-}" ]; then
+    # the run is made in KEEP_DIR, so that the paths in its database are the paths of the kept library
+    run_dir="$KEEP_DIR"; rm -rf "$run_dir"; mkdir -p "$run_dir"
+    trap 'kill ${weston_pid:-0} 2>/dev/null; rm -rf "$run_dir/runtime"' EXIT
+else
+    run_dir="$(mktemp -d /tmp/camrun.XXXXXX)"
+    trap 'kill ${weston_pid:-0} 2>/dev/null; rm -rf "$run_dir"' EXIT
+fi
 export HOME="$run_dir/home" XDG_CONFIG_HOME="$run_dir/home/.config" XDG_CACHE_HOME="$run_dir/home/.cache" XDG_DATA_HOME="$run_dir/home/.local/share" XDG_RUNTIME_DIR="$run_dir/runtime"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"; chmod 0700 "$XDG_RUNTIME_DIR"
 export GSETTINGS_BACKEND=memory GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1

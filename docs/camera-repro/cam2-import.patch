@@ -1,0 +1,61 @@
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -203,7 +203,7 @@
+             sb.append_printf(" preview=%dx%d ch=%d pixmd5=%s", p.get_width(), p.get_height(),
+                 p.get_n_channels(), Checksum.compute_for_bytes(ChecksumType.MD5, p.read_pixel_bytes()));
+         }
+-        sb.append_printf(" md5=%s", preview_md5 != null ? preview_md5 : "none");
++        sb.append_printf(" hashes=%s", preview_hashes != null ? preview_hashes.to_string() : "none");
+         if (metadata == null) {
+             sb.append(" meta=none");
+         } else {
+@@ -1017,6 +1017,13 @@
+         } catch (Error e) {
+             warning("bench report: %s", e.message);
+         }
++        // BENCH-ONLY: SHOTWELL_BENCH_IMPORT=1 imports every item after the preview pass, and exits when the
++        // import is complete (on_import_complete())
++        if (Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {
++            Idle.add(() => { on_import_all(); return false; });
++
++            return;
++        }
+         Posix._exit(0);   // not exit(): pool threads may still run exiv2 and exit() destroys its static tables
+     }
+ 
+@@ -1608,6 +1615,15 @@
+     }
+ 
+     private void on_import_complete() {
++        // BENCH-ONLY
++        if (Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {
++            Timeout.add(1000, () => {
++                Posix._exit(0);
++
++                return false;
++            });
++        }
++
+         // The camera is intentionally left open after a successful import so the user can
+         // optionally delete the imported files from it (see delete_from_camera_async()).  The
+         // session is released when the DiscoveredCamera is disposed.
+@@ -1615,6 +1631,19 @@
+     }
+     
+     private void import_reporter(ImportManifest manifest) {
++        // BENCH-ONLY: what the import gave
++        string? bench_path = Environment.get_variable("SHOTWELL_BENCH_REPORT");
++        if (bench_path != null && Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {
++            try {
++                FileUtils.set_contents(bench_path + ".import.json",
++                    "{\"success\": %d, \"failed\": %d, \"camera_failed\": %d, \"already_imported\": %d, \"all\": %d}\n".printf(
++                    manifest.success.size, manifest.failed.size, manifest.camera_failed.size,
++                    manifest.already_imported.size, manifest.all.size));
++            } catch (Error e) {
++                warning("bench import report: %s", e.message);
++            }
++        }
++
+         // TODO: Need to keep the ImportPage around until the BatchImport is completed, but the
+         // page controller (i.e. LibraryWindow) needs to know (a) if ImportPage is busy before
+         // removing and (b) if it is, to be notified when it ain't.  Until that's in place, need

@@ -85,7 +85,7 @@ void lazy_files_are_made_in_order_one_at_a_time() throws Error {
     var items = new Gee.ArrayList<ImportItem>();
     for (int i = 0; i < 60; i++) {
         int number = i;
-        items.add(new ImportItem.lazy((cancellable) => {
+        items.add(new ImportItem.lazy((item, cancellable) => {
             int now = AtomicInt.add(ref at_once, 1) + 1;
             if (now > max_at_once)
                 max_at_once = now;
@@ -221,6 +221,126 @@ void an_empty_import_ends() throws Error {
     assert(outcomes.size == 0);
 }
 
+// A first file that takes long to read, and many small ones after it: the readers finish them out of order. The
+// small files must not fill the room of the outcomes so that the first one cannot get to a worker.
+void a_slow_first_file_does_not_stop_the_others() throws Error {
+    var items = new Gee.ArrayList<ImportItem>();
+    string big = Path.build_filename(temp_dir, "ok-big");
+    FileUtils.set_data(big, new uint8[96 * 1024 * 1024]);
+    items.add(new ImportItem(big));
+    items.add_all(make_files(400, 0, 0));
+
+    var outcomes = run(items, new FakeStages(), 3, 1, 1024 * 1024 * 1024);
+    assert(outcomes.size == 401);
+    for (int i = 0; i < 401; i++)
+        assert(outcomes[i].item == items[i] && outcomes[i].is_success());
+    FileUtils.remove(big);
+}
+
+// the stages see the associated file of a file in its facts, unless they do not want it
+class PairStages : FakeStages {
+    public bool want = true;
+    public int with_associated = 0;
+    
+    public override bool wants_associated(FileFacts facts) {
+        return want;
+    }
+    
+    public override string analyze(FileFacts facts) throws Error {
+        if (facts.associated != null) {
+            assert(facts.associated.contents != null && facts.associated.size == 7);
+            AtomicInt.add(ref with_associated, 1);
+        }
+        
+        return base.analyze(facts);
+    }
+}
+
+void an_associated_file_is_read_with_its_file() throws Error {
+    var items = make_files(50, 0, 0);
+    for (int i = 0; i < items.size; i += 2) {
+        string path = items[i].path + ".jpg";
+        FileUtils.set_data(path, "a JPEG?".data);
+        items[i].associated_path = path;
+    }
+    // one that is not there: the file is read without it
+    items[48].associated_path = Path.build_filename(temp_dir, "missing.jpg");
+    
+    PairStages stages = new PairStages();
+    var outcomes = run(items, stages, 3, 2, 1 << 20);
+    assert(outcomes.size == 50);
+    foreach (var outcome in outcomes)
+        assert(outcome.is_success());
+    assert(stages.with_associated == 24);
+    
+    PairStages refusing = new PairStages();
+    refusing.want = false;
+    run(items, refusing, 3, 2, 1 << 20);
+    assert(refusing.with_associated == 0);
+}
+
+// deliver(): every outcome on the thread of the main context, in the order of the files, and the outcomes that
+// wait for a slow main context are at most the window (and the files the workers hold)
+Gee.ArrayList<ImportOutcome<string>> run_delivered(Gee.ArrayList<ImportItem> items, FakeStages stages,
+    int readers, int workers, int consumer_delay_us, out int64 most_waiting, out int64 window) {
+    MainContext context = new MainContext();
+    MainLoop loop = new MainLoop(context);
+    ImportPipeline<string> pipeline = new ImportPipeline<string>(stages, readers, workers, 1 << 20);
+    pipeline.start(items);
+    window = pipeline.get_outcome_window();
+
+    unowned Thread<void*> main_thread = Thread.self<void*>();
+    var outcomes = new Gee.ArrayList<ImportOutcome<string>>();
+    int64 most = 0;
+    pipeline.deliver((outcome) => {
+        assert(Thread.self<void*>() == main_thread);
+        int64 waiting = AtomicInt.get(ref stages.analyzed) - outcomes.size;
+        if (waiting > most)
+            most = waiting;
+        outcomes.add(outcome);
+        if (consumer_delay_us > 0)
+            Thread.usleep(consumer_delay_us);
+        if (outcomes.size == items.size)
+            loop.quit();
+    }, context, Priority.DEFAULT, 2000);
+
+    if (items.size > 0)
+        loop.run();
+    // the last call takes the end and joins the threads
+    while (context.pending())
+        context.iteration(false);
+    pipeline.join();
+    assert(pipeline.get_bytes_held() == 0);
+    most_waiting = most;
+
+    return outcomes;
+}
+
+void delivers_on_the_main_context_in_order() throws Error {
+    var items = make_files(300, 9, 0);
+    int64 most_waiting, window;
+    var outcomes = run_delivered(items, new FakeStages(), 3, 5, 0, out most_waiting, out window);
+
+    assert(outcomes.size == 300);
+    for (int i = 0; i < 300; i++) {
+        assert(outcomes[i].item == items[i]);
+        assert(outcomes[i].is_success() == !Path.get_basename(items[i].path).has_prefix("bad"));
+    }
+}
+
+void a_slow_main_context_holds_at_most_the_window() throws Error {
+    var items = make_files(400, 0, 0);
+    int64 most_waiting, window;
+    int workers = 4;
+    var outcomes = run_delivered(items, new FakeStages(), 2, workers, 300, out most_waiting, out window);
+
+    assert(outcomes.size == 400);
+    // analyzed and not yet given: at most the files that are out, and the one being given has made room for one
+    if (most_waiting > window + 1 || most_waiting < window / 2)
+        error("%s outcomes waited, with a window of %s and %d workers", most_waiting.to_string(),
+            window.to_string(), workers);
+}
+
 void main(string[] args) {
     Test.init(ref args);
     try {
@@ -237,6 +357,10 @@ void main(string[] args) {
     Test.add_func("/import-pipeline/budget", () => { try { keeps_to_the_budget(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/cancel", () => { try { cancelling_leaves_an_outcome_for_every_file_and_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/empty", () => { try { an_empty_import_ends(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/slow-first-file", () => { try { a_slow_first_file_does_not_stop_the_others(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/associated", () => { try { an_associated_file_is_read_with_its_file(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/deliver", () => { try { delivers_on_the_main_context_in_order(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/deliver-window", () => { try { a_slow_main_context_holds_at_most_the_window(); } catch (Error err) { error("%s", err.message); } });
     int result = Test.run();
 
     try {

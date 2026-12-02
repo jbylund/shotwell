@@ -1267,6 +1267,13 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     public abstract class ReimportMasterState {
     }
     
+    // The classes of a re-import that have no base class, which the threads of the library monitor use first
+    // (TypeRegistration registers them on the main thread)
+    public static Type[] get_reimport_types() {
+        return { typeof(ReimportMasterState), typeof(ReimportEditableState), typeof(ReimportRawDevelopmentState),
+            typeof(ReimportRawDevelopmentStateImpl.DevToReimport) };
+    }
+    
     private class ReimportMasterStateImpl : ReimportMasterState {
         public PhotoRow row = new PhotoRow();
         public PhotoMetadata? metadata;

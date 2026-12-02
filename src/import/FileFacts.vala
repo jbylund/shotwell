@@ -24,6 +24,8 @@ public class FileFacts {
     public BudgetHold? hold;
     // what the source of the file gave with it (ImportItem.source_data); the stages know what it is
     public Object? source_data = null;
+    // the file that goes with it, read with it (the JPEG of a RAW+JPEG pair); its bytes are in `hold` too
+    public FileFacts? associated = null;
     
     public FileFacts(int64 sequence, string path, int64 size, int64 mtime, ContentHashes hashes,
         Bytes contents, BudgetHold? hold = null) {
@@ -39,6 +41,8 @@ public class FileFacts {
     // Lets go of the bytes and gives back what they hold in the budget. Safe to call more than once.
     public void release() {
         contents = null;
+        if (associated != null)
+            associated.release();
         if (hold != null)
             hold.release();
     }

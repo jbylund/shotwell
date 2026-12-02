@@ -107,7 +107,12 @@ public class ImportList {
             if (file_or_dir != null && skip != null && skip.contains(file_or_dir))
                 return;
             
-            requests.add(new ImportRequest(job, null, null, null, true));
+            // a file that is there is given as it is; any other job makes its file when its turn comes
+            File? file = null;
+            bool copy_to_library = true;
+            if (job is FileImportJob)
+                job.prepare(out file, out copy_to_library);
+            requests.add(new ImportRequest(job, file, null, null, copy_to_library));
         }
     }
     

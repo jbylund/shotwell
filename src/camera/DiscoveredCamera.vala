@@ -149,6 +149,81 @@ internal class CameraImportJob : BatchImportJob {
         return true;
     }
 
+    public override uint64 get_download_size() {
+        return filesize + ((associated != null) ? associated.filesize : 0);
+    }
+    
+    // As prepare(), but the files are downloaded into memory, and the import writes them into the files that are
+    // claimed for them here
+    public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
+        File? dest_file = null;
+        try {
+            bool collision;
+            dest_file = LibraryFiles.generate_unique_file(filename, metadata, exposure_time, out collision);
+        } catch (Error err) {
+            warning("Unable to generate local file for %s: %s", import_file.get_filename(), err.message);
+        }
+        
+        if (dest_file == null)
+            throw new FileError.FAILED("Unable to generate local file for %s".printf(import_file.get_filename()));
+        
+        // the claimed files are blacklisted until the import has written them, or the LibraryMonitor would
+        // think they are to be auto-imported
+        LibraryMonitor.blacklist_file(dest_file, "CameraImportJob.download");
+        File? assoc_dest = null;
+        try {
+            request.contents = load_image(fulldir, filename, cancellable);
+            
+            if (associated != null) {
+                associated_file = RawDeveloper.CAMERA.create_backing_row_for_development(dest_file.get_path(),
+                    associated.get_basename());
+                assoc_dest = File.new_for_path(associated_file.filepath);
+                LibraryMonitor.blacklist_file(assoc_dest, "CameraImportJob.download");
+                request.associated_contents = load_image(associated.fulldir, associated.filename, cancellable);
+            }
+        } catch (Error err) {
+            request.contents = null;
+            request.associated_contents = null;
+            foreach (File? claimed in new File?[] { dest_file, assoc_dest }) {
+                if (claimed != null) {
+                    try_delete_file(claimed);
+                    LibraryMonitor.unblacklist_file(claimed);
+                }
+            }
+            
+            throw err;
+        }
+        
+        request.file = dest_file;
+        request.associated = assoc_dest;
+        
+        return true;
+    }
+    
+    // Downloads folder/filename off the camera into memory. When cancellable is cancelled, gphoto2 aborts the
+    // transfer through the context's cancel func and this throws IOError.CANCELLED.
+    private Bytes load_image(string folder, string filename, Cancellable? cancellable) throws Error {
+        if (cancellable != null)
+            context.set_cancel_func((ctx) => cancellable.is_cancelled() ? GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK);
+        else
+            context.set_cancel_func(null);
+        
+        Bytes? contents = null;
+        try {
+            contents = GPhoto.load_file_into_buffer(context, camera, folder, filename, GPhoto.CameraFileType.NORMAL);
+        } finally {
+            // a stale Cancellable must not be referenced by later, unrelated transfers
+            context.set_cancel_func(null);
+        }
+        
+        if (cancellable != null && cancellable.is_cancelled())
+            throw new IOError.CANCELLED("Camera download cancelled by user");
+        if (contents == null)
+            throw new GPhotoError.LIBRARY("No contents for %s/%s", folder, filename);
+        
+        return contents;
+    }
+    
     private static void try_delete_file(File file) {
         try {
             file.delete(null);

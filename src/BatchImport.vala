@@ -10,24 +10,25 @@
 public class BatchImport : Object {
     private const int WORK_SNIFFER_THROBBER_MSEC = 125;
     
-    // The bytes of files that the pipeline holds in memory at most (SHOTWELL_HASH_AHEAD_MB changes it)
-    private const int64 DEFAULT_HASH_AHEAD_MB = 2048;
+    // The pipeline of an import: its threads and the bytes of files it holds in memory at most. A cold NVMe disk
+    // gives 6 GB/s to 4 read threads and 3.5 to one (commit 059fd057). The workers wait for the disk when they
+    // copy, so there are 1.5 for each processor: 36 against 17 gave 575 to 615 JPEG files/s and 5% more for RAW
+    // files (commit e4ad3e9c). The budget of 2 GB (about 80 RAW files of 25 MB ahead of the workers) was not
+    // measured against other values.
+    private const int READ_THREADS = 4;
+    private const int64 BUDGET_MB = 2048;
     
-    private static int64 get_hash_ahead_bytes() {
-        string? value = Environment.get_variable("SHOTWELL_HASH_AHEAD_MB");
-        int64 mb = (value == null || value == "") ? DEFAULT_HASH_AHEAD_MB : int64.parse(value);
-        
-        return ((mb > 0) ? mb : DEFAULT_HASH_AHEAD_MB) * 1024 * 1024;
+    private static int get_work_threads() {
+        return int.max(1, (int) get_num_processors() * 3 / 2);
     }
     
     private const int READY_SOURCES_COUNT_OVERFLOW = 10;
     
-    // the outcomes of the pipeline that wait for the main loop, and the time it takes for them at a time
-    private const int MAX_PENDING_OUTCOMES = 256;
-    private const int OUTCOME_TICK_BUDGET_MSEC = 10;
+    // the time the main loop gives the import at a time: for the outcomes of the pipeline, and for the photos that
+    // are handed over to the observers of the import
+    private const int MAIN_LOOP_TICK_BUDGET_MSEC = 10;
     
     private const int DISPLAY_QUEUE_TIMER_MSEC = 125;
-    private const int DISPLAY_QUEUE_TICK_BUDGET_MSEC = 10;
     
     private static Workers feeder_workers = new Workers(1, false);
     private static Workers import_workers = new Workers(Workers.thread_per_cpu_minus_one(), false);
@@ -63,15 +64,14 @@ public class BatchImport : Object {
         new Gee.LinkedList<CompletedImportObject>();
     private Gee.List<CompletedImportObject> ready_sources = new Gee.LinkedList<CompletedImportObject>();
     
-    // The pipeline that reads, analyzes and writes the files, and what it has given that the main loop has not
-    // yet taken up
+    // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop
     private ImportPipeline<ImportAnalysis>? pipeline = null;
     private Cancellable pipeline_cancellable = new Cancellable();
-    private Gee.LinkedList<ImportOutcome<ImportAnalysis>> pending_outcomes = new Gee.LinkedList<ImportOutcome<ImportAnalysis>>();
-    private Mutex pending_mutex = Mutex();
-    private Cond pending_cond = Cond();
-    private bool drain_scheduled = false;
     private ImportResult abort_result = ImportResult.SUCCESS;
+#if BENCHMARK
+    // the files of the import that its jobs made when their turn came
+    public int ordered_prepare_count = 0;
+#endif
     
     // Called at the end of the batched jobs.  Can be used to report the result of the import
     // to the user.  This is called BEFORE import_complete is fired.
@@ -550,8 +550,9 @@ public class BatchImport : Object {
                 analysis.final_file.get_path(), null, result), request.is_video ? null : photo_analysis.get_preview());
             completed.encoded = request.is_video ? null : photo_analysis.thumbnails;
             completed.regenerate_thumbnails = regenerate_thumbnails;
-            // what was copied into the library for this photo, to be deleted if it is not imported after all
-            if (request.copy_to_library) {
+            // what was copied (or downloaded) into the library for this photo, to be deleted if it is not imported
+            // after all
+            if (request.copy_to_library || request.in_memory) {
                 completed.copies.add(analysis.final_file);
                 if (analysis.final_associated_file != null)
                     completed.copies.add(analysis.final_associated_file);
@@ -577,19 +578,34 @@ public class BatchImport : Object {
     // tombstone, the RAW developer, and the reports.
     //
     
-    private static int get_thread_count(string variable, int default_count) {
-        string? value = Environment.get_variable(variable);
-        int count = (value == null || value == "") ? 0 : int.parse(value);
-        
-        return (count >= 1 && count <= 64) ? count : default_count;
+    // A value of the pipeline, or in a benchmark build the one that `variable` gives (for the thread cases of the
+    // equivalence matrix and for measurements)
+    private static int64 tuned(string variable, int64 value, int64 max) {
+#if BENCHMARK
+        string? text = Environment.get_variable(variable);
+        int64 parsed = (text == null || text == "") ? 0 : int64.parse(text);
+        if (parsed >= 1 && parsed <= max)
+            return parsed;
+#endif
+        return value;
     }
     
     private void start_import(Gee.List<ImportRequest> requests) {
-        // every file is made by its job when its turn comes, on the thread that orders the files: a camera
-        // gives its files one at a time, and a file that is there is given as it is
+        // a file that is there is given as it is; a file that its job has still to make is made when its turn
+        // comes, in the order of the files, on the thread that hands them out (a camera gives one at a time)
         Gee.ArrayList<ImportItem> items = new Gee.ArrayList<ImportItem>();
-        foreach (ImportRequest request in requests)
-            items.add(new ImportItem.lazy(request.prepare, request));
+        foreach (ImportRequest request in requests) {
+            if (request.needs_prepare()) {
+                items.add(new ImportItem.lazy(request.prepare, request));
+#if BENCHMARK
+                ordered_prepare_count++;
+#endif
+            } else {
+                ImportItem item = new ImportItem(request.file.get_path(), request);
+                item.associated_path = (request.associated != null) ? request.associated.get_path() : null;
+                items.add(item);
+            }
+        }
         
         file_imports_to_perform = items.size;
         
@@ -600,12 +616,18 @@ public class BatchImport : Object {
         LibraryImportStages stages = new LibraryImportStages(import_roll.import_id,
             Config.Facade.get_instance().get_default_raw_developer(),
             new ImportIndex(get_known_hashes()));
-        pipeline = new ImportPipeline<ImportAnalysis>(stages, get_thread_count("SHOTWELL_HASH_THREADS", 4),
-            get_thread_count("SHOTWELL_IMPORT_WORKERS", (int) get_num_processors() * 3 / 2),
-            get_hash_ahead_bytes(), LegacyHashes.may_match_any());
+        pipeline = new ImportPipeline<ImportAnalysis>(stages,
+            (int) tuned("SHOTWELL_HASH_THREADS", READ_THREADS, 64),
+            (int) tuned("SHOTWELL_IMPORT_WORKERS", get_work_threads(), 64),
+            tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any());
         pipeline.start(items, pipeline_cancellable);
-        
-        new Thread<bool>("import-collect", collect_outcomes);
+        // at the priority of the completions of the thumbnail writer, so that neither starves the other
+        pipeline.deliver((outcome) => {
+            process_outcome(outcome);
+            // a download that was not written: its claimed files are not wanted
+            ((ImportRequest) outcome.item.source_data).discard_unwritten();
+            flush_import_jobs();
+        }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000);
     }
     
     // The contents the library has, of photos and videos in any state
@@ -614,75 +636,6 @@ public class BatchImport : Object {
         known.add_all(VideoTable.get_instance().get_all_xxh3());
         
         return known;
-    }
-    
-    // The thread that takes the outcomes of the pipeline in order and gives them to the main loop, no more than
-    // a few hundred ahead of what it has done with
-    private bool collect_outcomes() {
-        for (;;) {
-            ImportOutcome<ImportAnalysis>? outcome;
-            try {
-                outcome = pipeline.take_outcome();
-            } catch (Error err) {
-                warning("Unable to collect the outcomes of the import: %s", err.message);
-                
-                break;
-            }
-            
-            if (outcome == null)
-                break;
-            
-            pending_mutex.lock();
-            while (pending_outcomes.size >= MAX_PENDING_OUTCOMES)
-                pending_cond.wait(pending_mutex);
-            
-            pending_outcomes.add(outcome);
-            if (!drain_scheduled) {
-                drain_scheduled = true;
-                Idle.add(drain_outcomes, Priority.LOW);
-            }
-            pending_mutex.unlock();
-        }
-        
-        pipeline.join();
-        
-        return true;
-    }
-    
-    // Called by the main loop: registers the outcomes that have come, until the time of a tick is used up
-    private bool drain_outcomes() {
-        int64 deadline = get_monotonic_time() + OUTCOME_TICK_BUDGET_MSEC * 1000;
-        for (;;) {
-            ImportOutcome<ImportAnalysis> outcome;
-            pending_mutex.lock();
-            if (pending_outcomes.size == 0) {
-                drain_scheduled = false;
-                pending_mutex.unlock();
-                
-                break;
-            }
-            outcome = pending_outcomes.remove_at(0);
-            pending_cond.signal();
-            pending_mutex.unlock();
-            
-            process_outcome(outcome);
-            
-            if (get_monotonic_time() > deadline) {
-                flush_import_jobs();
-                
-                pending_mutex.lock();
-                bool more = pending_outcomes.size > 0;
-                if (!more)
-                    drain_scheduled = false;
-                pending_mutex.unlock();
-                
-                return more;
-            }
-        }
-        
-        flush_import_jobs();
-        
-        return false;
     }
     
     private void report_outcome_failure(ImportRequest request, BatchImportResult result) {
@@ -704,8 +657,10 @@ public class BatchImport : Object {
             try {
                 analysis.final_associated_file.delete(null);
             } catch (Error err) {
-                warning("Unable to delete copy of file that is not imported %s: %s",
-                    analysis.final_associated_file.get_path(), err.message);
+                // the import page of a camera deletes the download of a file that failed, and may have been first
+                if (!(err is IOError.NOT_FOUND))
+                    warning("Unable to delete copy of file that is not imported %s: %s",
+                        analysis.final_associated_file.get_path(), err.message);
             }
         }
         
@@ -713,13 +668,18 @@ public class BatchImport : Object {
             try {
                 analysis.final_file.delete(null);
             } catch (Error err) {
-                warning("Unable to delete copy of file that is not imported %s: %s",
-                    analysis.final_file.get_path(), err.message);
+                // the import page of a camera deletes the download of a file that failed, and may have been first
+                if (!(err is IOError.NOT_FOUND))
+                    warning("Unable to delete copy of file that is not imported %s: %s",
+                        analysis.final_file.get_path(), err.message);
             }
         }
     }
     
     private void process_outcome(ImportOutcome<ImportAnalysis> outcome) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
+#endif
         ImportRequest request = (ImportRequest) outcome.item.source_data;
         ImportAnalysis analysis = outcome.analysis;
         BatchImportJob job = request.job;
@@ -946,7 +906,7 @@ public class BatchImport : Object {
         // hand over every source that is ready, in the order they finished, until the time budget
         // of this tick is used up; the rest wait for the next tick, so the GTK event queue still
         // gets a chance to operate
-        int64 deadline = get_monotonic_time() + DISPLAY_QUEUE_TICK_BUDGET_MSEC * 1000;
+        int64 deadline = get_monotonic_time() + MAIN_LOOP_TICK_BUDGET_MSEC * 1000;
         bool more = true;
         while (more) {
             CompletedImportObject completed_object = display_imported_queue.remove_at(0);

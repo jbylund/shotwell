@@ -1494,11 +1494,12 @@ public class ImportPage : CheckerboardPage {
         if (result.file == null || result.result == ImportResult.SUCCESS)
             return;
             
-        // delete the copied file
+        // delete the copied file (the import may have deleted it already)
         try {
             result.file.delete(null);
         } catch (Error err) {
-            message("Unable to delete downloaded file %s: %s", result.file.get_path(), err.message);
+            if (!(err is IOError.NOT_FOUND))
+                message("Unable to delete downloaded file %s: %s", result.file.get_path(), err.message);
         }
     }
 
