@@ -66,6 +66,10 @@ public class BatchImport : Object {
     private ImportPipeline<ImportAnalysis>? pipeline = null;
     private Cancellable pipeline_cancellable = new Cancellable();
     private ImportResult abort_result = ImportResult.SUCCESS;
+#if BENCHMARK
+    // the files of the import that its jobs made when their turn came
+    public int ordered_prepare_count = 0;
+#endif
     
     // Called at the end of the batched jobs.  Can be used to report the result of the import
     // to the user.  This is called BEFORE import_complete is fired.
@@ -579,11 +583,19 @@ public class BatchImport : Object {
     }
     
     private void start_import(Gee.List<ImportRequest> requests) {
-        // every file is made by its job when its turn comes, on the thread that orders the files: a camera
-        // gives its files one at a time, and a file that is there is given as it is
+        // a file that is there is given as it is; a file that its job has still to make is made when its turn
+        // comes, in the order of the files, on the thread that hands them out (a camera gives one at a time)
         Gee.ArrayList<ImportItem> items = new Gee.ArrayList<ImportItem>();
-        foreach (ImportRequest request in requests)
-            items.add(new ImportItem.lazy(request.prepare, request));
+        foreach (ImportRequest request in requests) {
+            if (request.needs_prepare()) {
+                items.add(new ImportItem.lazy(request.prepare, request));
+#if BENCHMARK
+                ordered_prepare_count++;
+#endif
+            } else {
+                items.add(new ImportItem(request.file.get_path(), request));
+            }
+        }
         
         file_imports_to_perform = items.size;
         

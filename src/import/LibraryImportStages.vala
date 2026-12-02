@@ -24,6 +24,13 @@ public class ImportRequest : Object {
         this.associated = associated;
         this.associated_job = associated_job;
         this.copy_to_library = copy_to_library;
+        if (file != null)
+            is_video = VideoReader.is_supported_video_file(file);
+    }
+    
+    // A job has still to make the file, or its associated file (a camera downloads them): prepare() does it
+    public bool needs_prepare() {
+        return file == null || (associated == null && associated_job != null);
     }
     
     // Makes the file of the job, if it does not have it yet, and its associated file: called by the pipeline on
@@ -32,7 +39,7 @@ public class ImportRequest : Object {
     public string prepare(Cancellable cancellable) throws Error {
         if (file == null && !job.prepare(out file, out copy_to_library, cancellable))
             throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
-        
+
         if (associated == null && associated_job != null) {
             try {
                 if (!associated_job.prepare(out associated, out copy_to_library, cancellable))

@@ -554,6 +554,7 @@ private bool finish() {
     json.append_printf("  \"associated_files\": %s,\n", associated_files.to_string());
     json.append_printf("  \"imported_bytes\": %s,\n", imported_bytes.to_string());
     json.append_printf("  \"imported_signals\": %s,\n", imported_signals.to_string());
+    json.append_printf("  \"ordered_prepare_items\": %d,\n", batch_import.ordered_prepare_count);
     json.append_printf("  \"results\": { \"success\": %d, \"failed\": %d, \"camera_failed\": %d, "
         + "\"write_failed\": %d, \"skipped_photos\": %d, \"skipped_files\": %d, \"aborted\": %d, "
         + "\"already_imported\": %d, \"corrupt_files\": %d },\n", manifest.success.size,
