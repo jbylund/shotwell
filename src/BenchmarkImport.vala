@@ -298,7 +298,7 @@ private void add_lazy_jobs(Gee.List<BatchImportJob> jobs, File dir) {
 // page that is open (its name, the size of its view and the order of its photos). Printed as the
 // "startup_fingerprint" of the result when SHOTWELL_BENCHMARK_FINGERPRINT is 1; it is computed
 // after the clock of the import is read, so it is not part of import_start_s.
-private string startup_fingerprint_json = "null";
+private string? startup_fingerprint_json = null;
 
 private uint64 fnv1a(uint64 hash, string text) {
     for (int ctr = 0; ctr < text.length; ctr++)
@@ -484,7 +484,7 @@ private bool finish() {
     json.append_printf("  \"wall_s\": %.6f,\n", wall);
     // the probes' first_start_s count from the same origin as this
     json.append_printf("  \"import_start_s\": %.6f,\n", start_us / 1e6);
-    json.append_printf("  \"startup_fingerprint\": %s,\n", startup_fingerprint_json);
+    json.append_printf("  \"startup_fingerprint\": %s,\n", startup_fingerprint_json ?? "null");
     json.append_printf("  \"first_imported_s\": %.6f,\n",
         first_imported_us >= 0 ? (first_imported_us - start_us) / 1e6 : -1.0);
     json.append_printf("  \"corpus_files\": %s,\n", corpus_files.to_string());
