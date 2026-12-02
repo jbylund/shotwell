@@ -1,0 +1,29 @@
+# 2026-12-02T02:01:09Z image=shotwell-bench:p8 runs=7 sizes=0 1000 10000 50000 100000 1000000 4000000 groups=grow,batch,get,foreach,iter,ends,indexof
+base: joe/sorted-list/tiered-vector 089c769f
+c1: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c1/TieredList.vala
+c2: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c2/TieredList.vala
+  FLAT_BITS=14
+c3: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c3/TieredList.vala
+  FLAT_BITS=14
+c4: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c4/TieredList.vala
+  FLAT_BITS=14
+c5: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c5/TieredList.vala
+  FLAT_BITS=14
+c6: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c6/TieredList.vala
+  FLAT_BITS=14
+c7: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c7/TieredList.vala
+  FLAT_BITS=14
+c8: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c8/TieredList.vala
+  FLAT_BITS=14
+c8f0: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c8/TieredList.vala
+c8f12: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c8/TieredList.vala
+  FLAT_BITS=12
+c8f16: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c8/TieredList.vala
+  FLAT_BITS=16
+round 1 of 7: load 2.36 2.57 2.58
+round 2 of 7: load 3.48 2.85 2.68
+round 3 of 7: load 2.39 2.64 2.62
+round 4 of 7: load 3.17 2.92 2.73
+round 5 of 7: load 2.26 2.72 2.68
+round 6 of 7: load 2.95 2.77 2.69
+round 7 of 7: load 3.26 3.03 2.81

@@ -1,0 +1,29 @@
+# 2026-12-02T02:23:25Z image=shotwell-bench:p8 runs=7 sizes=0 1000 10000 50000 100000 1000000 4000000 groups=grow,batch,get,foreach,iter,ends,indexof
+base: joe/sorted-list/tiered-vector 089c769f
+c10: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c10/TieredList.vala
+  FLAT_BITS=14
+c9: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c9/TieredList.vala
+  FLAT_BITS=14
+f12s20: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c11/TieredList.vala
+  FLAT_BITS=12
+  SHORT_BITS=20
+f14s0: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c11/TieredList.vala
+  FLAT_BITS=14
+f14s20: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c11/TieredList.vala
+  FLAT_BITS=14
+  SHORT_BITS=20
+f14s30: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c11/TieredList.vala
+  FLAT_BITS=14
+  SHORT_BITS=30
+f16s0: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c11/TieredList.vala
+  FLAT_BITS=16
+f16s20: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c11/TieredList.vala
+  FLAT_BITS=16
+  SHORT_BITS=20
+round 1 of 7: load 1.87 2.63 2.71
+round 2 of 7: load 2.99 2.77 2.75
+round 3 of 7: load 2.89 2.81 2.76
+round 4 of 7: load 3.31 2.91 2.80
+round 5 of 7: load 3.15 2.93 2.81
+round 6 of 7: load 3.42 3.04 2.86
+round 7 of 7: load 3.65 3.16 2.92

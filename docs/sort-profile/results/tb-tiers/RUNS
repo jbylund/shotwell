@@ -1,0 +1,26 @@
+# 2026-12-02T02:15:52Z image=shotwell-bench:p8 runs=5 sizes=50000 100000 1000000 4000000 groups=batch,get,foreach,ends
+c8t2: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c8/TieredList.vala
+  FLAT_BITS=14
+  TIERS=2
+c8t3: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c8/TieredList.vala
+  FLAT_BITS=14
+t2: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c9/TieredList.vala
+  FLAT_BITS=14
+  TIERS=2
+t2l9: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c9/TieredList.vala
+  FLAT_BITS=14
+  TIERS=2
+  LEAF_BITS=9
+t3: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c9/TieredList.vala
+  FLAT_BITS=14
+t3l7: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c9/TieredList.vala
+  FLAT_BITS=14
+  LEAF_BITS=7
+t3r256: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/c9/TieredList.vala
+  FLAT_BITS=14
+  REBUILD_RATIO=256
+round 1 of 5: load 2.31 2.75 2.73
+round 2 of 5: load 2.21 2.69 2.71
+round 3 of 5: load 2.88 2.81 2.75
+round 4 of 5: load 4.04 3.08 2.85
+round 5 of 5: load 3.96 3.12 2.87

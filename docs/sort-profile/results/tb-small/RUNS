@@ -1,0 +1,17 @@
+# 2026-12-02T01:50:01Z image=shotwell-bench:p8 runs=7 sizes=0 1000 10000 50000 100000 groups=grow,batch,get,foreach,iter,ends,indexof
+base: joe/sorted-list/tiered-vector 089c769f
+base2: joe/sorted-list/tiered-vector 089c769f
+flat: joe/sorted-list/tiered-vector 089c769f
+  TIERS=1
+  MAX_WIDTH_BITS=30
+norebuild: joe/sorted-list/tiered-vector 089c769f
+  REBUILD_RATIO=0
+noscratch: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/var/noscratch.vala
+reuse: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/var/reuse.vala
+round 1 of 7: load 1.41 1.97 2.56
+round 2 of 7: load 2.60 2.20 2.60
+round 3 of 7: load 2.24 2.20 2.57
+round 4 of 7: load 2.30 2.27 2.57
+round 5 of 7: load 2.30 2.26 2.54
+round 6 of 7: load 2.09 2.22 2.50
+round 7 of 7: load 2.75 2.35 2.52

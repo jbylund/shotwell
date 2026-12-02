@@ -1,0 +1,16 @@
+# 2026-12-02T02:34:51Z image=shotwell-bench:p8 runs=7 sizes=0 1000 10000 50000 100000 1000000 4000000 groups=grow,batch,get,foreach,iter,ends,indexof
+final: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/h3b/TieredList.vala
+flat17: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/h3b/TieredList.vala
+  FLAT_BITS=17
+insertback: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/var/insertback.vala
+start6: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/h3b/TieredList.vala
+  START_BITS=6
+start8: /private/tmp/claude-502/-Users-joseph-bylund-scratch-shotwell/f299a76c-b919-4b5c-87ae-591770d1a489/scratchpad/steps/h3b/TieredList.vala
+  START_BITS=8
+round 1 of 7: load 2.16 2.66 2.75
+round 2 of 7: load 2.12 2.56 2.70
+round 3 of 7: load 2.41 2.56 2.69
+round 4 of 7: load 2.36 2.49 2.65
+round 5 of 7: load 3.30 2.73 2.73
+round 6 of 7: load 3.45 3.06 2.86
+round 7 of 7: load 3.17 3.02 2.86

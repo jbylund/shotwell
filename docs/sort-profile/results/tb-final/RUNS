@@ -1,0 +1,11 @@
+# 2026-12-02T02:46:12Z image=shotwell-bench:p8 runs=7 sizes=0 1000 10000 50000 100000 1000000 4000000 groups=grow,batch,get,foreach,iter,ends,indexof
+base: joe/sorted-list/tiered-vector 089c769f
+final: joe/tiered-list/optimise ad792ea9
+final2: joe/tiered-list/optimise ad792ea9
+round 1 of 7: load 4.28 3.44 3.05
+round 2 of 7: load 2.45 3.03 2.93
+round 3 of 7: load 3.33 3.08 2.95
+round 4 of 7: load 2.98 3.04 2.94
+round 5 of 7: load 3.59 3.24 3.02
+round 6 of 7: load 3.77 3.40 3.09
+round 7 of 7: load 2.94 3.24 3.06
