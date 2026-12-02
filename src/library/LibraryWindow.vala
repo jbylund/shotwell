@@ -84,6 +84,12 @@ public class LibraryWindow : AppWindow {
     
     // Sidebar tree and roots (ordered by SidebarRootPosition)
     private Sidebar.Tree sidebar_tree;
+    
+#if BENCHMARK
+    public Gtk.TreeModel? get_sidebar_model_for_benchmark() {
+        return sidebar_tree.get_model();
+    }
+#endif
     private Library.Branch library_branch = new Library.Branch();
     private Tags.Branch tags_branch = new Tags.Branch();
     private Folders.Branch folders_branch = new Folders.Branch();
