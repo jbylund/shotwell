@@ -196,6 +196,104 @@ private string escape(string? str) {
     return "\"" + str.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"";
 }
 
+// A file that is made when the import asks for it, by copying a file into the library, one at a time and in
+// order, the way the import from a camera downloads its files (SHOTWELL_BENCHMARK_LAZY_JOBS=1 imports the files
+// of the source folder as these jobs; it is how the import of jobs that are not files is tested without a
+// camera). A RAW file with a JPEG of its name has the JPEG as its associated file, as the camera does it.
+internal class LazyCopyJob : BatchImportJob {
+    private File source;
+    private DateTime modified;
+    private uint64 filesize;
+    private LazyCopyJob? associated = null;
+    private BackingPhotoRow? associated_row = null;
+
+    public LazyCopyJob(File source) throws Error {
+        this.source = source;
+        FileInfo info = source.query_info("standard::size,time::modified", FileQueryInfoFlags.NOFOLLOW_SYMLINKS);
+        filesize = info.get_size();
+        modified = info.get_modification_date_time();
+    }
+
+    public override string get_dest_identifier() {
+        return source.get_basename();
+    }
+
+    public override string get_source_identifier() {
+        return source.get_basename();
+    }
+
+    public override string get_basename() {
+        return source.get_basename();
+    }
+
+    public override string get_path() {
+        return source.get_parent().get_path();
+    }
+
+    public override void set_associated(BatchImportJob associated) {
+        this.associated = associated as LazyCopyJob;
+    }
+
+    public override bool is_directory() {
+        return false;
+    }
+
+    public override bool determine_file_size(out uint64 filesize, out File file) {
+        file = null;
+        filesize = this.filesize;
+
+        return true;
+    }
+
+    public override bool prepare(out File file_to_import, out bool copy_to_library,
+        Cancellable? cancellable = null) throws Error {
+        bool collision;
+        File? dest = LibraryFiles.generate_unique_file(source.get_basename(), null, modified, out collision);
+        if (dest == null)
+            throw new FileError.FAILED("Unable to generate a file name");
+
+        LibraryMonitor.blacklist_file(dest, "LazyCopyJob.prepare");
+        try {
+            source.copy(dest, FileCopyFlags.OVERWRITE | FileCopyFlags.ALL_METADATA, cancellable);
+
+            if (associated != null) {
+                associated_row = RawDeveloper.CAMERA.create_backing_row_for_development(dest.get_path(),
+                    associated.get_basename());
+                associated.source.copy(File.new_for_path(associated_row.filepath),
+                    FileCopyFlags.OVERWRITE | FileCopyFlags.ALL_METADATA, cancellable);
+            }
+        } finally {
+            LibraryMonitor.unblacklist_file(dest);
+        }
+
+        file_to_import = dest;
+        copy_to_library = false;
+
+        return true;
+    }
+
+    public override File? get_associated_file() {
+        return (associated_row != null) ? File.new_for_path(associated_row.filepath) : null;
+    }
+}
+
+private void add_lazy_jobs(Gee.List<BatchImportJob> jobs, File dir) {
+    try {
+        FileEnumerator enumerator = dir.enumerate_children("standard::name,standard::type",
+            FileQueryInfoFlags.NOFOLLOW_SYMLINKS);
+        FileInfo info;
+        while ((info = enumerator.next_file()) != null) {
+            File child = dir.get_child(info.get_name());
+            if (info.get_file_type() == FileType.DIRECTORY)
+                add_lazy_jobs(jobs, child);
+            else if (info.get_file_type() == FileType.REGULAR)
+                jobs.add(new LazyCopyJob(child));
+        }
+    } catch (Error err) {
+        warning("benchmark: %s: %s", dir.get_path(), err.message);
+    }
+}
+
 // Called from library_exec() after the library window is presented and before the main loop
 // starts.
 public void start(string dir) {
@@ -209,8 +307,11 @@ public void start(string dir) {
         warning("benchmark: %s is inside the library directory %s, files will not be copied",
             source_dir.get_path(), library_dir.get_path());
 
-    Gee.ArrayList<FileImportJob> jobs = new Gee.ArrayList<FileImportJob>();
-    jobs.add(new FileImportJob(source_dir, !AppDirs.is_in_import_dir(source_dir), true));
+    Gee.ArrayList<BatchImportJob> jobs = new Gee.ArrayList<BatchImportJob>();
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_LAZY_JOBS") == "1")
+        add_lazy_jobs(jobs, source_dir);
+    else
+        jobs.add(new FileImportJob(source_dir, !AppDirs.is_in_import_dir(source_dir), true));
 
     batch_import = new BatchImport(jobs, "benchmark_import", null);
     batch_import.imported.connect(on_imported);
@@ -224,6 +325,16 @@ public void start(string dir) {
     lag_settle = new LagStats();
     lag_current = lag_import;
     Timeout.add(LAG_TICK_MSEC, on_lag_tick, Priority.HIGH);
+
+    // SHOTWELL_BENCHMARK_CANCEL_AFTER_MS: the user cancels the import that long after it started
+    string? cancel_after = Environment.get_variable("SHOTWELL_BENCHMARK_CANCEL_AFTER_MS");
+    if (cancel_after != null && cancel_after != "") {
+        Timeout.add((uint) int.parse(cancel_after), () => {
+            batch_import.user_halt();
+
+            return false;
+        });
+    }
 
     LibraryWindow library_window = (LibraryWindow) AppWindow.get_instance();
     library_window.enqueue_batch_import(batch_import, true);

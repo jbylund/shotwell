@@ -265,4 +265,95 @@ static inline GBytes *shotwell_scale_area(const guchar *src, int sw, int sh, int
     return g_bytes_new_take(dst, (gsize) dw * dh * 3);
 }
 
+/* The dimensions of a JPEG in memory, from its header; no pixel is decoded. FALSE if it is not a JPEG. */
+static inline gboolean shotwell_jpeg_dimensions(const guchar *data, gsize size, int *width, int *height) {
+    struct jpeg_decompress_struct cinfo;
+    ShotwellJpegError jerr;
+
+    if (data == NULL || size == 0)
+        return FALSE;
+
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = shotwell_jpeg_error_exit;
+    jerr.pub.output_message = shotwell_jpeg_output_message;
+    if (setjmp(jerr.jump)) {
+        jpeg_destroy_decompress(&cinfo);
+
+        return FALSE;
+    }
+
+    jpeg_create_decompress(&cinfo);
+    jpeg_mem_src(&cinfo, data, size);
+    jpeg_read_header(&cinfo, TRUE);
+    *width = (int) cinfo.image_width;
+    *height = (int) cinfo.image_height;
+    jpeg_destroy_decompress(&cinfo);
+
+    return TRUE;
+}
+
+/* The 8 bit RGB pixels turned to an EXIF orientation (1 to 8, the way Orientation.rotate_pixbuf() has them: 2 mirror,
+ * 3 upside down, 4 flipped, 5 transposed, 6 clockwise, 7 transversed, 8 counterclockwise). Returns the new pixels
+ * with the rowstride of the new width * 3; the new dimensions are in out_width and out_height (swapped for 5 to 8).
+ * NULL for an orientation that is not 1 to 8. */
+static inline GBytes *shotwell_rotate_rgb(const guchar *src, int sw, int sh, int srcstride, int orientation,
+    int *out_width, int *out_height) {
+    if (src == NULL || sw <= 0 || sh <= 0 || orientation < 1 || orientation > 8)
+        return NULL;
+
+    const int swap = orientation >= 5;
+    const int dw = swap ? sh : sw, dh = swap ? sw : sh;
+    guchar *dst = g_try_malloc((gsize) dw * dh * 3);
+    if (dst == NULL)
+        return NULL;
+
+    for (int y = 0; y < sh; y++) {
+        const guchar *row = src + (gsize) y * srcstride;
+        for (int x = 0; x < sw; x++) {
+            int dx, dy;
+            switch (orientation) {
+                case 2: dx = sw - 1 - x; dy = y; break;
+                case 3: dx = sw - 1 - x; dy = sh - 1 - y; break;
+                case 4: dx = x; dy = sh - 1 - y; break;
+                case 5: dx = y; dy = x; break;
+                case 6: dx = sh - 1 - y; dy = x; break;
+                case 7: dx = sh - 1 - y; dy = sw - 1 - x; break;
+                case 8: dx = y; dy = sw - 1 - x; break;
+                default: dx = x; dy = y; break;
+            }
+            guchar *d = dst + ((gsize) dy * dw + dx) * 3;
+            const guchar *p = row + (gsize) x * 3;
+            d[0] = p[0]; d[1] = p[1]; d[2] = p[2];
+        }
+    }
+    *out_width = dw;
+    *out_height = dh;
+
+    return g_bytes_new_take(dst, (gsize) dw * dh * 3);
+}
+
+/* The 8 bit RGB of 8 bit RGBA pixels (not premultiplied) laid over white, as the encoder of the thumbnails of the
+ * application always flattened them: w * h * 3 bytes, rowstride w * 3. */
+static inline GBytes *shotwell_strip_alpha(const guchar *src, int w, int h, int srcstride) {
+    if (src == NULL || w <= 0 || h <= 0)
+        return NULL;
+
+    guchar *dst = g_try_malloc((gsize) w * h * 3);
+    if (dst == NULL)
+        return NULL;
+
+    for (int y = 0; y < h; y++) {
+        const guchar *in = src + (gsize) y * srcstride;
+        guchar *out = dst + (gsize) y * w * 3;
+        for (int x = 0; x < w; x++, in += 4, out += 3) {
+            const unsigned a = in[3];
+            out[0] = (in[0] * a + 255 * (255 - a) + 127) / 255;
+            out[1] = (in[1] * a + 255 * (255 - a) + 127) / 255;
+            out[2] = (in[2] * a + 255 * (255 - a) + 127) / 255;
+        }
+    }
+
+    return g_bytes_new_take(dst, (gsize) w * h * 3);
+}
+
 #endif

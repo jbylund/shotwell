@@ -106,7 +106,7 @@ private class TiffSniffer : GlycinSniffer {
         // Rely on GdkSniffer to detect corruption
         is_corrupted = false;
         
-        if (!is_tiff(file))
+        if (!is_tiff(file, null, open_input()))
             return null;
         
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);
@@ -160,8 +160,8 @@ private class TiffMetadataWriter : PhotoFileMetadataWriter {
 private const uint16 FILE_MARKER_TIFF = 42;
 private const uint16 FILE_MARKER_BIGTIFF = 43;
 
-public bool is_tiff(File file, Cancellable? cancellable = null) throws Error {
-    DataInputStream dins = new DataInputStream(file.read());
+public bool is_tiff(File file, Cancellable? cancellable = null, InputStream? stream = null) throws Error {
+    DataInputStream dins = new DataInputStream((stream != null) ? stream : file.read());
     
     // first two bytes: "II" (0x4949, for Intel) or "MM" (0x4D4D, for Motorola)
     DataStreamByteOrder order;

@@ -16,12 +16,13 @@ jfif_support_test = executable('jfif-support-test',
                                 'jfif/string.vala',
                                 'jfif/file.vala',
                                 'jfif/ContentHash.vala',
+                                'jfif/BlockReader.vala',
                                 'jfif/util_core-stub.vala',
                                 'jfif/ProgressMonitor-stub.vala',
                                 'jfif/PhotoMetadata-stub.vala',
                                 'jfif/PhotoFileFormat-jfifstub.vala',
                                 'jfif/util_image-stub.vala'],
-                               dependencies : [gio, gee, gtk, gexiv2, math, glycin, libjpeg],
+                               dependencies : [gio, gee, gtk, gexiv2, math, glycin, libjpeg, posix],
                                include_directories : [vapi_incdir, xxhash_incdir],
                                vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
                                c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
@@ -40,12 +41,13 @@ raw_developer_test = executable('raw-developer-test',
                                  'raw-developer/string.vala',
                                  'raw-developer/file.vala',
                                  'raw-developer/ContentHash.vala',
+                                 'raw-developer/BlockReader.vala',
                                  'raw-developer/RawDeveloper-stubs.vala',
                                  'jfif/util_core-stub.vala',
                                  'jfif/ProgressMonitor-stub.vala',
                                  'jfif/PhotoFileFormat-jfifstub.vala',
                                  'jfif/util_image-stub.vala'],
-                                dependencies : [gio, gee, gtk, libraw, math, glycin, libjpeg],
+                                dependencies : [gio, gee, gtk, libraw, math, glycin, libjpeg, posix],
                                 include_directories : [vapi_incdir, xxhash_incdir],
                                 vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
                                 c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
@@ -76,10 +78,10 @@ byte_budget_test = executable('byte-budget-test',
 test('byte-budget', byte_budget_test)
 
 content_hash_test = executable('content-hash-test',
-  ['ContentHash-Test.vala', 'ContentHash.vala'],
+  ['ContentHash-Test.vala', 'ContentHash.vala', 'BlockReader.vala'],
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3'],
-  dependencies: [gio])
+  dependencies: [gio, posix])
 
 test('content-hash', content_hash_test)
 
@@ -109,3 +111,53 @@ jpeg_scaled_test = executable('jpeg-scaled-test',
   c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
 
 test('jpeg-scaled', jpeg_scaled_test)
+
+buffered_file_reader_test = executable('buffered-file-reader-test',
+  ['testBufferedFileReader.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
+  dependencies: [gee, gio, posix, threads_lib_dep])
+
+test('buffered-file-reader', buffered_file_reader_test)
+
+thumbnail_maker_test = executable('thumbnail-maker-test',
+  ['testThumbnailMaker.vala', 'ThumbnailMaker.vala'],
+  include_directories : vapi_incdir,
+  vala_args : ['--pkg', 'jpeg-scaled'],
+  dependencies : [gio, libjpeg],
+  c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
+
+test('thumbnail-maker', thumbnail_maker_test)
+
+import_pipeline_test = executable('import-pipeline-test',
+  ['testImportPipeline.vala', 'ImportPipeline.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
+  dependencies: [gee, gio, posix, threads_lib_dep])
+
+test('import-pipeline', import_pipeline_test)
+
+# not a test: a headless import made of the real parts of the v2 pipeline, to measure it (docs/import-pipeline-v2-plan.md)
+import_v2_driver = executable('import-v2-driver',
+  ['ImportV2Driver.vala', 'ImportPipeline.vala', 'JpegAnalyzer.vala', 'ThumbnailMaker.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
+  dependencies: [gee, gio, posix, sqlite, libjpeg, threads_lib_dep])
+
+import_index_test = executable('import-index-test',
+  ['testImportIndex.vala', 'ImportIndex.vala'],
+  dependencies: [gee, gio, threads_lib_dep])
+
+test('import-index', import_index_test)
+
+raw_jpeg_pairing_test = executable('raw-jpeg-pairing-test',
+  ['testRawJpegPairing.vala', 'RawJpegPairing.vala'],
+  dependencies: [gee, gio])
+
+test('raw-jpeg-pairing', raw_jpeg_pairing_test)
+
+folder_walk_test = executable('folder-walk-test',
+  ['testFolderWalk.vala', 'FolderWalk.vala'],
+  dependencies: [gee, gio])
+
+test('folder-walk', folder_walk_test)

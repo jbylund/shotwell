@@ -25,6 +25,20 @@ public class BlockReader {
     // cancelled (checked before every block: IOError.CANCELLED), or if `func` throws.
     public static int64 read_file(string path, BlockFunc func, Cancellable? cancellable = null,
         size_t block_size = BLOCK_SIZE) throws Error {
+        return read_blocks(path, null, func, cancellable, block_size);
+    }
+
+    // The same, but the blocks are read straight into `target`, one after the other, and `func` (if
+    // there is one) gets the part of `target` that each block is in, which stays valid: the whole
+    // file is in `target` at the end, and no block is copied. Stops at the end of `target`, so a
+    // file that is longer than it is not read to its end; the number of bytes read tells.
+    public static int64 read_file_into(string path, uint8[] target, BlockFunc? func = null,
+        Cancellable? cancellable = null, size_t block_size = BLOCK_SIZE) throws Error {
+        return read_blocks(path, target, func, cancellable, block_size);
+    }
+
+    private static int64 read_blocks(string path, uint8[]? target, BlockFunc? func,
+        Cancellable? cancellable, size_t block_size) throws Error {
         assert(block_size > 0);
 
         int fd = Posix.open(path, Posix.O_RDONLY | Posix.O_CLOEXEC);
@@ -34,14 +48,28 @@ public class BlockReader {
         // the whole file, read from front to end; an error here only means no read ahead
         Posix.posix_fadvise(fd, 0, 0, Posix.POSIX_FADV_SEQUENTIAL);
 
-        uint8[] buffer = new uint8[block_size];
+        // one block that is reused, unless the blocks are read into the target
+        uint8[]? buffer = (target == null) ? new uint8[block_size] : null;
         int64 total = 0;
         try {
             for (;;) {
                 if (cancellable != null)
                     cancellable.set_error_if_cancelled();
 
-                ssize_t count = Posix.read(fd, buffer, block_size);
+                uint8* destination;
+                size_t wanted = block_size;
+                if (target != null) {
+                    if (total >= target.length)
+                        break;
+
+                    destination = (uint8*) target + total;
+                    if (wanted > target.length - total)
+                        wanted = (size_t) (target.length - total);
+                } else {
+                    destination = (uint8*) buffer;
+                }
+
+                ssize_t count = Posix.read(fd, destination, wanted);
                 if (count < 0) {
                     if (Posix.errno == Posix.EINTR)
                         continue;
@@ -53,7 +81,11 @@ public class BlockReader {
                     break;
 
                 total += count;
-                func(buffer, (size_t) count);
+                if (func != null) {
+                    unowned uint8[] block = (uint8[]) destination;
+                    block.length = (int) count;
+                    func(block, (size_t) count);
+                }
             }
         } finally {
             Posix.close(fd);

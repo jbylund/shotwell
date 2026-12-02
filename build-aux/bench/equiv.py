@@ -24,11 +24,13 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 
 IGNORE_PHOTO = {"id", "import_id", "time_created", "event_id", "editable_id", "timestamp",
                 "develop_shotwell_id", "develop_camera_id", "develop_embedded_id",
                 "time_reimported", "backlinks"}
+IGNORE_VIDEO = {"id", "filename", "import_id", "time_created", "event_id", "timestamp", "backlinks", "time_reimported"}
 IGNORE_BACKING = {"id", "time_created", "timestamp"}
 
 
@@ -49,6 +51,7 @@ class Run:
         self.db.row_factory = sqlite3.Row
         self.backing = {r["id"]: r for r in self.rows("BackingPhotoTable")}
         self.photos = self.rows("PhotoTable")
+        self.videos = self.rows("VideoTable")
         self.photo_by_id = {r["id"]: r for r in self.photos}
         self.events = self.rows("EventTable")
         self.tags = self.rows("TagTable")
@@ -62,7 +65,11 @@ class Run:
         return p
 
     def rows(self, table):
-        return [dict(r) for r in self.db.execute("SELECT * FROM %s" % table)]
+        try:
+            return [dict(r) for r in self.db.execute("SELECT * FROM %s" % table)]
+        except sqlite3.OperationalError:
+            # a table that nothing has created yet (no RAW file was imported: no developments)
+            return []
 
 
 def norm_backing(run, row):
@@ -87,18 +94,23 @@ def photo_file(run, sid):
     if sid and sid.startswith("thumb"):
         p = run.photo_by_id.get(int(sid[5:], 16))
         return run.rel(p["filename"]) if p else "?" + sid
+    if sid and sid.startswith("video-"):
+        v = next((x for x in run.videos if x["id"] == int(sid[6:], 16)), None)
+        return run.rel(v["filename"]) if v else "?" + sid
     return sid
 
 
 def norm_events(run):
     out = {}
     for e in run.events:
-        members = tuple(sorted(run.rel(p["filename"]) for p in run.photos if p["event_id"] == e["id"]))
+        members = tuple(sorted(run.rel(p["filename"]) for p in run.photos + run.videos if p["event_id"] == e["id"]))
         if e["primary_source_id"]:
             primary = photo_file(run, e["primary_source_id"])
         else:
             p = run.photo_by_id.get(e["primary_photo_id"])
             primary = run.rel(p["filename"]) if p else None
+        if not members:
+            continue
         out[members] = {"name": e["name"], "comment": e["comment"], "primary": primary}
     return out
 
@@ -131,9 +143,33 @@ def thumbs(run):
     for d, dirs, files in os.walk(tdir):
         for f in files:
             name = f.split(".")[0]
-            key = os.path.relpath(d, tdir) + "/" + (photo_file(run, name) if name.startswith("thumb") else name)
+            key = os.path.relpath(d, tdir) + "/" + (photo_file(run, name) if name.startswith(("thumb", "video-")) else name)
             out[key] = sha(os.path.join(d, f))
+            PATHS[(run.path, key)] = os.path.join(d, f)
     return out
+
+
+PATHS = {}
+
+
+# THUMBNAIL_TOLERANCE=N: a thumbnail is the same if it has the size of the other and differs from it by at most
+# N of 255 on average (a JPEG that is made by another way of scaling is not the same bytes, and is the same picture)
+def close_thumbnails(A, B, tha, thb, report):
+    tolerance = float(os.environ["THUMBNAIL_TOLERANCE"])
+    subprocess.check_call(["gcc", "-O2", "-w", "-o", "/tmp/thumbdiff", os.path.join(os.path.dirname(__file__), "thumbdiff.c"),
+                           "-ljpeg", "-lm"])
+    worst = 0.0
+    for key in sorted(set(tha) | set(thb)):
+        if key not in tha or key not in thb:
+            report.append("thumbnail %s: only in %s" % (key, "A" if key in tha else "B"))
+        elif tha[key] != thb[key]:
+            out = subprocess.run(["/tmp/thumbdiff", PATHS[(A.path, key)], PATHS[(B.path, key)]],
+                                 capture_output=True, text=True).stdout.split()
+            if len(out) != 6 or out[4] == "size" or float(out[4]) > tolerance:
+                report.append("thumbnail %s: %s" % (key, " ".join(out) or "unreadable"))
+            else:
+                worst = max(worst, float(out[4]))
+    print("thumbnails: the same picture to %.2f of 255 at most" % worst, file=sys.stderr)
 
 
 def check_timestamps(run, label, report):
@@ -166,6 +202,10 @@ def main():
     pb = {r["filename"]: r for r in (norm_photo(B, p) for p in B.photos)}
     diff_maps("PhotoTable", pa, pb, report)
 
+    va = {run_name: row for run_name, row in ((A.rel(v["filename"]), {k: x for k, x in v.items() if k not in IGNORE_VIDEO}) for v in A.videos)}
+    vb = {run_name: row for run_name, row in ((B.rel(v["filename"]), {k: x for k, x in v.items() if k not in IGNORE_VIDEO}) for v in B.videos)}
+    diff_maps("VideoTable", va, vb, report)
+
     ba = {r["filepath"]: r for r in (norm_backing(A, x) for x in A.backing.values())}
     bb = {r["filepath"]: r for r in (norm_backing(B, x) for x in B.backing.values())}
     diff_maps("BackingPhotoTable", ba, bb, report)
@@ -187,7 +227,10 @@ def main():
     la, lb = tree(A.lib), tree(B.lib)
     diff_maps("library file", la, lb, report)
     tha, thb = thumbs(A), thumbs(B)
-    diff_maps("thumbnail", tha, thb, report)
+    if os.environ.get("THUMBNAIL_TOLERANCE"):
+        close_thumbnails(A, B, tha, thb, report)
+    else:
+        diff_maps("thumbnail", tha, thb, report)
 
     check_timestamps(A, "A", report)
     check_timestamps(B, "B", report)

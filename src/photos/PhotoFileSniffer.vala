@@ -17,6 +17,8 @@ public class DetectedPhotoInformation {
     public Gdk.Colorspace colorspace = Gdk.Colorspace.RGB;
     public int channels = 0;
     public int bits_per_channel = 0;
+    // The picture, decoded to 8 bit RGB(A), if the sniffer had to decode it to find its size and was asked to keep it
+    public Gdk.Pixbuf? decoded = null;
 }
 
 //
@@ -40,6 +42,11 @@ public abstract class PhotoFileSniffer {
     protected File file;
     protected Options options;
     protected bool calc_md5;
+    // The bytes of the file when the caller has read them already: a sniffer that can work on them does not
+    // open the file again (the RAW sniffer does)
+    public Bytes? contents = null;
+    // Keep the picture that a sniffer decodes to find its size (glycin's), for the caller to make thumbnails of
+    public bool keep_decoded = false;
     
     protected PhotoFileSniffer(File file, Options options) {
         this.file = file;
@@ -49,10 +56,25 @@ public abstract class PhotoFileSniffer {
     }
     
     public abstract DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error;
-
-    protected static bool is_supported_bmff_with_variants(File file, string[] variants) throws Error {
+    
+    // The file as a stream, or its bytes if the caller has read them
+    protected InputStream open_input() throws Error {
+        if (contents != null)
+            return new MemoryInputStream.from_bytes(contents);
         
-        FileInputStream instream = file.read(null);
+        return file.read(null);
+    }
+    
+    // Reads the metadata of the file, or of its bytes if the caller has them
+    protected void read_metadata_of_input(PhotoMetadata metadata) throws Error {
+        if (contents != null)
+            metadata.read_from_buffer(contents.get_data());
+        else
+            metadata.read_from_file(file);
+    }
+
+    protected bool is_supported_bmff_with_variants(string[] variants) throws Error {
+        InputStream instream = open_input();
 
         // Skip the first four bytes
         if (instream.skip(4) != 4) {
@@ -91,13 +113,16 @@ public abstract class PhotoFileSniffer {
 public class PhotoFileInterrogator {
     private File file;
     private PhotoFileSniffer.Options options;
+    private Bytes? contents;
+    public bool keep_decoded = false;
     private DetectedPhotoInformation? detected = null;
     private bool is_photo_corrupted = false;
     
     public PhotoFileInterrogator(File file,
-        PhotoFileSniffer.Options options = PhotoFileSniffer.Options.GET_ALL) {
+        PhotoFileSniffer.Options options = PhotoFileSniffer.Options.GET_ALL, Bytes? contents = null) {
         this.file = file;
         this.options = options;
+        this.contents = contents;
     }
     
     // This should only be called after interrogate().  Will return null every time, otherwise.
@@ -114,6 +139,8 @@ public class PhotoFileInterrogator {
     public void interrogate() throws Error {
         foreach (PhotoFileFormat file_format in PhotoFileFormat.get_supported()) {
             PhotoFileSniffer sniffer = file_format.create_sniffer(file, options);
+            sniffer.contents = contents;
+            sniffer.keep_decoded = keep_decoded;
             
             bool is_corrupted;
             detected = sniffer.sniff(out is_corrupted);

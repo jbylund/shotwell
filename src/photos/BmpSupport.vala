@@ -54,8 +54,8 @@ public class BmpSniffer : GlycinSniffer {
         base (file, options);
     }
 
-    private static bool is_bmp_file(File file) throws Error {
-        FileInputStream instream = file.read(null);
+    private bool is_bmp_file() throws Error {
+        InputStream instream = open_input();
 
         uint8[] file_lead_sequence = new uint8[MAGIC_SEQUENCE.length];
 
@@ -73,7 +73,7 @@ public class BmpSniffer : GlycinSniffer {
         // Rely on GdkSniffer to detect corruption
         is_corrupted = false;
         
-        if (!is_bmp_file(file))
+        if (!is_bmp_file())
             return null;
         
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);

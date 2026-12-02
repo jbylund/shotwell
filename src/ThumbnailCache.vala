@@ -57,7 +57,7 @@ public class ThumbnailCache : Object {
         }
     }
     
-    private static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
+    public static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
     
     public delegate void AsyncFetchCallback(Gdk.Pixbuf? pixbuf, Gdk.Pixbuf? unscaled, Dimensions dim,
         Gdk.InterpType interp, Error? err);
@@ -233,6 +233,18 @@ public class ThumbnailCache : Object {
         big._import_thumbnail(source, thumbnails.get(Size.BIG), force);
         medium._import_thumbnail(source, thumbnails.get(Size.MEDIUM), force);
         large._import_thumbnail(source, thumbnails.get(Size.LARGE), force);
+    }
+    
+    // The same for thumbnails that are JPEGs already (what ThumbnailMaker makes): the files are written as they
+    // are, in the order LARGE, BIG, MEDIUM of ALL_SIZES. The source must keep its thumbnails as JPEG files.
+    public static void import_encoded(ThumbnailSource source, EncodedThumbnail[] thumbnails,
+        bool force = false) throws Error {
+        assert(thumbnails.length == ALL_SIZES.length);
+        if (source.get_preferred_thumbnail_format() != PhotoFileFormat.JFIF)
+            throw new IOError.NOT_SUPPORTED("the thumbnails of %s are not JPEG files", source.to_string());
+        
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++)
+            get_cache_for(ALL_SIZES[ctr])._import_encoded(source, thumbnails[ctr], force);
     }
     
     public static void duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {
@@ -530,6 +542,21 @@ public class ThumbnailCache : Object {
         // do NOT store in the in-memory cache ... if a lot of photos are being imported at
         // once, this will blow cache locality, especially when the user is viewing one portion
         // of the collection while new photos are added far off the viewport
+    }
+    
+    private void _import_encoded(ThumbnailSource source, EncodedThumbnail thumbnail, bool force) throws Error {
+        assert(Dimensions(thumbnail.width, thumbnail.height).approx_scaled(size.get_scale()));
+        
+        if (!force) {
+            if (_exists(source))
+                return;
+        } else {
+            _remove(source);
+        }
+        
+        FileOutputStream os = get_source_cached_file(source).replace(null, false, FileCreateFlags.NONE);
+        os.write_all(thumbnail.jpeg.get_data(), null);
+        os.close();
     }
     
     private void _duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {

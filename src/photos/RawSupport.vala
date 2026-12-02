@@ -173,7 +173,10 @@ public class RawSniffer : PhotoFileSniffer {
         processor.output_params->user_flip = GRaw.Flip.NONE;
         
         try {
-            processor.open_file(file.get_path());
+            if (contents != null)
+                processor.open_buffer(contents.get_data());
+            else
+                processor.open_file(file.get_path());
             processor.adjust_sizes_info_only();
         } catch (GRaw.Exception exception) {
             if (exception is GRaw.Exception.UNSUPPORTED_FILE)
@@ -188,6 +191,8 @@ public class RawSniffer : PhotoFileSniffer {
         detected.bits_per_channel = 8;
         
         RawReader reader = new RawReader(file.get_path());
+        if (contents != null)
+            reader.use_contents(contents);
         try {
             detected.metadata = reader.read_metadata();
         } catch (Error err) {
@@ -209,9 +214,23 @@ public class RawSniffer : PhotoFileSniffer {
 
 public class RawReader : PhotoFileReader {
     private PhotoMetadata? cached_metadata = null;
+    private Bytes? contents = null;
 
     public RawReader(string filepath) {
         base (filepath, PhotoFileFormat.RAW);
+    }
+    
+    // The bytes of the file, when the caller has read them already: the metadata and the pictures are then
+    // read from them and the file is not opened
+    public void use_contents(Bytes contents) {
+        this.contents = contents;
+    }
+    
+    private void open(GRaw.Processor processor) throws Error {
+        if (contents != null)
+            processor.open_buffer(contents.get_data());
+        else
+            processor.open_file(get_filepath());
     }
     
     // The metadata of the file, when it has been read already: read_metadata() gives it
@@ -222,7 +241,10 @@ public class RawReader : PhotoFileReader {
     public override PhotoMetadata read_metadata() throws Error {
         if (cached_metadata == null) {
             PhotoMetadata metadata = new PhotoMetadata();
-            metadata.read_from_file(get_file());
+            if (contents != null)
+                metadata.read_from_buffer(contents.get_data());
+            else
+                metadata.read_from_file(get_file());
             cached_metadata = metadata;
         }
         return cached_metadata;
@@ -236,7 +258,7 @@ public class RawReader : PhotoFileReader {
         processor.configure_for_rgb_display(false);
         processor.output_params->user_flip = GRaw.Flip.NONE;
         
-        processor.open_file(get_filepath());
+        open(processor);
         processor.unpack();
         processor.process();
         
@@ -256,7 +278,7 @@ public class RawReader : PhotoFileReader {
         processor.configure_for_rgb_display(half_size);
         processor.output_params->user_flip = GRaw.Flip.NONE;
         
-        processor.open_file(get_filepath());
+        open(processor);
         try {
             if (this.get_role () == Role.THUMBNAIL) {
                 processor.unpack_thumb();

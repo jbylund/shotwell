@@ -20,58 +20,19 @@ public errordomain PhotoError {
     EXPORT_FAILED,
   }
 
+// What a placeholder photo of a file that is opened directly (and is not imported) is made from: see
+// Photo.create_pre_import().
 public class PhotoImportParams {
-    // IN:
     public File file;
-    public File final_associated_file = null;
     public ImportID import_id;
     public PhotoFileSniffer.Options sniffer_options;
-    public string? exif_md5;
-    public string? thumbnail_xxh3;
-    public string? full_xxh3;
-    
-    // IN/OUT:
-    public Thumbnails? thumbnails;
-    
-    // OUT:
     public PhotoRow row = new PhotoRow();
-    public Gee.Collection<string>? keywords = null;
-    // The metadata that prepare_for_import() read from the file, for what is done with the file
-    // next in the same worker (the RAW development) so that it is not read again. Null once used.
-    public PhotoMetadata? metadata = null;
-    // The hierarchical keywords of the file, null if it has none: LibraryPhotoSourceCollection.
-    // postprocess_imported_media() needs them, and the worker has the metadata at hand.
-    public Gee.Set<string>? hierarchical_keywords = null;
-    public PreparedRawDevelopment? raw_development = null;
-    
-    // OUT, for a RAW+JPEG pair: the developed image that the thumbnails were made from and its
-    // developer, see Photo.prepare_pair_thumbnails_for_import(). Null if the thumbnails were
-    // made from the RAW file.
-    public BackingPhotoRow? thumbnails_backing = null;
-    public RawDeveloper thumbnails_developer = RawDeveloper.CAMERA;
-    
-    public PhotoImportParams(File file, File? final_associated_file, ImportID import_id, 
-        PhotoFileSniffer.Options sniffer_options, string? exif_md5, string? thumbnail_xxh3, string? full_xxh3, 
-        Thumbnails? thumbnails = null) {
-        this.file = file;
-        this.final_associated_file = final_associated_file;
-        this.import_id = import_id;
-        this.sniffer_options = sniffer_options;
-        this.exif_md5 = exif_md5;
-        this.thumbnail_xxh3 = thumbnail_xxh3;
-        this.full_xxh3 = full_xxh3;
-        this.thumbnails = thumbnails;
-    }
     
     // Creates a placeholder import.
     public PhotoImportParams.create_placeholder(File file, ImportID import_id) {
         this.file = file;
         this.import_id = import_id;
         this.sniffer_options = PhotoFileSniffer.Options.NO_MD5;
-        this.exif_md5 = null;
-        this.thumbnail_xxh3 = null;
-        this.full_xxh3 = null;
-        this.thumbnails = null;
     }
 }
 
@@ -886,6 +847,29 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         return row.developer;
     }
 
+    // Removes what an import made for the photo when it is not imported after all: the files of its
+    // developments (they are not the user's files, so they are deleted and not trashed) and their rows.
+    public void discard_developments_of_failed_import() {
+        lock (developments) {
+            foreach (BackingPhotoRow bpr in developments.values) {
+                try {
+                    if (bpr.filepath != null)
+                        File.new_for_path(bpr.filepath).delete();
+                } catch (Error err) {
+                    warning("Unable to delete the development of a photo that was not imported %s: %s",
+                        bpr.filepath, err.message);
+                }
+                
+                try {
+                    BackingPhotoTable.get_instance().remove(bpr.id);
+                } catch (DatabaseError err) {
+                    warning("Unable to remove the development of a photo that was not imported: %s", err.message);
+                }
+            }
+            developments.clear();
+        }
+    }
+    
     // Removes a development from the database, filesystem, etc.
     // Returns true if a development was removed, otherwise false.
     private bool delete_raw_development(RawDeveloper d) {
@@ -1151,237 +1135,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         return result;
     }
     
-    // This method interrogates the specified file and returns a PhotoRow with all relevant
-    // information about it.  It uses the PhotoFileInterrogator to do so.  The caller should create
-    // a PhotoFileInterrogator with the proper options prior to calling.  prepare_for_import()
-    // will determine what's been discovered and fill out in the PhotoRow or return the relevant
-    // objects and information.  If Thumbnails is not null, thumbnails suitable for caching or
-    // framing will be returned as well.  Note that this method will call interrogate() and
-    // perform all error-handling; the caller simply needs to construct the object.
-    //
-    // This is the acid-test; if unable to generate a pixbuf or thumbnails, that indicates the 
-    // photo itself is bogus and should be discarded.
-    //
-    // NOTE: This method is thread-safe.
-    public static ImportResult prepare_for_import(PhotoImportParams params) {
-#if MEASURE_IMPORT
-        Timer total_time = new Timer();
-#endif
-        File file = params.file;
-        
-        FileInfo info = null;
-        try {
-            info = file.query_info(DirectoryMonitor.SUPPLIED_ATTRIBUTES,
-                FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-        } catch (Error err) {
-            return ImportResult.FILE_ERROR;
-        }
-        
-        if (info.get_file_type() != FileType.REGULAR)
-            return ImportResult.NOT_A_FILE;
-        
-        if (!is_file_image(file)) {
-            message("Not importing %s: Not an image file", file.get_path());
-            
-            return ImportResult.NOT_AN_IMAGE;
-        }
-
-        if (!PhotoFileFormat.is_file_supported(file)) {
-            message("Not importing %s: Unsupported extension", file.get_path());
-            
-            return ImportResult.UNSUPPORTED_FORMAT;
-        }
-        
-        var timestamp = coarsify_date_time(info.get_modification_date_time());
-        
-        // if the hashes were supplied, don't sniff for them. Only the full hash is required:
-        // - the caller computed thumbnail_xxh3 from the same bytes with the same call, so null
-        //   there means the file has no EXIF thumbnail (or its metadata could not be read), which
-        //   is what the sniffer would find too
-        // - nothing computes exif_md5; the column has been ignored since database version 6
-        if (params.full_xxh3 != null)
-            params.sniffer_options |= PhotoFileSniffer.Options.NO_MD5;
-        
-        // interrogate file for photo information
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(file, params.sniffer_options);
-        try {
-            interrogator.interrogate();
-        } catch (Error err) {
-            warning("Unable to interrogate photo file %s: %s", file.get_path(), err.message);
-            
-            return ImportResult.DECODE_ERROR;
-        }
-        
-        if (interrogator.get_is_photo_corrupted())
-            return ImportResult.NOT_AN_IMAGE;
-        
-        // if not detected photo information, unsupported
-        DetectedPhotoInformation? detected = interrogator.get_detected_photo_information();
-        if (detected == null || detected.file_format == PhotoFileFormat.UNKNOWN)
-            return ImportResult.UNSUPPORTED_FORMAT;
-        
-        // copy over supplied hashes if provided
-        if ((params.sniffer_options & PhotoFileSniffer.Options.NO_MD5) != 0) {
-            detected.exif_md5 = params.exif_md5;
-            detected.thumbnail_xxh3 = params.thumbnail_xxh3;
-            detected.xxh3 = params.full_xxh3;
-            
-            // The caller leaves it out when no row of the library could be found by it (see
-            // LegacyHashes.has_photos_without_full_hash()): it is the same hash of the same bytes
-            // that the caller would have made, and none if the file has no EXIF thumbnail.
-            if (detected.thumbnail_xxh3 == null && detected.metadata != null)
-                detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
-        }
-        
-        params.metadata = detected.metadata;
-        
-        Orientation orientation = Orientation.TOP_LEFT;
-        DateTime? exposure_time = null;
-        string title = "";
-        GpsCoords gps_coords = GpsCoords();
-        string comment = "";
-        Rating rating = Rating.UNRATED;
-        
-#if TRACE_MD5
-        debug("importing hashes %s: exif=%s preview=%s full=%s", file.get_path(), detected.exif_md5,
-            detected.thumbnail_xxh3, detected.xxh3);
-#endif
-        
-        if (detected.metadata != null) {
-            MetadataDateTime? date_time = detected.metadata.get_exposure_date_time();
-            if (date_time != null)
-                exposure_time = date_time.get_timestamp();
-            
-            orientation = detected.metadata.get_orientation();
-            title = detected.metadata.get_title();
-            gps_coords = detected.metadata.get_gps_coords();
-            comment = detected.metadata.get_comment();
-            params.keywords = detected.metadata.get_keywords();
-            if (detected.metadata.has_hierarchical_keywords())
-                params.hierarchical_keywords = detected.metadata.get_hierarchical_keywords();
-            rating = detected.metadata.get_rating();
-        }
-        
-        // verify basic mechanics of photo: RGB 8-bit encoding
-        if (detected.colorspace != Gdk.Colorspace.RGB 
-            || detected.channels < 3 
-            || detected.bits_per_channel != 8) {
-            message("Not importing %s: Unsupported color format", file.get_path());
-            
-            return ImportResult.UNSUPPORTED_FORMAT;
-        }
-        
-        // photo information is initially stored in database in raw, non-modified format ... this is
-        // especially important dealing with dimensions and orientation ... Don't trust EXIF
-        // dimensions, they can lie or not be present
-        params.row.photo_id = PhotoID();
-        params.row.master.filepath = file.get_path();
-        params.row.master.dim = detected.image_dim;
-        params.row.master.filesize = info.get_size();
-        params.row.master.timestamp = timestamp;
-        params.row.exposure_time = exposure_time;
-        params.row.orientation = orientation;
-        params.row.master.original_orientation = orientation;
-        params.row.import_id = params.import_id;
-        params.row.event_id = EventID();
-        params.row.transformations = null;
-        params.row.md5 = detected.md5;
-        params.row.thumbnail_md5 = detected.thumbnail_md5;
-        params.row.exif_md5 = detected.exif_md5;
-        params.row.xxh3 = detected.xxh3;
-        params.row.thumbnail_xxh3 = detected.thumbnail_xxh3;
-        params.row.time_created = 0;
-        params.row.flags = 0;
-        params.row.master.file_format = detected.file_format;
-        params.row.title = title;
-        params.row.gps_coords = gps_coords;
-        params.row.comment = comment;
-        params.row.rating = rating;
-        
-        if (params.thumbnails != null) {
-            ImportResult result = generate_master_thumbnails_for_import(params);
-            if (result != ImportResult.SUCCESS)
-                return result;
-        }
-        
-#if MEASURE_IMPORT
-        debug("IMPORT: total=%lf", total_time.elapsed());
-#endif
-        return ImportResult.SUCCESS;
-    }
-    
-    // Makes params.thumbnails from the master file (for a RAW file, from its embedded thumbnail).
-    private static ImportResult generate_master_thumbnails_for_import(PhotoImportParams params) {
-        PhotoFileReader reader = params.row.master.file_format.create_reader(
-            params.row.master.filepath);
-        reader.set_role (PhotoFileReader.Role.THUMBNAIL);
-        try {
-            ThumbnailCache.generate_for_photo(params.thumbnails, reader, params.row.orientation, 
-                params.row.master.dim);
-        } catch (Error err) {
-            return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
-        }
-        
-        return ImportResult.SUCCESS;
-    }
-    
-    // Makes the thumbnails of a RAW+JPEG pair, after prepare_for_import() (called without
-    // thumbnails) and prepare_raw_development_for_import(). They are made once, from the image
-    // that the photo will show after set_raw_developer(): the camera JPEG if the developer will
-    // be CAMERA, otherwise the development in params.raw_development. These are the thumbnails
-    // that LibraryPhoto.generate_thumbnails() would make after the import, so the camera JPEG
-    // can be attached on the main thread without regenerating them there. The image and its
-    // developer are returned in params.thumbnails_backing and params.thumbnails_developer, for
-    // is_untransformed_development().
-    //
-    // If that image cannot be read, the thumbnails are made from the RAW file as for any other
-    // photo, and params.thumbnails_backing stays null.
-    //
-    // NOTE: This method is thread-safe.
-    public static ImportResult prepare_pair_thumbnails_for_import(PhotoImportParams params) {
-        params.thumbnails = new Thumbnails();
-        params.thumbnails_backing = null;
-        
-        BackingPhotoRow? backing = null;
-        RawDeveloper d = RawDeveloper.CAMERA;
-        if (params.row.master.file_format == PhotoFileFormat.RAW && params.final_associated_file != null) {
-            if (params.raw_development == null) {
-                // the developer will be CAMERA; read the camera JPEG as
-                // import_developed_backing_photo() will
-                backing = new BackingPhotoRow();
-                backing.file_format = PhotoFileFormat.JFIF;
-                backing.filepath = params.final_associated_file.get_path();
-                try {
-                    if (!read_developed_backing_photo(backing))
-                        backing = null;
-                } catch (Error err) {
-                    backing = null;
-                }
-            } else if (params.raw_development.row != null && params.raw_development.readable) {
-                backing = params.raw_development.row;
-                d = params.raw_development.developer;
-            }
-        }
-        
-        if (backing != null) {
-            try {
-                ThumbnailCache.generate_for_untransformed_photo(params.thumbnails,
-                    backing.file_format.create_reader(backing.filepath), backing.original_orientation,
-                    backing.dim);
-                params.thumbnails_backing = backing;
-                params.thumbnails_developer = d;
-                
-                return ImportResult.SUCCESS;
-            } catch (Error err) {
-                debug("Unable to make thumbnails of %s from %s: %s", params.file.get_path(),
-                    backing.filepath, err.message);
-                params.thumbnails = new Thumbnails();
-            }
-        }
-        
-        return generate_master_thumbnails_for_import(params);
-    }
-    
     // Develops an imported RAW file as BatchImport's on_import_files_completed() and then
     // set_raw_developer() will ask for, so that this work is done by the import worker and not
     // by the main thread. The database is not touched; set_raw_developer() adds the result.
@@ -1394,7 +1147,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     //
     // NOTE: This method is thread-safe.
     public static PreparedRawDevelopment? prepare_raw_development_for_import(File master,
-        bool has_camera_development, RawDeveloper default_developer, PhotoMetadata? metadata = null) {
+        bool has_camera_development, RawDeveloper default_developer, PhotoMetadata? metadata = null,
+        Bytes? contents = null) {
         // The choice that on_import_files_completed() makes...
         RawDeveloper d = default_developer;
         if (d == RawDeveloper.CAMERA && !has_camera_development)
@@ -1413,6 +1167,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         RawReader? raw_reader = reader as RawReader;
         if (metadata != null && raw_reader != null)
             raw_reader.use_metadata(metadata);
+        if (contents != null && raw_reader != null)
+            raw_reader.use_contents(contents);
         
         PreparedRawDevelopment prepared = new PreparedRawDevelopment();
         prepared.embedded_available = is_embedded_development_available(reader);
@@ -5345,7 +5101,9 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     
     public static LibraryPhotoSourceCollection global = null;
     
-    private bool block_thumbnail_generation = false;
+    // While set, a change of the photo does not make new thumbnails: the import sets it for the changes that it
+    // makes to a photo whose thumbnails it has made from the image the photo shows
+    public bool block_thumbnail_generation = false;
     private OneShotScheduler thumbnail_scheduler = null;
     private Gee.Collection<string>? import_keywords;
     private Gee.Set<string>? import_hierarchical_keywords;
@@ -5371,19 +5129,20 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
             upgrade_rating_flags(row.flags);
     }
 
-    private LibraryPhoto.from_import_params(PhotoImportParams import_params) {
-        base (import_params.row);
+    private LibraryPhoto.from_import(PhotoRow row, Gee.Collection<string>? keywords,
+        Gee.Set<string>? hierarchical_keywords) {
+        base (row);
         
-        this.import_keywords = import_params.keywords;
-        this.import_hierarchical_keywords = import_params.hierarchical_keywords;
+        this.import_keywords = keywords;
+        this.import_hierarchical_keywords = hierarchical_keywords;
         thumbnail_scheduler = new OneShotScheduler("LibraryPhoto", generate_thumbnails);
         
         // if marked in a state where they're held in an orphanage, rehydrate their backlinks
-        if ((import_params.row.flags & (FLAG_TRASH | FLAG_OFFLINE)) != 0)
-            rehydrate_backlinks(global, import_params.row.backlinks);
+        if ((row.flags & (FLAG_TRASH | FLAG_OFFLINE)) != 0)
+            rehydrate_backlinks(global, row.backlinks);
         
-        if ((import_params.row.flags & (FLAG_HIDDEN | FLAG_FAVORITE)) != 0)
-            upgrade_rating_flags(import_params.row.flags);
+        if ((row.flags & (FLAG_HIDDEN | FLAG_FAVORITE)) != 0)
+            upgrade_rating_flags(row.flags);
     }
     
     public static void init(ProgressMonitor? monitor = null) {
@@ -5427,9 +5186,10 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     // has not already been inserted in the database.  See PhotoTable.add() for which fields are
     // used and which are ignored.  The PhotoRow itself will be modified with the remaining values
     // as they are stored in the database.
-    public static ImportResult import_create(PhotoImportParams params, out LibraryPhoto photo) {
+    public static ImportResult import_create(PhotoRow row, Gee.Collection<string>? keywords,
+        Gee.Set<string>? hierarchical_keywords, out LibraryPhoto photo) {
         // add to the database
-        PhotoID photo_id = PhotoTable.get_instance().add(params.row);
+        PhotoID photo_id = PhotoTable.get_instance().add(row);
         if (photo_id.is_invalid()) {
             photo = null;
             
@@ -5437,12 +5197,14 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         }
         
         // create local object but don't add to global until thumbnails generated
-        photo = new LibraryPhoto.from_import_params(params);
+        photo = new LibraryPhoto.from_import(row, keywords, hierarchical_keywords);
         
         return ImportResult.SUCCESS;
     }
     
     public static void import_failed(LibraryPhoto photo) {
+        photo.discard_developments_of_failed_import();
+        
         try {
             PhotoTable.get_instance().remove(photo.get_photo_id());
         } catch (DatabaseError err) {
