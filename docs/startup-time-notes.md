@@ -146,3 +146,41 @@ Branch `joe/bench-fingerprint` (on the fork, on top of `joe/bench`): with `FINGE
 ## Deferred by the owner (2026-12-02)
 
 Lazy loading (building the folders tree rows, views or objects when they are needed), partitioning by date and any other change of **what** is built at start-up are not part of this pass; they stay in the ideas above.
+
+## The three channels, and the three together (2026-12-02)
+
+Three agents each took one channel (`startup-channels.md`, `startup-channel-N-*.md`), on the baseline `joe/startup/base`, each measured alone: three interleaved runs, baseline included, fingerprint equal. Figures are the agents' own (`import_start_s`, medians), with notes on each branch (`docs/startup-channel-N-notes.md`).
+
+| Channel | Branch (on the fork) | 500,000 photos | 1,000,000 photos | What it changed |
+|---|---|---:|---:|---|
+| 1. Folders branch | `joe/startup/ch1-folders` | 9.40 to 7.82 s (-17%) | 19.78 to 16.63 s (-16%) | the folder of a photo is found by its path string; before, a `GFile` was made with `get_parent()` and its path canonicalised for each of the 8 or so ancestors of each photo (the second change, one `store.set` call for the four columns of a row, is within the noise) |
+| 2. Collections and views | `joe/startup/ch2-collections-views` | 9.07 to 7.55 s (-17%) | 19.07 to 15.62 s (-18%) | `add_sources` looked up the monitors with `monitors.get(sources)` for each source, which allocated a collection each time (the main change, -13% alone); the views altered while frozen are queued in a list and emitted per view only if someone listens; the `Thumbnail` constructor reads dimensions, name and comment once; `DataCollection` tells membership from the object |
+| 3. Objects | `joe/startup/ch3-objects` | 9.15 to 8.45 s (-8%) | 19.63 to 18.16 s (-7.5%) | the events read the media of all events with one `SELECT` for each table, not one query for each event; for a batch of 10,000 photos or more the file-size map and the `by_master_file` map are filled by two worker threads (**thread safety was read from the code and not stress tested**) |
+
+**Together** (`joe/startup/all`: the three merged on `joe/startup/base`; one conflict, in `test/meson.build`; **the branch of channel 1 had dropped the `sorted-list` test from `test/meson.build`, which the merge restores**; 7 of 7 unit tests pass), measured by me, 3 interleaved runs, same snapshots, monitor on:
+
+| Photos | Baseline | Together | Change | Upstream master |
+|---:|---:|---:|---:|---:|
+| 100,000 | 1.79 s | **1.04 s** | -42% (1.7 times faster) | 2.83 s |
+| 500,000 | 9.14 s | **5.12 s** | -44% (1.8 times) | 16.2 s |
+| 1,000,000 | 18.81 s | **10.49 s** | -44% (1.8 times) | 38.0 s |
+
+The effects add up (16% + 18% + 7.5% = 41.5% against 44% together). **The fingerprint is identical to the baseline's in all runs at the three sizes**, including the objects: counts, the sidebar rows and their hash, the order of the open page, and the hash of every photo's and every event's fields (channel 3's extension; raw lines `import-measurements/startup-2026-12-02/integration-lines.txt`). Against upstream master the combination is 2.7 times faster at 100,000 photos, 3.2 times at 500,000 and 3.6 times at 1,000,000.
+
+**Not covered by the fingerprint:** the "Last Import" and "No Event" views (channel 2 found that they scan 1,000,000 photos to hold 1 and 0, 0.76 and 0.87 s on the baseline, 0.14 s each now); the order of iteration of maps that callers could see (the agents left `filesize_to_photo` and `ViewCollection.source_map` alone for that reason); the behaviour in a window (the sidebar test covers the tree, not drag and drop).
+
+## What is left
+
+From the agents' reports (the first three are by their own measurement or reading; all need a profile of the combination to be sized):
+- **Signal connects:** 3 per photo, about 0.3 to 0.45 s of the main thread (channel 3, guess that they are `g_signal_connect_object`); needs a change in `Photo.vala` and `MediaSource`, which v2 rewrote.
+- **The per-event `ViewCollection.add_many`:** 33,325 views, about 1.0 s in `Event.init`; channel 2's code, channel 3's call site.
+- **The Library view fill:** about 2.1 s after channel 2's changes; the floor of its structures is about 0.3 s, the rest is cache misses on cold objects, `Thumbnail` construction and signals (channel 2).
+- **Everything that would change what is built** (lazy loading, partitioning, building on first exposure: each `Thumbnail` connects two handlers to `Tag.global`, 2,000,000 connections that return at once until the thumbnail is exposed): deferred by the owner for this pass; the evidence is in the channel notes.
+- The floor of 2 to 3 s (everything in memory, nothing derived) against 10.5 s now: **about 4 times**.
+
+## Follow-ups
+
+1. A stress test of the threaded map fill of channel 3 (and a second reader of that change) before it goes anywhere upstream.
+2. Fix the `sorted-list` entry that channel 1's branch dropped from `test/meson.build` (or leave the branch and take the integration branch's file).
+3. Profile `joe/startup/all` at 1,000,000 photos (`PERF_STARTUP=1`, `PERF_MODE=fp` or timers: DWARF stacks lose frames below Gee and GLib) to see what the 10.5 s are made of now.
+4. Decide how the changes are split into pull requests (they are already one logical change each: nine commits across the three channels plus the baseline's seven and the sidebar change of PR 66); upstream candidates need the measurements above and the fingerprint.
