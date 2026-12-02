@@ -53,6 +53,9 @@ public void register_types_used_by_threads() {
     
     foreach (Type type in types)
         assert(type != Type.INVALID);
+    // the re-import of a changed file by the library monitor (PhotoMonitor's jobs)
+    foreach (Type type in Photo.get_reimport_types())
+        assert(type != Type.INVALID);
 
 #if BENCHMARK
     // from here on a registration on any other thread stops the process (util/type-registration-check.c)
