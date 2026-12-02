@@ -40,6 +40,10 @@ public class ImportRequest : Object {
         if (file == null && !job.prepare(out file, out copy_to_library, cancellable))
             throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
 
+        // a job can make the file associated with its own (a camera downloads the JPEG of a RAW file with it)
+        if (associated == null)
+            associated = job.get_associated_file();
+
         if (associated == null && associated_job != null) {
             try {
                 if (!associated_job.prepare(out associated, out copy_to_library, cancellable))

@@ -199,13 +199,18 @@ private string escape(string? str) {
 // A file that is made when the import asks for it, by copying a file into the library, one at a time and in
 // order, the way the import from a camera downloads its files (SHOTWELL_BENCHMARK_LAZY_JOBS=1 imports the files
 // of the source folder as these jobs; it is how the import of jobs that are not files is tested without a
-// camera). A RAW file with a JPEG of its name has the JPEG as its associated file, as the camera does it.
+// camera). A RAW file with a JPEG of its name has the JPEG as its associated file, as the camera does it
+// (pair_lazy_jobs()): the RAW file's job copies both, and the JPEG has no job of its own.
 internal class LazyCopyJob : BatchImportJob {
     private File source;
     private DateTime modified;
     private uint64 filesize;
     private LazyCopyJob? associated = null;
     private BackingPhotoRow? associated_row = null;
+
+    public File get_source() {
+        return source;
+    }
 
     public LazyCopyJob(File source) throws Error {
         this.source = source;
@@ -275,6 +280,45 @@ internal class LazyCopyJob : BatchImportJob {
     public override File? get_associated_file() {
         return (associated_row != null) ? File.new_for_path(associated_row.filepath) : null;
     }
+}
+
+// Pairs the jobs the way the import page pairs the files of a camera: a RAW file and a JPEG of the same name in
+// the same folder, when there is exactly one of each, are one job with the JPEG as its associated job.
+private void pair_lazy_jobs(Gee.List<BatchImportJob> jobs) {
+    var by_name = new Gee.HashMap<string, Gee.ArrayList<LazyCopyJob>>();
+    foreach (BatchImportJob job in jobs) {
+        File source = ((LazyCopyJob) job).get_source();
+        string name, extension;
+        disassemble_filename(source.get_basename(), out name, out extension);
+        string key = Path.build_filename(source.get_parent().get_path(), name);
+        if (!by_name.has_key(key))
+            by_name.set(key, new Gee.ArrayList<LazyCopyJob>());
+        by_name.get(key).add((LazyCopyJob) job);
+    }
+
+    var paired = new Gee.HashSet<BatchImportJob>();
+    foreach (Gee.ArrayList<LazyCopyJob> group in by_name.values) {
+        LazyCopyJob? raw = null, jpeg = null;
+        int raws = 0, jpegs = 0;
+        foreach (LazyCopyJob job in group) {
+            string name, extension;
+            disassemble_filename(job.get_source().get_basename(), out name, out extension);
+            if (extension == null)
+                continue;
+            if (RawFileFormatProperties.get_instance().is_recognized_extension(extension)) {
+                raw = job;
+                raws++;
+            } else if (JfifFileFormatProperties.get_instance().is_recognized_extension(extension)) {
+                jpeg = job;
+                jpegs++;
+            }
+        }
+        if (raws == 1 && jpegs == 1) {
+            raw.set_associated(jpeg);
+            paired.add(jpeg);
+        }
+    }
+    jobs.remove_all(paired);
 }
 
 private void add_lazy_jobs(Gee.List<BatchImportJob> jobs, File dir) {
@@ -427,9 +471,10 @@ public void start(string dir) {
             source_dir.get_path(), library_dir.get_path());
 
     Gee.ArrayList<BatchImportJob> jobs = new Gee.ArrayList<BatchImportJob>();
-    if (Environment.get_variable("SHOTWELL_BENCHMARK_LAZY_JOBS") == "1")
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_LAZY_JOBS") == "1") {
         add_lazy_jobs(jobs, source_dir);
-    else
+        pair_lazy_jobs(jobs);
+    } else
         jobs.add(new FileImportJob(source_dir, !AppDirs.is_in_import_dir(source_dir), true));
 
     batch_import = new BatchImport(jobs, "benchmark_import", null);
