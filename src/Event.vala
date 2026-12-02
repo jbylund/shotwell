@@ -164,6 +164,9 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     private static EventTable event_table = null;
     
+    // The media of all the events, while Event.init() makes the events; null otherwise.
+    private static Gee.ArrayList<EventMediaIndex>? startup_media = null;
+    
     private EventID event_id;
     private string? raw_name;
     private MediaSource primary_source;
@@ -183,14 +186,22 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         this.raw_name = event_row.name;
         this.comment = event_row.comment;
         
-        Gee.Collection<string> event_source_ids =
-            MediaCollectionRegistry.get_instance().get_source_ids_for_event_id(event_id);
         Gee.ArrayList<ThumbnailView> event_thumbs = new Gee.ArrayList<ThumbnailView>();
-        foreach (string current_source_id in event_source_ids) {
-            MediaSource? media =
-                MediaCollectionRegistry.get_instance().fetch_media(current_source_id);
-            if (media != null)
+        if (startup_media != null) {
+            Gee.ArrayList<MediaSource> event_media = new Gee.ArrayList<MediaSource>();
+            foreach (EventMediaIndex index in startup_media)
+                index.add_media_of_event(event_id, event_media);
+            foreach (MediaSource media in event_media)
                 event_thumbs.add(new ThumbnailView(media));
+        } else {
+            Gee.Collection<string> event_source_ids =
+                MediaCollectionRegistry.get_instance().get_source_ids_for_event_id(event_id);
+            foreach (string current_source_id in event_source_ids) {
+                MediaSource? media =
+                    MediaCollectionRegistry.get_instance().fetch_media(current_source_id);
+                if (media != null)
+                    event_thumbs.add(new ThumbnailView(media));
+            }
         }
         
         view = new ViewCollection("ViewCollection for Event %s".printf(event_id.id.to_string()));
@@ -272,6 +283,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         Gee.ArrayList<Event> unlinked = new Gee.ArrayList<Event>();
 
         Gee.ArrayList<EventRow?> event_rows = event_table.get_events();
+        startup_media = MediaCollectionRegistry.get_instance().create_event_media_indexes();
         int count = event_rows.size;
         for (int ctr = 0; ctr < count; ctr++) {
             Event event = new Event(event_rows[ctr]);
@@ -291,6 +303,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             unlinked.add(event);
         }
         
+        startup_media = null;
         global.add_many(events);
         global.init_add_many_unlinked(unlinked);
     }

@@ -27,6 +27,40 @@ public class BackingFileState {
     }
 }
 
+// The media of every event of one collection, read from the database at once: the ids sorted by
+// event and then by id (the order in which the database returns the media of one event).
+public class EventMediaIndex {
+    private MediaSourceCollection collection;
+    private int64[] event_ids;
+    private int64[] ids;
+    
+    public EventMediaIndex(MediaSourceCollection collection, owned int64[] event_ids,
+        owned int64[] ids) {
+        this.collection = collection;
+        this.event_ids = (owned) event_ids;
+        this.ids = (owned) ids;
+    }
+    
+    // Adds the media of the event that the collection holds, in the order of their ids.
+    public void add_media_of_event(EventID event_id, Gee.Collection<MediaSource> media) {
+        int low = 0;
+        int high = event_ids.length;
+        while (low < high) {
+            int mid = low + (high - low) / 2;
+            if (event_ids[mid] < event_id.id)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        
+        for (int ctr = low; ctr < event_ids.length && event_ids[ctr] == event_id.id; ctr++) {
+            MediaSource? source = collection.fetch_by_event_media_id(ids[ctr]);
+            if (source != null)
+                media.add(source);
+        }
+    }
+}
+
 public abstract class MediaSource : ThumbnailSource, Indexable {
     public virtual signal void master_replaced(File old_file, File new_file) {
     }
@@ -606,6 +640,13 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
     }
 
     public abstract Gee.Collection<string> get_event_source_ids(EventID event_id);
+    
+    // Reads the media of all the events from the database at once.
+    public abstract EventMediaIndex create_event_media_index();
+    
+    public MediaSource? fetch_by_event_media_id(int64 numeric_id) {
+        return fetch_by_numeric_id(numeric_id);
+    }
 
     public Gee.Collection<MediaSource> get_trashcan_contents() {
         return (Gee.Collection<MediaSource>) get_trashcan().get_all();
@@ -896,6 +937,15 @@ public class MediaCollectionRegistry {
         foreach (MediaSourceCollection current_collection in get_all()) {
             result.add_all(current_collection.get_event_source_ids(event_id));
         }
+        
+        return result;
+    }
+    
+    // The media of all the events, one index for each collection, in the order of get_all().
+    public Gee.ArrayList<EventMediaIndex> create_event_media_indexes() {
+        Gee.ArrayList<EventMediaIndex> result = new Gee.ArrayList<EventMediaIndex>();
+        foreach (MediaSourceCollection current_collection in get_all())
+            result.add(current_collection.create_event_media_index());
         
         return result;
     }
