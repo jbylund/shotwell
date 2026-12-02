@@ -106,7 +106,7 @@ private class WebpSniffer : GlycinSniffer {
         // Rely on GdkSniffer to detect corruption
         is_corrupted = false;
         
-        if (!is_webp(file))
+        if (!is_webp(file, null, open_input()))
             return null;
         
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);
@@ -133,8 +133,8 @@ private class WebpMetadataWriter : PhotoFileMetadataWriter {
     }
 }
 
-public bool is_webp(File file, Cancellable? cancellable = null) throws Error {
-    var ins = file.read();
+public bool is_webp(File file, Cancellable? cancellable = null, InputStream? stream = null) throws Error {
+    var ins = (stream != null) ? stream : file.read();
 
     uint8 buffer[12];
     try {

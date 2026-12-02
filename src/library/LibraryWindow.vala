@@ -84,6 +84,12 @@ public class LibraryWindow : AppWindow {
     
     // Sidebar tree and roots (ordered by SidebarRootPosition)
     private Sidebar.Tree sidebar_tree;
+    
+#if BENCHMARK
+    public Gtk.TreeModel? get_sidebar_model_for_benchmark() {
+        return sidebar_tree.get_model();
+    }
+#endif
     private Library.Branch library_branch = new Library.Branch();
     private Tags.Branch tags_branch = new Tags.Branch();
     private Folders.Branch folders_branch = new Folders.Branch();
@@ -1212,6 +1218,10 @@ public class LibraryWindow : AppWindow {
         return (get_current_page() is CheckerboardPage) ? is_search_toolbar_visible : false;
     }
     
+    // Shared by all pages. install_view_filter() ignores a filter that is already installed, so
+    // showing a page again neither adds another filter to its view nor filters its items again.
+    private DisabledViewFilter disabled_view_filter = new DisabledViewFilter();
+
     // Turns the search bar on or off.  Note that if show is true, page must not be null.
     private void toggle_search_bar(bool show, CheckerboardPage? page = null) {
         search_toolbar.set_reveal_child(show);
@@ -1221,7 +1231,7 @@ public class LibraryWindow : AppWindow {
             page.get_view().install_view_filter(page.get_search_view_filter());
         } else {
             if (page != null)
-                page.get_view().install_view_filter(new DisabledViewFilter());
+                page.get_view().install_view_filter(disabled_view_filter);
         }
     }
     
@@ -1298,14 +1308,16 @@ public class LibraryWindow : AppWindow {
     }
     
     private void on_update_properties() {
-        properties_scheduler.at_idle();
+        // Rebuilding the properties is expensive, and nobody can read a summary that changes more
+        // than a few times a second, so collapse a burst of changes into one update.
+        properties_scheduler.after_timeout(50, false);
     }
     
     private void on_update_properties_now() {
         if (bottom_frame.visible)
             basic_properties.update_properties(get_current_page());
 
-        if (extended_properties.visible)
+        if (extended_properties_revealer.get_reveal_child())
             extended_properties.update_properties(get_current_page());
     }
     

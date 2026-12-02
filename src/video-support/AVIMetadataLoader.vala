@@ -6,6 +6,12 @@ public class AVIMetadataLoader {
 
     private File file = null;
 
+    // AVIChunk is private to this library: see TypeRegistration.register_types_used_by_threads
+    public static void register_types() {
+        Type type = typeof(AVIChunk);
+        assert(type != Type.INVALID);
+    }
+
     // A numerical date string, i.e 2010:01:28 14:54:25
     private const int NUMERICAL_DATE_LENGTH = 19;
 

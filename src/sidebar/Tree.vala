@@ -12,22 +12,24 @@ public class Sidebar.Tree : Gtk.TreeView {
     
     private class EntryWrapper : Object {
         public Sidebar.Entry entry;
-        public Gtk.TreeRowReference row;
+        // A tree store keeps the iterator of a row valid until the row is removed, which is when the
+        // wrapper is replaced or dropped. A Gtk.TreeRowReference would do the same, but the model
+        // updates every live reference when any row is inserted or deleted, so inserting N rows
+        // costs N times the number of rows.
+        private unowned Gtk.TreeModel model;
+        private Gtk.TreeIter iter;
         
-        public EntryWrapper(Gtk.TreeModel model, Sidebar.Entry entry, Gtk.TreePath path) {
+        public EntryWrapper(Gtk.TreeModel model, Sidebar.Entry entry, Gtk.TreeIter iter) {
             this.entry = entry;
-            this.row = new Gtk.TreeRowReference(model, path);
+            this.model = model;
+            this.iter = iter;
         }
         
         public Gtk.TreePath get_path() {
-            return row.get_path();
+            return model.get_path(iter);
         }
         
         public Gtk.TreeIter get_iter() {
-            Gtk.TreeIter iter;
-            bool valid = row.get_model().get_iter(out iter, get_path());
-            assert(valid);
-            
             return iter;
         }
 
@@ -39,8 +41,8 @@ public class Sidebar.Tree : Gtk.TreeView {
     private class RootWrapper : EntryWrapper {
         public int root_position;
         
-        public RootWrapper(Gtk.TreeModel model, Sidebar.Entry entry, Gtk.TreePath path, int root_position) {
-            base (model, entry, path);
+        public RootWrapper(Gtk.TreeModel model, Sidebar.Entry entry, Gtk.TreeIter iter, int root_position) {
+            base (model, entry, iter);
             
             this.root_position = root_position;
         }
@@ -519,7 +521,7 @@ public class Sidebar.Tree : Gtk.TreeView {
             store.append(out insertion_iter, null);
         
         associate_wrapper(insertion_iter,
-            new RootWrapper(store, branch.get_root(), store.get_path(insertion_iter), position));
+            new RootWrapper(store, branch.get_root(), insertion_iter, position));
         
         // mirror the branch's initial contents from below the root down, let the signals handle
         // future work
@@ -542,7 +544,7 @@ public class Sidebar.Tree : Gtk.TreeView {
     }
     
     private void associate_entry(Gtk.TreeIter assoc_iter, Sidebar.Entry entry) {
-        associate_wrapper(assoc_iter, new EntryWrapper(store, entry, store.get_path(assoc_iter)));
+        associate_wrapper(assoc_iter, new EntryWrapper(store, entry, assoc_iter));
     }
     
     private void associate_wrapper(Gtk.TreeIter assoc_iter, EntryWrapper wrapper) {
@@ -551,10 +553,13 @@ public class Sidebar.Tree : Gtk.TreeView {
         assert(!entry_map.has_key(entry));
         entry_map.set(entry, wrapper);
         
-        store.set(assoc_iter, Columns.NAME, get_name_for_entry(entry));
-        store.set(assoc_iter, Columns.TOOLTIP, guarded_markup_escape_text(entry.get_sidebar_tooltip()));
-        store.set(assoc_iter, Columns.WRAPPER, wrapper);
-        load_entry_icons(assoc_iter);
+        // one call: the model announces each call as a changed row
+        store.set(assoc_iter,
+            Columns.NAME, get_name_for_entry(entry),
+            Columns.TOOLTIP, guarded_markup_escape_text(entry.get_sidebar_tooltip()),
+            Columns.WRAPPER, wrapper,
+            Columns.ICON, get_icon_for_entry(entry),
+            -1);
         
         entry.sidebar_tooltip_changed.connect(on_sidebar_tooltip_changed);
         entry.sidebar_icon_changed.connect(on_sidebar_icon_changed);
@@ -582,7 +587,7 @@ public class Sidebar.Tree : Gtk.TreeView {
         bool removed = entry_map.unset(entry);
         assert(removed);
         
-        EntryWrapper new_wrapper = new EntryWrapper(store, entry, store.get_path(new_iter));
+        EntryWrapper new_wrapper = new EntryWrapper(store, entry, new_iter);
         entry_map.set(entry, new_wrapper);
         
         store.set(new_iter, Columns.NAME, get_name_for_entry(entry));
@@ -845,21 +850,22 @@ public class Sidebar.Tree : Gtk.TreeView {
         destroying_page(entry, page);
     }
     
+    private Icon? get_icon_for_entry(Sidebar.Entry entry) {
+        try {
+            string? name = entry.get_sidebar_icon();
+            if (name != null)
+                return Icon.new_for_string(name);
+        } catch (Error e) { }
+        
+        return null;
+    }
+    
     private void load_entry_icons(Gtk.TreeIter iter) {
         EntryWrapper? wrapper = get_wrapper_at_iter(iter);
-        Icon? icon = null;
         if (wrapper == null)
             return;
-
-        try {
-            string? name = wrapper.entry.get_sidebar_icon();
-            if (name != null) {
-                icon = Icon.new_for_string (name);
-            }
-        } catch (Error e) { }
-
-
-        store.set(iter, Columns.ICON, icon);
+        
+        store.set(iter, Columns.ICON, get_icon_for_entry(wrapper.entry));
     }
     
     private bool on_selection(Gtk.TreeSelection selection, Gtk.TreeModel model, Gtk.TreePath path,

@@ -1,0 +1,17 @@
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index 0c511bec..2a52144d 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -1113,6 +1113,12 @@ public class ImportPage : CheckerboardPage {
+         refresh_cancellable = new Cancellable();
+ 
+         dcamera.set_cancellable(refresh_cancellable);
++        string? bench_listing_cancel = Environment.get_variable("SHOTWELL_BENCH_CANCEL_LISTING_MS");
++        if (bench_listing_cancel != null)
++            Timeout.add_once(int.parse(bench_listing_cancel), () => {
++                bench_items_at_cancel = -2;
++                on_cancel_refresh();
++            });
+         // Setup progressbar here. All camera interaction starting below might take quite some time. 
+         // Keep the user entertained
+         progress_bar.set_ellipsize(Pango.EllipsizeMode.NONE);

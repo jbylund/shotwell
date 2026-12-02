@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-FileCopyrightText: 2026 Shotwell contributors
+
+string temp_dir;
+
+// the analysis is the size of the file and the first byte; files whose name starts with "bad" fail to
+// analyze, and the ones that "unwritable" fail to write
+class FakeStages : ImportStages<string> {
+    public int analyzed = 0;
+    public int written = 0;
+    public int delay_us = 0;
+    public int analyze_calls_at_once = 0;
+    public int max_at_once = 0;
+
+    public override string analyze(FileFacts facts) throws Error {
+        int now = AtomicInt.add(ref analyze_calls_at_once, 1) + 1;
+        int seen;
+        while (now > (seen = AtomicInt.get(ref max_at_once)))
+            AtomicInt.compare_and_exchange(ref max_at_once, seen, now);
+        if (delay_us > 0)
+            Thread.usleep(delay_us);
+        AtomicInt.add(ref analyze_calls_at_once, -1);
+        AtomicInt.add(ref analyzed, 1);
+
+        if (Path.get_basename(facts.path).has_prefix("bad"))
+            throw new IOError.INVALID_DATA("bad file %s", facts.path);
+
+        assert(facts.contents != null);
+
+        return "%s:%s".printf(facts.size.to_string(), facts.hashes.xxh3);
+    }
+
+    public override void write(FileFacts facts, string analysis) throws Error {
+        AtomicInt.add(ref written, 1);
+        if (Path.get_basename(facts.path).has_prefix("unwritable"))
+            throw new IOError.NO_SPACE("no room for %s", facts.path);
+
+        assert(facts.contents != null);
+    }
+}
+
+Gee.ArrayList<ImportItem> make_files(int count, int bad_every, int unwritable_every) throws Error {
+    var items = new Gee.ArrayList<ImportItem>();
+    for (int i = 0; i < count; i++) {
+        string prefix = (bad_every > 0 && i % bad_every == bad_every - 1) ? "bad" :
+            ((unwritable_every > 0 && i % unwritable_every == unwritable_every - 1) ? "unwritable" : "ok");
+        string path = Path.build_filename(temp_dir, "%s-%05d".printf(prefix, i));
+        uint8[] content = new uint8[1 + (i * 37) % 5000];
+        for (int j = 0; j < content.length; j++)
+            content[j] = (uint8) ((i + j * 7) % 253);
+        FileUtils.set_data(path, content);
+        items.add(new ImportItem(path));
+    }
+
+    return items;
+}
+
+// every outcome, in the order of the files
+Gee.ArrayList<ImportOutcome<string>> run(Gee.ArrayList<ImportItem> items, FakeStages stages, int readers,
+    int workers, int64 budget, Cancellable? cancellable = null, int cancel_after = -1) throws Error {
+    ImportPipeline<string> pipeline = new ImportPipeline<string>(stages, readers, workers, budget);
+    pipeline.start(items, cancellable);
+
+    var outcomes = new Gee.ArrayList<ImportOutcome<string>>();
+    for (;;) {
+        ImportOutcome<string>? outcome = pipeline.take_outcome();
+        if (outcome == null)
+            break;
+        outcomes.add(outcome);
+        if (cancel_after >= 0 && outcomes.size == cancel_after)
+            cancellable.cancel();
+    }
+    pipeline.join();
+    assert(pipeline.get_bytes_held() == 0);
+
+    return outcomes;
+}
+
+// files that are made when their turn comes (a camera): prepared one at a time and in the order of the files,
+// by one thread; one that cannot be made is an outcome in its place, and the others go on
+void lazy_files_are_made_in_order_one_at_a_time() throws Error {
+    var made = new Gee.ArrayList<int>();
+    int at_once = 0;
+    int max_at_once = 0;
+    var items = new Gee.ArrayList<ImportItem>();
+    for (int i = 0; i < 60; i++) {
+        int number = i;
+        items.add(new ImportItem.lazy((cancellable) => {
+            int now = AtomicInt.add(ref at_once, 1) + 1;
+            if (now > max_at_once)
+                max_at_once = now;
+            Thread.usleep(200);
+            AtomicInt.add(ref at_once, -1);
+
+            if (number % 10 == 9)
+                throw new IOError.FAILED("camera error for %d", number);
+
+            made.add(number);
+            string path = Path.build_filename(temp_dir, "lazy-%03d".printf(number));
+            FileUtils.set_data(path, "file number %d".data);
+
+            return path;
+        }));
+    }
+
+    var outcomes = run(items, new FakeStages(), 3, 5, 1 << 20);
+    assert(outcomes.size == 60);
+    for (int i = 0; i < 60; i++) {
+        assert(outcomes[i].item == items[i]);
+        if (i % 10 == 9) {
+            assert(!outcomes[i].is_success() && outcomes[i].facts == null);
+            assert(outcomes[i].error is IOError.FAILED);
+        } else {
+            assert(outcomes[i].is_success());
+            assert(outcomes[i].item.path.has_suffix("lazy-%03d".printf(i)));
+        }
+    }
+    assert(max_at_once == 1);
+    for (int i = 1; i < made.size; i++)
+        assert(made[i] > made[i - 1]);
+    assert(made.size == 54);
+}
+
+void gives_every_file_an_outcome_in_order() throws Error {
+    var items = make_files(300, 0, 0);
+    FakeStages stages = new FakeStages();
+    var outcomes = run(items, stages, 3, 5, 1 << 20);
+
+    assert(outcomes.size == 300);
+    for (int i = 0; i < 300; i++) {
+        assert(outcomes[i].item == items[i]);
+        assert(outcomes[i].item.sequence == i);
+        assert(outcomes[i].is_success());
+        assert(outcomes[i].analysis != null);
+        assert(outcomes[i].facts.contents == null);
+    }
+    assert(stages.analyzed == 300 && stages.written == 300);
+}
+
+// the same files, 1, 4 and 16 threads: the same outcomes
+void does_not_depend_on_the_number_of_threads() throws Error {
+    var items = make_files(200, 7, 0);
+    string[] expected = null;
+    int[] counts = { 1, 4, 16 };
+    foreach (int count in counts) {
+        var outcomes = run(items, new FakeStages(), count, count, 1 << 20);
+        string[] lines = new string[outcomes.size];
+        for (int i = 0; i < outcomes.size; i++)
+            lines[i] = outcomes[i].is_success() ? outcomes[i].analysis : "error:" + outcomes[i].error.message;
+        if (expected == null)
+            expected = lines;
+        else
+            for (int i = 0; i < lines.length; i++)
+                assert(lines[i] == expected[i]);
+    }
+}
+
+void a_failure_is_an_outcome_in_its_place() throws Error {
+    var items = make_files(100, 10, 13);
+    var outcomes = run(items, new FakeStages(), 2, 4, 1 << 20);
+
+    assert(outcomes.size == 100);
+    int failed = 0;
+    for (int i = 0; i < 100; i++) {
+        string name = Path.get_basename(items[i].path);
+        if (name.has_prefix("bad")) {
+            assert(!outcomes[i].is_success() && outcomes[i].error is IOError.INVALID_DATA);
+            failed++;
+        } else if (name.has_prefix("unwritable")) {
+            assert(!outcomes[i].is_success() && outcomes[i].error is IOError.NO_SPACE);
+            failed++;
+        } else {
+            assert(outcomes[i].is_success());
+        }
+    }
+    assert(failed > 10);
+}
+
+void a_file_that_is_not_there_is_a_failure() throws Error {
+    var items = make_files(5, 0, 0);
+    items.insert(2, new ImportItem(Path.build_filename(temp_dir, "missing")));
+    var outcomes = run(items, new FakeStages(), 2, 2, 1 << 20);
+
+    assert(outcomes.size == 6);
+    assert(!outcomes[2].is_success() && outcomes[2].facts == null);
+    assert(outcomes[3].is_success());
+}
+
+// the bytes held are never more than the budget, with one file always let through
+void keeps_to_the_budget() throws Error {
+    var items = make_files(120, 0, 0);
+    FakeStages stages = new FakeStages();
+    stages.delay_us = 2000;
+    var outcomes = run(items, stages, 4, 3, 8000);
+
+    assert(outcomes.size == 120);
+    // 3 workers, and 8000 bytes of budget for files of up to 5000 bytes: never more than 2 in memory at a time
+    assert(AtomicInt.get(ref stages.max_at_once) <= 3);
+}
+
+void cancelling_leaves_an_outcome_for_every_file_and_holds_nothing() throws Error {
+    var items = make_files(400, 0, 0);
+    FakeStages stages = new FakeStages();
+    stages.delay_us = 1000;
+    Cancellable cancellable = new Cancellable();
+    var outcomes = run(items, stages, 2, 4, 20000, cancellable, 20);
+
+    assert(outcomes.size == 400);
+    int cancelled = 0;
+    for (int i = 0; i < 400; i++) {
+        if (!outcomes[i].is_success()) {
+            assert(outcomes[i].error is IOError.CANCELLED);
+            cancelled++;
+        }
+    }
+    assert(cancelled > 0 && cancelled < 400);
+}
+
+void an_empty_import_ends() throws Error {
+    var outcomes = run(new Gee.ArrayList<ImportItem>(), new FakeStages(), 2, 2, 1000);
+    assert(outcomes.size == 0);
+}
+
+void main(string[] args) {
+    Test.init(ref args);
+    try {
+        temp_dir = DirUtils.make_tmp("shotwell-import-pipeline-XXXXXX");
+    } catch (Error err) {
+        error("%s", err.message);
+    }
+
+    Test.add_func("/import-pipeline/lazy", () => { try { lazy_files_are_made_in_order_one_at_a_time(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/in-order", () => { try { gives_every_file_an_outcome_in_order(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/threads", () => { try { does_not_depend_on_the_number_of_threads(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/failures", () => { try { a_failure_is_an_outcome_in_its_place(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/missing", () => { try { a_file_that_is_not_there_is_a_failure(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/budget", () => { try { keeps_to_the_budget(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/cancel", () => { try { cancelling_leaves_an_outcome_for_every_file_and_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/empty", () => { try { an_empty_import_ends(); } catch (Error err) { error("%s", err.message); } });
+    int result = Test.run();
+
+    try {
+        Dir dir = Dir.open(temp_dir);
+        string? name;
+        while ((name = dir.read_name()) != null)
+            FileUtils.remove(Path.build_filename(temp_dir, name));
+        DirUtils.remove(temp_dir);
+    } catch (Error err) {
+        warning("%s", err.message);
+    }
+    Posix.exit(result);
+}

@@ -1,0 +1,8 @@
+end: view=124 unfiltered=124 busy=false progress_visible=false
+screenshot /out/P-q8-end.png: ok
+search 'canon': view=74 unfiltered=124
+screenshot /out/P-q8-search.png: ok
+search cleared: view=124
+hide imported on: view=124 unfiltered=124
+hide imported off: view=124
+select all: sensitive=true

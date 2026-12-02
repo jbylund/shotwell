@@ -143,7 +143,7 @@ class PhotoImportSource : ImportSource {
     public const Gdk.InterpType INTERP = Gdk.InterpType.BILINEAR;
 
     private PhotoFileFormat file_format;
-    private string? preview_md5 = null;
+    private ContentHashes? preview_hashes = null;
     private PhotoMetadata? metadata = null;
     private PhotoImportSource? associated = null; // JPEG source for RAW+JPEG
     private DateTime? exposure_time_cache = null;
@@ -183,9 +183,9 @@ class PhotoImportSource : ImportSource {
     }
 
     // Needed because previews and exif are loaded after other information has been gathered.
-    public void update(Gdk.Pixbuf? preview, string? preview_md5, PhotoMetadata? metadata) {
+    public void update(Gdk.Pixbuf? preview, ContentHashes? preview_hashes, PhotoMetadata? metadata) {
         set_preview(preview);
-        this.preview_md5 = preview_md5;
+        this.preview_hashes = preview_hashes;
         this.metadata = metadata;
         this.exposure_time_cache = null;
     }
@@ -241,8 +241,8 @@ class PhotoImportSource : ImportSource {
         return file_format;
     }
     
-    public string? get_preview_md5() {
-        return preview_md5;
+    public ContentHashes? get_preview_hashes() {
+        return preview_hashes;
     }
     
     public void set_associated(PhotoImportSource? associated) {
@@ -313,15 +313,15 @@ class ImportPreview : MediaSourceItem {
     public bool is_already_imported() {
         PhotoImportSource photo_import_source = get_import_source() as PhotoImportSource;
         if (photo_import_source != null) {
-            string? preview_md5 = photo_import_source.get_preview_md5();
+            ContentHashes? preview_hashes = photo_import_source.get_preview_hashes();
             PhotoFileFormat file_format = photo_import_source.get_file_format();
             
             // ignore trashed duplicates
-            if (!is_string_empty(preview_md5)
-                && LibraryPhoto.has_nontrash_duplicate(null, preview_md5, null, file_format)) {
+            if (preview_hashes != null && !preview_hashes.is_empty()
+                && LibraryPhoto.has_nontrash_duplicate(null, preview_hashes, null, file_format)) {
                 
                 duplicated_file = DuplicatedFile.create_from_photo_id(
-                    LibraryPhoto.get_nontrash_duplicate(null, preview_md5, null, file_format));
+                    LibraryPhoto.get_nontrash_duplicate(null, preview_hashes, null, file_format));
                 
                 return true;
             }
@@ -1114,142 +1114,276 @@ public class ImportPage : CheckerboardPage {
     }
     
 
-    // Try to match RAW+JPEG pairs.
-    private void auto_match_raw_jpeg(Gee.ArrayList<ImportSource> import_list) {
-        for (int i = 0; i < import_list.size; i++) {
-            PhotoImportSource? current = import_list.get(i) as PhotoImportSource;
-            PhotoImportSource? next = (i + 1 < import_list.size) ? 
-                import_list.get(i + 1) as PhotoImportSource : null;
-            PhotoImportSource? prev = (i > 0) ? 
-                import_list.get(i - 1) as PhotoImportSource : null;
-            if (current != null && current.get_file_format() == PhotoFileFormat.RAW) {
-                string current_name;
-                string ext;
-                disassemble_filename(current.get_filename(), out current_name, out ext);
-                
-                // Try to find a matching pair.
-                PhotoImportSource? associated = null;
-                if (next != null && next.get_file_format() == PhotoFileFormat.JFIF) {
-                    string next_name;
-                    disassemble_filename(next.get_filename(), out next_name, out ext);
-                    if (next_name == current_name)
-                        associated = next;
-                }
-                if (prev != null && prev.get_file_format() == PhotoFileFormat.JFIF) {
-                    string prev_name;
-                    disassemble_filename(prev.get_filename(), out prev_name, out ext);
-                    if (prev_name == current_name)
-                        associated = prev;
-                }
-                
-                // Associate!
-                if (associated != null) {
-                    debug("Found RAW+JPEG pair: %s and %s", current.get_filename(), associated.get_filename());
-                    current.set_associated(associated);
-                    if (!import_list.remove(associated)) {
-                        debug("Unable to associate files");
-                        current.set_associated(null);
-                    }
-                }
+    // What a RAW file and its JPEG have in common: the folder on the camera, and the name without
+    // the extension. A photo in a folder that cannot be read has no key and is not paired.
+    private static string? get_pair_key(PhotoImportSource photo) {
+        string? fulldir = photo.get_fulldir();
+        if (fulldir == null)
+            return null;
+
+        string name;
+        string ext;
+        disassemble_filename(photo.get_filename(), out name, out ext);
+
+        return "%s/%s".printf(fulldir, name);
+    }
+
+    // The files that have the same name (see get_pair_key()). A name with exactly one RAW file and
+    // exactly one JPEG is a pair. With more of either it is not clear which belong together, so
+    // none is paired and all of them stay in the list.
+    // Returns the JPEG that was paired with the RAW file, or null if there is no pair.
+    private static PhotoImportSource? pair_up(string key, Gee.Collection<PhotoImportSource> same_name) {
+        PhotoImportSource? raw = null;
+        PhotoImportSource? jpeg = null;
+        int raw_count = 0;
+        int jpeg_count = 0;
+        foreach (var photo in same_name) {
+            if (photo.get_file_format() == PhotoFileFormat.RAW) {
+                raw = photo;
+                raw_count++;
+            } else if (photo.get_file_format() == PhotoFileFormat.JFIF) {
+                jpeg = photo;
+                jpeg_count++;
             }
         }
+
+        if (raw_count > 0 && jpeg_count > 0 && (raw_count > 1 || jpeg_count > 1)) {
+            warning("Not pairing the %d RAW and %d JPEG files named %s: not clear which belong together",
+                raw_count, jpeg_count, key);
+
+            return null;
+        }
+
+        if (raw == null || jpeg == null)
+            return null;
+
+        debug("Found RAW+JPEG pair: %s and %s", raw.get_filename(), jpeg.get_filename());
+        raw.set_associated(jpeg);
+
+        return jpeg;
+    }
+
+    // Try to match RAW+JPEG pairs: a RAW file and a JPEG with the same name in the same folder. The
+    // JPEG is taken out of the list, and is the associated file of the RAW file. It does not matter
+    // where the files are in the list.
+    private void auto_match_raw_jpeg(Gee.ArrayList<ImportSource> import_list) {
+        // Group the photos by name.
+        var by_name = new Gee.HashMap<string, Gee.List<PhotoImportSource>>();
+        foreach (var source in import_list) {
+            var photo = source as PhotoImportSource;
+            if (photo == null)
+                continue;
+
+            string? key = get_pair_key(photo);
+            if (key == null)
+                continue;
+
+            var same_name = by_name.get(key);
+            if (same_name == null) {
+                same_name = new Gee.ArrayList<PhotoImportSource>();
+                by_name.set(key, same_name);
+            }
+            same_name.add(photo);
+        }
+
+        // Decide for each name.
+        var paired = new Gee.HashSet<ImportSource>();
+        foreach (var entry in by_name.entries) {
+            var jpeg = pair_up(entry.key, entry.value);
+            if (jpeg != null)
+                paired.add(jpeg);
+        }
+
+        // Take the paired JPEGs out of the list, keeping the order of the others. Removing them one
+        // by one would search and move the rest of the list every time.
+        var kept = new Gee.ArrayList<ImportSource>();
+        foreach (var source in import_list) {
+            if (!paired.contains(source))
+                kept.add(source);
+        }
+
+        import_list.clear();
+        import_list.add_all(kept);
+    }
+
+    // Every item added to the collection makes the view lay out all its items again and refresh the
+    // properties, so the finished items are added in batches: when this many are ready, or when
+    // this much time has passed since the last batch.
+    private const int ADD_BATCH_SIZE = 25;
+    private const int64 ADD_BATCH_INTERVAL_USEC = 100 * 1000;
+
+    // The camera worker handles one job at a time, and the main thread needs time to add each
+    // item to the view. To keep the worker busy while the main thread does that, and the threads
+    // that decode the files busy, items are queued ahead of the item that is about to be added:
+    // twice as many as there are decode threads, but never fewer or more than these. How much
+    // memory that holds is limited separately, see FETCH_BYTE_BUDGET in DiscoveredCamera.
+    private const int LOOK_AHEAD_MIN = 8;
+    private const int LOOK_AHEAD_MAX = 32;
+
+    private static int get_look_ahead() {
+        return ((int) Workers.thread_per_cpu_minus_one() * 2).clamp(LOOK_AHEAD_MIN, LOOK_AHEAD_MAX);
+    }
+
+    // What the camera worker has read for one item.
+    private class PreviewLoad : Object {
+        public ImportSource source;
+        public PhotoImportSource? associated = null;
+        public PhotoMetadata? metadata = null;
+        public Gdk.Pixbuf? preview = null;
+        public ContentHashes? preview_hashes = null;
+        public PhotoMetadata? associated_metadata = null;
+        public bool associated_loaded = false;
+        public bool done = false;
+        public SourceFunc? waiter = null;
+
+        public PreviewLoad(ImportSource source) {
+            this.source = source;
+        }
+    }
+
+    // Reads the metadata and the preview of one item from the camera. Only talks to the camera and
+    // fills in the load; the item itself is updated on the main thread when it is its turn.
+    private async void load_item(PreviewLoad load) {
+        var import_source = load.source;
+        string filename = import_source.get_filename();
+        string? fulldir = import_source.get_fulldir();
+        
+        // Get JPEG pair, if available.
+        if (import_source is PhotoImportSource && 
+            ((PhotoImportSource) import_source).get_associated() != null) {
+            load.associated = ((PhotoImportSource) import_source).get_associated();
+        }
+        
+        // Ask GPhoto to read the current file's metadata, but only if the file is not a
+        // video. Across every memory card and camera type I've tested (lucas, as of 10/27/2010)
+        // GPhoto always loads null metadata for videos. So without the is-not-video guard,
+        // this code segment just needlessly and annoyingly prints a warning message to the
+        // console.
+        bool is_video = VideoReader.is_supported_video_filename(filename);
+        
+        // XXX: Cannot use the metadata for the thumbnail preview because libgphoto2
+        // 2.4.6 has a bug where the returned EXIF data object is complete garbage.  This
+        // is fixed in 2.4.7, but need to work around this as best we can.  In particular,
+        // this means the preview orientation will be wrong and the MD5 is not generated
+        // if the EXIF did not parse properly (see above)
+        string preview_fulldir = fulldir;
+        string preview_filename = filename;
+        if (load.associated != null) {
+            preview_fulldir = load.associated.get_fulldir();
+            preview_filename = load.associated.get_filename();
+        }
+
+        var item = yield dcamera.load_item(is_video ? null : fulldir, filename, preview_fulldir,
+            preview_filename, (load.associated != null) ? load.associated.get_fulldir() : null,
+            (load.associated != null) ? load.associated.get_filename() : null);
+
+        load.metadata = item.metadata;
+        if (item.metadata_error != null && !(item.metadata_error is IOError.CANCELLED))
+            warning("Unable to fetch metadata for %s/%s: %s", fulldir, filename, item.metadata_error.message);
+
+        load.preview = item.preview;
+        load.preview_hashes = item.preview_hashes;
+        if (item.preview_error != null) {
+            // only issue the warning message if we're not reading a video. GPhoto is capable
+            // of reading video previews about 50% of the time, so we don't want to put a guard
+            // around this entire code segment like we did with the metadata-read segment above,
+            // however video previews being absent is so common that there's no reason
+            // we should generate a warning for one.
+            if (!is_video && !(item.preview_error is IOError.CANCELLED))
+                warning("Unable to fetch preview for %s/%s: %s", fulldir, filename, item.preview_error.message);
+        }
+        
+        if (load.associated != null) {
+            if (item.associated_error == null) {
+                load.associated_metadata = item.associated_metadata;
+                load.associated_loaded = true;
+            } else if (!(item.associated_error is IOError.CANCELLED)) {
+                warning("Unable to fetch metadata for %s/%s: %s",  load.associated.get_fulldir(),
+                    load.associated.get_filename(), item.associated_error.message);
+            }
+        }
+        
+        load.done = true;
+        if (load.waiter != null)
+            Idle.add((owned) load.waiter);
     }
 
     private async void load_previews_and_metadata(Gee.List<ImportSource> import_list) {
         int loaded_photos = 0;
-        foreach (var import_source in import_list) {
+        var pending = new Gee.ArrayList<DataObject>();
+        int64 last_flush = get_monotonic_time();
+        var window = new Gee.ArrayQueue<PreviewLoad>();
+        int look_ahead = get_look_ahead();
+        int next = 0;
+        
+        while (true) {
             if (refresh_cancellable != null && refresh_cancellable.is_cancelled())
                 break;
-            string filename = import_source.get_filename();
-            string? fulldir = import_source.get_fulldir();
-            if (fulldir == null) {
-                warning("Skipping loading preview of %s: invalid folder name", import_source.to_string());
+            
+            // keep the camera busy while the item at the head of the window is added
+            while (window.size < look_ahead && next < import_list.size) {
+                var queued_source = import_list.get(next++);
+                if (queued_source.get_fulldir() == null) {
+                    warning("Skipping loading preview of %s: invalid folder name",
+                        queued_source.to_string());
+                    
+                    continue;
+                }
                 
-                continue;
+                var queued = new PreviewLoad(queued_source);
+                window.offer(queued);
+                load_item.begin(queued);
             }
             
-            // Get JPEG pair, if available.
-            PhotoImportSource? associated = null;
-            if (import_source is PhotoImportSource && 
-                ((PhotoImportSource) import_source).get_associated() != null) {
-                associated = ((PhotoImportSource) import_source).get_associated();
+            if (window.is_empty)
+                break;
+            
+            var head = window.peek();
+            if (!head.done) {
+                head.waiter = load_previews_and_metadata.callback;
+                yield;
             }
+            window.poll();
+            
+            var import_source = head.source;
+            var associated = head.associated;
             
             progress_bar.set_ellipsize(Pango.EllipsizeMode.MIDDLE);
             progress_bar.set_text(_("Fetching preview for %s").printf(import_source.get_name()));
             
-            // Ask GPhoto to read the current file's metadata, but only if the file is not a
-            // video. Across every memory card and camera type I've tested (lucas, as of 10/27/2010)
-            // GPhoto always loads null metadata for videos. So without the is-not-video guard,
-            // this code segment just needlessly and annoyingly prints a warning message to the
-            // console.
-
-            PhotoMetadata? metadata = null;
-            if (!VideoReader.is_supported_video_filename(filename)) {
-                try {
-                    metadata = yield dcamera.load_metadata(fulldir, filename);
-                } catch (Error err) {
-                    warning("Unable to fetch metadata for %s/%s: %s", fulldir, filename, err.message);
-                }
-            }
-            
-            // XXX: Cannot use the metadata for the thumbnail preview because libgphoto2
-            // 2.4.6 has a bug where the returned EXIF data object is complete garbage.  This
-            // is fixed in 2.4.7, but need to work around this as best we can.  In particular,
-            // this means the preview orientation will be wrong and the MD5 is not generated
-            // if the EXIF did not parse properly (see above)
-            
-            Gdk.Pixbuf preview = null;
-            string? preview_md5 = null;
-            try {
-                string preview_fulldir = fulldir;
-                string preview_filename = filename;
-                if (associated != null) {
-                    preview_fulldir = associated.get_fulldir();
-                    preview_filename = associated.get_filename();
-                }
-
-                preview = yield dcamera.load_preview(preview_fulldir, preview_filename, out preview_md5);
-            } catch (Error err) {
-                // only issue the warning message if we're not reading a video. GPhoto is capable
-                // of reading video previews about 50% of the time, so we don't want to put a guard
-                // around this entire code segment like we did with the metadata-read segment above,
-                // however video previews being absent is so common that there's no reason
-                // we should generate a warning for one.
-                if (!VideoReader.is_supported_video_filename(filename)) {
-                    warning("Unable to fetch preview for %s/%s: %s", fulldir, filename, err.message);
-                }
-            }
-            
 #if TRACE_MD5
-            debug("camera MD5 %s: preview=%s", filename, preview_md5);
+            debug("camera hashes %s: preview=%s", import_source.get_filename(),
+                (head.preview_hashes != null) ? head.preview_hashes.to_string() : "-");
 #endif
 
             if (import_source is VideoImportSource) {
                 var video_import_source = (VideoImportSource)import_source;
-                video_import_source.update(preview);
+                video_import_source.update(head.preview);
             }
 
             if (import_source is PhotoImportSource) {
                 var photo_import_source = (PhotoImportSource)import_source;
-                photo_import_source.update(preview, preview_md5, metadata);
+                photo_import_source.update(head.preview, head.preview_hashes, head.metadata);
             }
 
-            if (associated != null) {
-                try {
-                    var associated_metadata = yield dcamera.load_metadata(associated.get_fulldir(), associated.get_filename());
-                    associated.update(preview, preview_md5, associated_metadata);
-                } catch (Error err) {
-                    warning("Unable to fetch metadata for %s/%s: %s",  associated.get_fulldir(),
-                        associated.get_filename(), err.message);
-                }
-            }
+            if (associated != null && head.associated_loaded)
+                associated.update(head.preview, head.preview_hashes, head.associated_metadata);
             
             // *now* add to the SourceCollection, now that it is completed
-            import_sources.add(import_source);
+            pending.add(import_source);
             
             progress_bar.set_fraction((double) (++loaded_photos) / (double) import_list.size);
+            
+            if (pending.size >= ADD_BATCH_SIZE ||
+                get_monotonic_time() - last_flush >= ADD_BATCH_INTERVAL_USEC) {
+                import_sources.add_many(pending);
+                pending.clear();
+                last_flush = get_monotonic_time();
+            }
         }
+        
+        if (pending.size > 0)
+            import_sources.add_many(pending);
     }
     
     private void on_hide_imported(GLib.SimpleAction action, Variant? value) {

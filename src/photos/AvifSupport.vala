@@ -54,7 +54,7 @@ public class AvifSniffer : GlycinSniffer {
         // Rely on GdkSniffer to detect corruption
         is_corrupted = false;
         
-        if (!is_supported_bmff_with_variants(file, {"avif", "avis"}))
+        if (!is_supported_bmff_with_variants({"avif", "avis"}))
             return null;
         
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);

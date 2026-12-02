@@ -14,6 +14,9 @@ public abstract class GlycinReader : PhotoFileReader {
     }
     
     public override Gdk.Pixbuf unscaled_read() throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.glycin_decode(get_file()); bench_scope.start();
+#endif
         var loader = new Gly.Loader(get_file());
         loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
         loader.set_apply_transformations(false);
@@ -34,7 +37,43 @@ public abstract class GlycinReader : PhotoFileReader {
         return pixbuf;
     }
     
+    // The same as pixbuf.scale_simple(width, height, HYPER) for the pixels of a photo (8 bit RGB, no alpha) that
+    // are scaled down: each pixel of the result is the average of the area it covers, which gdk-pixbuf's HYPER
+    // also is, about 2.7 times as fast (and 0.6 to 1.9 of 255 different on average). Anything else is scaled by
+    // gdk-pixbuf.
+    public static Gdk.Pixbuf scale_down(Gdk.Pixbuf pixbuf, int width, int height) {
+        if (!pixbuf.has_alpha && pixbuf.n_channels == 3 && pixbuf.bits_per_sample == 8
+            && width <= pixbuf.width && height <= pixbuf.height) {
+            Bytes? scaled = JpegScaled.scale_area(pixbuf.get_pixels(), pixbuf.width, pixbuf.height,
+                pixbuf.rowstride, width, height);
+            if (scaled != null)
+                return new Gdk.Pixbuf.from_bytes(scaled, Gdk.Colorspace.RGB, false, 8, width, height, width * 3);
+        }
+        
+        return pixbuf.scale_simple(width, height, Gdk.InterpType.HYPER);
+    }
+    
     public override Gdk.Pixbuf scaled_read(Dimensions full, Dimensions scaled) throws Error {
+        // Fork only: a JPEG is decoded by libjpeg at the smallest DCT scale that still has the
+        // pixels of the thumbnail, so the full-size image is never built. Any file libjpeg cannot
+        // turn into RGB goes to glycin as before.
+        if (get_file_format() == PhotoFileFormat.JFIF) {
+#if BENCHMARK
+            var bench_scope = new BenchCounters.Scope.glycin_decode(get_file()); bench_scope.start();
+#endif
+            int width, height, rowstride;
+            Bytes? bytes = JpegScaled.decode(get_filepath(), scaled.width, scaled.height,
+                out width, out height, out rowstride);
+            if (bytes != null) {
+                var decoded = new Gdk.Pixbuf.from_bytes(bytes, Gdk.Colorspace.RGB, false, 8, width,
+                    height, rowstride);
+                if (width == scaled.width && height == scaled.height)
+                    return decoded;
+                
+                return scale_down(decoded, scaled.width, scaled.height);
+            }
+        }
+        
         var result = unscaled_read();
 
         return result.scale_simple(scaled.width, scaled.height, Gdk.InterpType.HYPER);
@@ -88,6 +127,9 @@ public abstract class GlycinWriter : PhotoFileWriter {
     }
 
     protected async void do_write_async(int io_priority, Cancellable? cancellable) throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.encode(get_file_format() == PhotoFileFormat.JFIF); bench_scope.start();
+#endif
         var image = yield creator.create_async(cancellable);
         var data = image.get_data();
 
@@ -98,6 +140,9 @@ public abstract class GlycinWriter : PhotoFileWriter {
     }
 
     protected void do_write() throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.encode(get_file_format() == PhotoFileFormat.JFIF); bench_scope.start();
+#endif
         var image = creator.create();
         var data = image.get_data();
 
@@ -148,10 +193,13 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
     }
     
     public override DetectedPhotoInformation? sniff(out bool is_corrupted) throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.GLYCIN_SNIFF); bench_scope.start();
+#endif
         detected = new DetectedPhotoInformation();
         is_corrupted = false;
         
-        var loader = new Gly.Loader(file);
+        var loader = (contents != null) ? new Gly.Loader.for_bytes(contents) : new Gly.Loader(file);
         loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
         loader.set_apply_transformations(false);
         var image = loader.load();
@@ -177,22 +225,26 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             
             detected.channels = memory_format.has_alpha() ? 4 : 3;
             detected.image_dim = Dimensions((int)frame.get_width(), (int)frame.get_height());
+            if (keep_decoded)
+                detected.decoded = new Gdk.Pixbuf.from_bytes(frame.get_buf_bytes(), Gdk.Colorspace.RGB,
+                    memory_format.has_alpha(), 8, (int) frame.get_width(), (int) frame.get_height(),
+                    (int) frame.get_stride());
         }
             
-        Checksum? md5_checksum = null;
+        ContentHasher? hasher = null;
         if (calc_md5)
-            md5_checksum = new Checksum(ChecksumType.MD5);
+            hasher = new ContentHasher(HashAlgorithm.XXH3_128);
         
         detected.metadata = new PhotoMetadata();
         try {
-            detected.metadata.read_from_file(file);
+            read_metadata_of_input(detected.metadata);
         } catch (Error err) {
             // no metadata detected
             detected.metadata = null;
         }
         
         if (calc_md5 && detected.metadata != null) {
-            detected.thumbnail_md5 = detected.metadata.thumbnail_hash();
+            detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
         }
     
         if (calc_md5) {
@@ -210,13 +262,13 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
                 
                 count += bytes_read;
                 
-                md5_checksum.update(buffer, bytes_read);                            
+                hasher.update(buffer, bytes_read);                            
             }
                     
             if (fins != null)
                 fins.close(null);
             
-            detected.md5 = md5_checksum.get_string();
+            detected.xxh3 = hasher.get_string();
         }
                 
         return detected;

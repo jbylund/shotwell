@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-FileCopyrightText: 2026 Shotwell contributors
+
+string temp_dir;
+
+uint8[] make_content(size_t size) {
+    var content = new uint8[size];
+    for (size_t i = 0; i < size; i++)
+        content[i] = (uint8) ((i * 31 + 7) % 251);
+
+    return content;
+}
+
+string write_file(string name, uint8[] content) throws Error {
+    string path = Path.build_filename(temp_dir, name);
+    FileUtils.set_data(path, content);
+
+    return path;
+}
+
+string hash_of(uint8[] content) {
+    ContentHashesBuilder builder = new ContentHashesBuilder(false);
+    builder.update(content, content.length);
+
+    return builder.get_hashes().xxh3;
+}
+
+// the file is read once, whole: the bytes, the size, the hash of the bytes, and what the budget holds
+void check_read(string name, size_t size) throws Error {
+    uint8[] content = make_content(size);
+    string path = write_file(name, content);
+    ByteBudget budget = new ByteBudget(1 << 30);
+
+    FileFacts facts = BufferedFileReader.read(7, path, false, budget);
+
+    assert(facts.sequence == 7);
+    assert(facts.path == path);
+    assert(facts.size == (int64) size);
+    assert(facts.contents.get_size() == size);
+    assert(Memory.cmp(facts.contents.get_data(), content, size) == 0 || size == 0);
+    assert(facts.hashes.xxh3 == hash_of(content));
+    assert(budget.get_held() == (int64) size);
+    assert(facts.mtime > 0);
+
+    facts.release();
+    assert(facts.contents == null);
+    assert(budget.get_held() == 0);
+
+    // releasing twice does not give back twice
+    facts.release();
+    assert(budget.get_held() == 0);
+}
+
+void reads_files_of_every_size_around_a_block() throws Error {
+    size_t block = BlockReader.BLOCK_SIZE;
+    size_t[] sizes = { 0, 1, 4095, 4096, block - 1, block, block + 1, 3 * block + 7 };
+    foreach (size_t size in sizes)
+        check_read("size-%zu".printf(size), size);
+}
+
+void the_md5_is_made_when_asked() throws Error {
+    string path = write_file("md5", make_content(100000));
+    FileFacts without = BufferedFileReader.read(0, path, false);
+    FileFacts with = BufferedFileReader.read(0, path, true);
+
+    assert(without.hashes.md5 == null);
+    assert(with.hashes.md5 != null);
+    assert(with.hashes.xxh3 == without.hashes.xxh3);
+}
+
+void a_file_that_cannot_be_read_holds_nothing() throws Error {
+    ByteBudget budget = new ByteBudget(1 << 30);
+
+    try {
+        BufferedFileReader.read(0, Path.build_filename(temp_dir, "does-not-exist"), false, budget);
+        assert_not_reached();
+    } catch (Error err) {
+        assert(err is IOError);
+    }
+
+    try {
+        BufferedFileReader.read(0, temp_dir, false, budget);
+        assert_not_reached();
+    } catch (Error err) {
+        assert(err is IOError.NOT_REGULAR_FILE);
+    }
+
+    assert(budget.get_held() == 0);
+}
+
+void a_cancelled_read_holds_nothing() throws Error {
+    string path = write_file("cancelled", make_content(3 * BlockReader.BLOCK_SIZE));
+    ByteBudget budget = new ByteBudget(1 << 30);
+    Cancellable cancellable = new Cancellable();
+    cancellable.cancel();
+
+    try {
+        BufferedFileReader.read(0, path, false, budget, cancellable);
+        assert_not_reached();
+    } catch (Error err) {
+        assert(err is IOError.CANCELLED);
+    }
+
+    assert(budget.get_held() == 0);
+}
+
+// a reader that is ahead of what is done with the files waits for room, and goes on when a file is released
+void waits_for_room_in_the_budget() throws Error {
+    string path = write_file("waits", make_content(1000));
+    ByteBudget budget = new ByteBudget(1500);
+    FileFacts first = BufferedFileReader.read(0, path, false, budget);
+    assert(budget.get_held() == 1000);
+
+    bool second_done = false;
+    Thread<bool> reader = new Thread<bool>("second", () => {
+        try {
+            FileFacts second = BufferedFileReader.read(1, path, false, budget);
+            AtomicInt.set(ref second_done_flag, 1);
+            second.release();
+        } catch (Error err) {
+            assert_not_reached();
+        }
+        return true;
+    });
+
+    Thread.usleep(300000);
+    assert(AtomicInt.get(ref second_done_flag) == 0);
+    first.release();
+    reader.join();
+    assert(AtomicInt.get(ref second_done_flag) == 1);
+    assert(budget.get_held() == 0);
+}
+
+int second_done_flag = 0;
+
+void main(string[] args) {
+    Test.init(ref args);
+    try {
+        temp_dir = DirUtils.make_tmp("shotwell-buffered-reader-XXXXXX");
+    } catch (Error err) {
+        error("%s", err.message);
+    }
+
+    Test.add_func("/buffered-file-reader/sizes", () => { try { reads_files_of_every_size_around_a_block(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/md5", () => { try { the_md5_is_made_when_asked(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/errors", () => { try { a_file_that_cannot_be_read_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/cancelled", () => { try { a_cancelled_read_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/budget", () => { try { waits_for_room_in_the_budget(); } catch (Error err) { error("%s", err.message); } });
+    int result = Test.run();
+
+    try {
+        Dir dir = Dir.open(temp_dir);
+        string? name;
+        while ((name = dir.read_name()) != null)
+            FileUtils.remove(Path.build_filename(temp_dir, name));
+        DirUtils.remove(temp_dir);
+    } catch (Error err) {
+        warning("%s", err.message);
+    }
+    Posix.exit(result);
+}

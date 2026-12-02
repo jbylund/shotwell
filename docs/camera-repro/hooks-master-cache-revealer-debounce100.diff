@@ -1,0 +1,169 @@
+diff --git a/src/CheckerboardLayout.vala b/src/CheckerboardLayout.vala
+index 67b6a90b..473dfb27 100644
+--- a/src/CheckerboardLayout.vala
++++ b/src/CheckerboardLayout.vala
+@@ -2,6 +2,12 @@
+  * SPDX-License-Identifier: LGPL-2.1-or-later
+  */
+ 
++public class BenchStats {
++    public static int64 reflow_us = 0;
++    public static int reflow_n = 0;
++    public static int64 add_us = 0;
++}
++
+ public class CheckerboardLayout : Gtk.Widget {
+ 
+     private class RubberbandProxy : Gtk.Widget {
+@@ -319,8 +325,11 @@ public class CheckerboardLayout : Gtk.Widget {
+     }
+     
+     private bool do_reflow() {
++        int64 bench_t0 = get_monotonic_time();
+         reflow("do_reflow");
+         need_exposure("do_reflow");
++        BenchStats.reflow_us += get_monotonic_time() - bench_t0;
++        BenchStats.reflow_n++;
+ 
+         flow_scheduled = false;
+         
+diff --git a/src/camera/CameraTable.vala b/src/camera/CameraTable.vala
+index 6f274084..d30d9580 100644
+--- a/src/camera/CameraTable.vala
++++ b/src/camera/CameraTable.vala
+@@ -48,7 +48,8 @@ public class CameraTable {
+     private bool delayed_init() {
+         // We disable this here so cameras that are already connected at the time
+         // the application is launched don't interfere with normal navigation...
+-        ((LibraryWindow) AppWindow.get_instance()).set_page_switching_enabled(false);
++        if (Environment.get_variable("SHOTWELL_BENCH_CAMERA_DIR") == null)
++            ((LibraryWindow) AppWindow.get_instance()).set_page_switching_enabled(false);
+         
+         try {
+             init_camera_table();
+@@ -128,6 +129,11 @@ public class CameraTable {
+             detected_map.set(port, name);
+         }
+         
++        // BENCH-ONLY: pretend DIR is a mass storage camera
++        string? bench_dir = Environment.get_variable("SHOTWELL_BENCH_CAMERA_DIR");
++        if (bench_dir != null)
++            detected_map.set("disk:" + bench_dir, "Mass Storage Camera");
++
+         // find cameras that have disappeared
+         DiscoveredCamera[] missing = new DiscoveredCamera[0];
+         foreach (DiscoveredCamera camera in camera_map.values) {
+@@ -192,6 +198,8 @@ public class CameraTable {
+             string tmp_path;
+             
+             do_op(port_info_list.get_info(index, out port_info), "get port info for %s".printf(port));
++            if (bench_dir != null && port == "disk:" + bench_dir)
++                port_info.set_path(port);
+             port_info.get_path(out tmp_path);
+             
+             // this should match, every time
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index 545980a5..27d83503 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -154,6 +154,7 @@ class PhotoImportSource : ImportSource {
+     private string? preview_md5 = null;
+     private PhotoMetadata? metadata = null;
+     private PhotoImportSource? associated = null; // JPEG source for RAW+JPEG
++    private DateTime? exposure_time_cache = null;
+     
+     public PhotoImportSource(string camera_name, GPhoto.Camera camera, int fsid, string folder, 
+         string filename, ulong file_size, DateTime modification_time, PhotoFileFormat file_format) {
+@@ -194,15 +195,23 @@ class PhotoImportSource : ImportSource {
+         set_preview(preview);
+         this.preview_md5 = preview_md5;
+         this.metadata = metadata;
++        this.exposure_time_cache = null;
+     }
+ 
+     public override DateTime get_exposure_time() {
++        // Parsing the EXIF date is expensive, and the properties bar asks for the exposure time of
++        // every item each time one is added, so only do it once.
++        if (exposure_time_cache != null)
++            return exposure_time_cache;
++        
+         if (metadata == null)
+             return get_modification_time();
+         
+         MetadataDateTime? date_time = metadata.get_exposure_date_time();
+         
+-        return (date_time != null) ? date_time.get_timestamp() : get_modification_time();
++        exposure_time_cache = (date_time != null) ? date_time.get_timestamp() : get_modification_time();
++        
++        return exposure_time_cache;
+     }
+     
+     public string? get_title() {
+@@ -1445,7 +1454,12 @@ public class ImportPage : CheckerboardPage {
+     
+     private void load_previews_and_metadata(Gee.List<ImportSource> import_list) {
+         int loaded_photos = 0;
++        // BENCH-ONLY timing
++        string? bench_csv = Environment.get_variable("SHOTWELL_BENCH_CAMERA_CSV");
++        var bench_rows = new StringBuilder("index,item_s,spin_s,reflow_cum_s,reflow_n,add_cum_s\n");
++        int64 bench_start = get_monotonic_time();
+         foreach (ImportSource import_source in import_list) {
++            int64 bench_item0 = get_monotonic_time();
+             string filename = import_source.get_filename();
+             string? fulldir = import_source.get_fulldir();
+             if (fulldir == null) {
+@@ -1532,12 +1546,31 @@ public class ImportPage : CheckerboardPage {
+             }
+             
+             // *now* add to the SourceCollection, now that it is completed
++            int64 bench_a0 = get_monotonic_time();
+             import_sources.add(import_source);
++            BenchStats.add_us += get_monotonic_time() - bench_a0;
+             
+             progress_bar.set_fraction((double) (++loaded_photos) / (double) import_list.size);
+             
+             // spin the event loop so the UI doesn't freeze
++            int64 bench_spin0 = get_monotonic_time();
+             spin_event_loop();
++            int64 bench_spin1 = get_monotonic_time();
++            if (bench_csv != null)
++                bench_rows.append("%d,%.6f,%.6f,%.6f,%d,%.6f\n".printf(loaded_photos,
++                    (bench_spin1 - bench_item0) / 1000000.0, (bench_spin1 - bench_spin0) / 1000000.0,
++                    BenchStats.reflow_us / 1000000.0, BenchStats.reflow_n, BenchStats.add_us / 1000000.0));
++        }
++        
++        if (bench_csv != null) {
++            try {
++                FileUtils.set_contents(bench_csv, bench_rows.str);
++            } catch (Error e) {
++                warning("bench csv: %s", e.message);
++            }
++            print("{\"items\": %d, \"preview_pass_s\": %.3f}\n", loaded_photos,
++                (get_monotonic_time() - bench_start) / 1000000.0);
++            Process.exit(0);
+         }
+     }
+     
+diff --git a/src/library/LibraryWindow.vala b/src/library/LibraryWindow.vala
+index c2d24850..f28a19b1 100644
+--- a/src/library/LibraryWindow.vala
++++ b/src/library/LibraryWindow.vala
+@@ -1298,14 +1298,16 @@ public class LibraryWindow : AppWindow {
+     }
+     
+     private void on_update_properties() {
+-        properties_scheduler.at_idle();
++        // Rebuilding the properties is expensive, and nobody can read a summary that changes more
++        // than a few times a second, so collapse a burst of changes into one update.
++        properties_scheduler.after_timeout(100, false);
+     }
+     
+     private void on_update_properties_now() {
+         if (bottom_frame.visible)
+             basic_properties.update_properties(get_current_page());
+ 
+-        if (extended_properties.visible)
++        if (extended_properties_revealer.get_reveal_child())
+             extended_properties.update_properties(get_current_page());
+     }
+     

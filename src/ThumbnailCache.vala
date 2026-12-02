@@ -57,7 +57,7 @@ public class ThumbnailCache : Object {
         }
     }
     
-    private static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
+    public static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
     
     public delegate void AsyncFetchCallback(Gdk.Pixbuf? pixbuf, Gdk.Pixbuf? unscaled, Dimensions dim,
         Gdk.InterpType interp, Error? err);
@@ -219,6 +219,9 @@ public class ThumbnailCache : Object {
     
     public static void import_from_source(ThumbnailSource source, bool force = false)
         throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.THUMBNAIL_IMPORT_FROM_SOURCE); bench_scope.start();
+#endif
         debug("import from source: %s", source.to_string());
         big._import_from_source(source, force);
         medium._import_from_source(source, force);
@@ -230,6 +233,18 @@ public class ThumbnailCache : Object {
         big._import_thumbnail(source, thumbnails.get(Size.BIG), force);
         medium._import_thumbnail(source, thumbnails.get(Size.MEDIUM), force);
         large._import_thumbnail(source, thumbnails.get(Size.LARGE), force);
+    }
+    
+    // The same for thumbnails that are JPEGs already (what ThumbnailMaker makes): the files are written as they
+    // are, in the order LARGE, BIG, MEDIUM of ALL_SIZES. The source must keep its thumbnails as JPEG files.
+    public static void import_encoded(ThumbnailSource source, EncodedThumbnail[] thumbnails,
+        bool force = false) throws Error {
+        assert(thumbnails.length == ALL_SIZES.length);
+        if (source.get_preferred_thumbnail_format() != PhotoFileFormat.JFIF)
+            throw new IOError.NOT_SUPPORTED("the thumbnails of %s are not JPEG files", source.to_string());
+        
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++)
+            get_cache_for(ALL_SIZES[ctr])._import_encoded(source, thumbnails[ctr], force);
     }
     
     public static void duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {
@@ -310,24 +325,50 @@ public class ThumbnailCache : Object {
     // supplied image file.
     public static void generate_for_photo(Thumbnails thumbnails, PhotoFileReader reader,
         Orientation orientation, Dimensions original_dim) throws Error {
-        // Taking advantage of Size's values matching their pixel size
+        // The largest thumbnail is made straight from the image and each of the smaller ones from
+        // the one before it, so that the scaling reads as few pixels as possible. The sizes are
+        // those of the thumbnails that used to be scaled from an image of twice the size of BIG
+        // (which is no longer made), so that they stay the same to the pixel.
         Size max_size = Size.BIG * 2;
-        Dimensions dim = max_size.get_scaling().get_scaled_dimensions(original_dim);
-        Gdk.Pixbuf? largest_thumbnail = null;
+        Dimensions rotated_dim = orientation.rotate_dimensions(
+            max_size.get_scaling().get_scaled_dimensions(original_dim));
+        
+        Dimensions dim = ALL_SIZES[0].get_scaling().get_scaled_dimensions(original_dim);
+        Gdk.Pixbuf? current = null;
         try {
-            largest_thumbnail = reader.scaled_read(original_dim, dim);
+            current = reader.scaled_read(original_dim, dim);
         } catch (Error err) {
             // if the scaled read generated an error, catch it and try to do an unscaled read
             // followed by a downsample. If the call to unscaled_read() below throws an error,
             // just propagate it up to the caller
-            largest_thumbnail = reader.unscaled_read();
+            current = reader.unscaled_read();
         }
-        largest_thumbnail = orientation.rotate_pixbuf(largest_thumbnail);
-        Dimensions largest_thumb_dimensions = Dimensions.for_pixbuf(largest_thumbnail);
-
+        current = orientation.rotate_pixbuf(current);
+        
         foreach (Size size in ALL_SIZES) {
-            dim = size.get_scaling().get_scaled_dimensions(largest_thumb_dimensions);
-            thumbnails.set(size, largest_thumbnail.scale_simple(dim.width, dim.height, Gdk.InterpType.HYPER));
+            dim = size.get_scaling().get_scaled_dimensions(rotated_dim);
+            if (!dim.equals(Dimensions.for_pixbuf(current)))
+                current = GlycinReader.scale_down(current, dim.width, dim.height);
+            
+            thumbnails.set(size, current);
+        }
+    }
+    
+    // Makes the thumbnails of a photo that has no transformations (as at import) from its whole
+    // image, the way _import_from_source() makes them through Photo.get_pixbuf(): the image is
+    // decoded at full size, rotated to the photo's orientation and scaled to each size with
+    // BILINEAR. dim are the dimensions of the unrotated image, as in its BackingPhotoRow. This
+    // gives the same pixels as LibraryPhoto.generate_thumbnails() would, but without a Photo,
+    // so it can run in a worker thread. generate_for_photo() is cheaper and gives other pixels.
+    public static void generate_for_untransformed_photo(Thumbnails thumbnails, PhotoFileReader reader,
+        Orientation orientation, Dimensions dim) throws Error {
+        Gdk.Pixbuf pixbuf = orientation.rotate_pixbuf(reader.unscaled_read());
+        Dimensions rotated_dim = orientation.rotate_dimensions(dim);
+        
+        foreach (Size size in ALL_SIZES) {
+            Dimensions scaled = size.get_scaling().get_scaled_dimensions(rotated_dim);
+            thumbnails.set(size, rotated_dim.equals(scaled) ? pixbuf
+                : pixbuf.scale_simple(scaled.width, scaled.height, Gdk.InterpType.BILINEAR));
         }
     }
     
@@ -503,6 +544,21 @@ public class ThumbnailCache : Object {
         // of the collection while new photos are added far off the viewport
     }
     
+    private void _import_encoded(ThumbnailSource source, EncodedThumbnail thumbnail, bool force) throws Error {
+        assert(Dimensions(thumbnail.width, thumbnail.height).approx_scaled(size.get_scale()));
+        
+        if (!force) {
+            if (_exists(source))
+                return;
+        } else {
+            _remove(source);
+        }
+        
+        FileOutputStream os = get_source_cached_file(source).replace(null, false, FileCreateFlags.NONE);
+        os.write_all(thumbnail.jpeg.get_data(), null);
+        os.close();
+    }
+    
     private void _duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {
         File src_file = get_source_cached_file(src_source);
         File dest_file = get_cached_file(dest_source.get_representative_id(),
@@ -649,8 +705,24 @@ public class ThumbnailCache : Object {
     }
     
     private void save_thumbnail(File file, Gdk.Pixbuf pixbuf, ThumbnailSource source) throws Error {
-        source.get_preferred_thumbnail_format().create_writer(file.get_path()).write(pixbuf,
-            DEFAULT_QUALITY);
+        PhotoFileFormat format = source.get_preferred_thumbnail_format();
+        
+        // A JPEG of plain RGB pixels is encoded here, in this process, and not by a glycin loader
+        // (which costs a copy of the pixels each way and about as much CPU again as the encode)
+        if (format == PhotoFileFormat.JFIF && !pixbuf.has_alpha && pixbuf.n_channels == 3
+            && pixbuf.bits_per_sample == 8) {
+            Bytes? encoded = JpegScaled.encode(pixbuf.get_pixels(), pixbuf.width, pixbuf.height,
+                pixbuf.rowstride, (int) DEFAULT_QUALITY);
+            if (encoded != null) {
+                FileOutputStream os = file.replace(null, false, FileCreateFlags.NONE);
+                os.write_all(encoded.get_data(), null);
+                os.close();
+                
+                return;
+            }
+        }
+        
+        format.create_writer(file.get_path()).write(pixbuf, DEFAULT_QUALITY);
     }
 }
 

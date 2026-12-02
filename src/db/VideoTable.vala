@@ -45,6 +45,8 @@ public class VideoRow {
     public ImportID import_id;
     public EventID event_id;
     public string md5;
+    // XXH3 (schema version 25); NULL for a row that has not been hashed since
+    public string? xxh3;
     public int64 time_created;
     public Rating rating;
     public string title;
@@ -72,6 +74,7 @@ public class VideoTable : DatabaseTable {
             + "import_id INTEGER, "
             + "event_id INTEGER, "
             + "md5 TEXT, "
+            + "xxh3 TEXT, "
             + "time_created INTEGER, "
             + "rating INTEGER DEFAULT 0, "
             + "title TEXT, "
@@ -96,6 +99,11 @@ public class VideoTable : DatabaseTable {
         if (res2 != Sqlite.DONE)
             fatal("VideoTable constructor", res2);
 
+        // XXH3 hash (schema version 25), added to a library that was made before
+        add_hash_columns("VideoTable", { "xxh3" });
+        ensure_index("CREATE INDEX IF NOT EXISTS VideoTableXxh3 ON VideoTable(xxh3)");
+        ensure_index("CREATE INDEX IF NOT EXISTS VideoTableLegacyFilesize ON VideoTable(filesize) WHERE xxh3 IS NULL");
+
         set_table_name("VideoTable");
     }
     
@@ -112,8 +120,8 @@ public class VideoTable : DatabaseTable {
         Sqlite.Statement stmt;
         int res = db.prepare_v2(
             "INSERT INTO VideoTable (filename, width, height, clip_duration, is_interpretable, "
-            + "filesize, timestamp, exposure_time, import_id, event_id, md5, time_created, title, comment) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + "filesize, timestamp, exposure_time, import_id, event_id, md5, time_created, title, comment, xxh3) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -150,6 +158,8 @@ public class VideoTable : DatabaseTable {
         res = stmt.bind_text(13, video_row.title);
         assert(res == Sqlite.OK);
         res = stmt.bind_text(14, video_row.comment);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_text(15, video_row.xxh3);
         assert(res == Sqlite.OK);
         
         res = stmt.step();
@@ -194,7 +204,7 @@ public class VideoTable : DatabaseTable {
         int res = db.prepare_v2(
             "SELECT filename, width, height, clip_duration, is_interpretable, filesize, timestamp, "
             + "exposure_time, import_id, event_id, md5, time_created, rating, title, backlinks, "
-            + "time_reimported, flags, comment FROM VideoTable WHERE id=?", 
+            + "time_reimported, flags, comment, xxh3 FROM VideoTable WHERE id=?", 
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -227,8 +237,22 @@ public class VideoTable : DatabaseTable {
         row.time_reimported = stmt.column_int64(15);
         row.flags = stmt.column_int64(16);
         row.comment = stmt.column_text(17);
+        row.xxh3 = stmt.column_text(18);
         
         return row;
+    }
+    
+    // The XXH3 of the contents of every video of the library, of any state (online, offline, in the trash)
+    public Gee.HashSet<string> get_all_xxh3() {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT xxh3 FROM VideoTable WHERE xxh3 IS NOT NULL", -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        Gee.HashSet<string> all = new Gee.HashSet<string>();
+        while ((res = stmt.step()) == Sqlite.ROW)
+            all.add(stmt.column_text(0));
+        
+        return all;
     }
     
     public Gee.ArrayList<VideoRow?> get_all() {
@@ -236,7 +260,7 @@ public class VideoTable : DatabaseTable {
         int res = db.prepare_v2(
             "SELECT id, filename, width, height, clip_duration, is_interpretable, filesize, "
             + "timestamp, exposure_time, import_id, event_id, md5, time_created, rating, title, "
-            + "backlinks, time_reimported, flags, comment FROM VideoTable", 
+            + "backlinks, time_reimported, flags, comment, xxh3 FROM VideoTable", 
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -267,11 +291,31 @@ public class VideoTable : DatabaseTable {
             row.time_reimported = stmt.column_int64(16);
             row.flags = stmt.column_int64(17);
             row.comment = stmt.column_text(18);
+            row.xxh3 = stmt.column_text(19);
             
             all.add(row);
         }
         
         return all;
+    }
+    
+    // Gives a row that has no XXH3 its hash; false if it had one (or does not exist).
+    public bool set_xxh3(VideoID video_id, string xxh3) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("UPDATE VideoTable SET xxh3 = ? WHERE id = ? AND xxh3 IS NULL",
+            -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.bind_text(1, xxh3);
+        assert(res == Sqlite.OK);
+        res = stmt.bind_int64(2, video_id.id);
+        assert(res == Sqlite.OK);
+        
+        res = stmt.step();
+        if (res != Sqlite.DONE)
+            fatal("VideoTable.set_xxh3", res);
+        
+        return db.changes() > 0;
     }
     
     public void set_filepath(VideoID video_id, string filepath) throws DatabaseError {
@@ -373,8 +417,11 @@ public class VideoTable : DatabaseTable {
         return video_ids;
     }
     
-    private Sqlite.Statement get_duplicate_stmt(File? file, string? md5) {
-        assert(file != null || md5 != null);
+    // A row is matched on the hash of the algorithm that it has: by its XXH3 if it has one, and
+    // otherwise by its MD5 (a legacy row, see LegacyHashes).
+    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? hashes) {
+        bool have_hashes = hashes != null && !hashes.is_empty();
+        assert(file != null || have_hashes);
         
         string sql = "SELECT id FROM VideoTable WHERE";
         bool first = true;
@@ -384,12 +431,13 @@ public class VideoTable : DatabaseTable {
             first = false;
         }
         
-        if (md5 != null) {
-            if (!first)
-                sql += " OR ";
-            
-            sql += " md5=?";
+        if (have_hashes && hashes.xxh3 != null) {
+            sql += first ? " xxh3=?" : " OR xxh3=?";
+            first = false;
         }
+        
+        if (have_hashes && hashes.md5 != null)
+            sql += first ? " (xxh3 IS NULL AND md5=?)" : " OR (xxh3 IS NULL AND md5=?)";
         
         Sqlite.Statement stmt;
         int res = db.prepare_v2(sql, -1, out stmt);
@@ -401,17 +449,22 @@ public class VideoTable : DatabaseTable {
             res = stmt.bind_text(col++, file.get_path());
             assert(res == Sqlite.OK);
         }
-               
-        if (md5 != null) {
-            res = stmt.bind_text(col++, md5);
+        
+        if (have_hashes && hashes.xxh3 != null) {
+            res = stmt.bind_text(col++, hashes.xxh3);
+            assert(res == Sqlite.OK);
+        }
+        
+        if (have_hashes && hashes.md5 != null) {
+            res = stmt.bind_text(col++, hashes.md5);
             assert(res == Sqlite.OK);
         }
         
         return stmt;
     }
 
-    public bool has_duplicate(File? file, string? md5) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, md5);
+    public bool has_duplicate(File? file, ContentHashes? hashes) {
+        Sqlite.Statement stmt = get_duplicate_stmt(file, hashes);
         int res = stmt.step();
         
         if (res == Sqlite.DONE) {
@@ -427,8 +480,8 @@ public class VideoTable : DatabaseTable {
         return false;
     }
     
-    public VideoID[] get_duplicate_ids(File? file, string? md5) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, md5);
+    public VideoID[] get_duplicate_ids(File? file, ContentHashes? hashes) {
+        Sqlite.Statement stmt = get_duplicate_stmt(file, hashes);
         
         VideoID[] ids = new VideoID[0];
 
@@ -441,6 +494,40 @@ public class VideoTable : DatabaseTable {
         return ids;
     }
 
+    // The ids of all the rows with the events they are in, ordered by event and then id, which is the
+    // order get_event_source_ids() returns the rows of one event in. One scan of the index on event_id.
+    public void get_event_ids_of_all(out int64[] event_ids, out int64[] ids) {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT event_id, id FROM VideoTable ORDER BY event_id, id", -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        event_ids = new int64[1024];
+        ids = new int64[1024];
+        int count = 0;
+        for (;;) {
+            res = stmt.step();
+            if (res == Sqlite.DONE) {
+                break;
+            } else if (res != Sqlite.ROW) {
+                fatal("get_event_ids_of_all", res);
+                
+                break;
+            }
+            
+            if (count == event_ids.length) {
+                event_ids.resize(count * 2);
+                ids.resize(count * 2);
+            }
+            
+            event_ids[count] = stmt.column_int64(0);
+            ids[count] = stmt.column_int64(1);
+            count++;
+        }
+        
+        event_ids.length = count;
+        ids.length = count;
+    }
+    
     public Gee.ArrayList<string> get_event_source_ids(EventID event_id) {
         Sqlite.Statement stmt;
         int res = db.prepare_v2("SELECT id FROM VideoTable WHERE event_id = ?", -1, out stmt);

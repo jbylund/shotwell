@@ -103,7 +103,8 @@ public class DataCollection {
     }
     
     private string name;
-    private DataSet dataset = new DataSet();
+    // Holds exactly the objects whose membership is this collection.
+    private DataSet dataset = new DataSet(false);
     private Gee.HashMap<string, Value?> properties = new Gee.HashMap<string, Value?>();
     private int64 object_ordinal_generator = 0;
     private int notifies_frozen = 0;
@@ -230,9 +231,9 @@ public class DataCollection {
     }
     
     public virtual void set_comparator(Comparator comparator, ComparatorPredicate? predicate,
-        bool descending = false) {
-        dataset.set_comparator(comparator, predicate, descending);
-        notify_ordering_changed();
+        bool descending = false, SortKey? sort_key = null) {
+        if (dataset.set_comparator(comparator, predicate, descending, sort_key))
+            notify_ordering_changed();
     }
     
     // Return to natural ordering of DataObjects, which is order-added
@@ -268,12 +269,7 @@ public class DataCollection {
     // Because subclasses may filter out objects (by overriding key methods here), need an
     // internal_contains for consistency checking.
     private bool internal_contains(DataObject object) {
-        if (!dataset.contains(object))
-            return false;
-        
-        assert(object.get_membership() == this);
-        
-        return true;
+        return object.is_member_of(this);
     }
     
     private void internal_add(DataObject object) {
