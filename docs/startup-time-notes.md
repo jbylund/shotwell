@@ -19,19 +19,23 @@ What it is: seconds from the start of the process to the start of the benchmark 
 ## What it shows
 
 - **Quadratic before, linear after.** Before the sidebar change the start-up of every build grows faster than the library (0.4, 1.5, 3.6, 7.4 s at 10,000, 30,000, 60,000, 100,000 photos). With the change it is 1.7 s at 100,000 and then 8.7 s and 18.3 s at 500,000 and 1,000,000: about 17 to 18 microseconds per photo, a straight line. The mechanism is the same as in the import: the sidebar builds one row per event and branch entry when the window is made, and each row inserted made the model update every row reference. The 100,000 photo start-up is 4 times faster on the same data; upstream has the same cost (9.4 s) and would gain the same (PR 66).
-- **What is left is linear:** about 18 s at 1,000,000 photos. From a profile of the whole process at that size (start-up is 18.3 of the 23.6 s recorded; shares are of the whole process, `v2sb`): `data_collection_real_add_many` 11.6% (the photos are added to the collections and views), `folders_branch_on_media_contents_altered` 8.7% (the folders branch of the sidebar), `view_collection_monitor_source_collection` 6%, `library_photo_init` 5.1% (the rows are made into objects), `library_window_construct` 2%. The callers of these in the profile are `library_photo_init`, `library_main_page_construct`, `folders_branch_construct`, `library_window_instance_init`. **Not yet a profile of the start-up window alone**, so this is a first look.
+- **What is left is linear:** about 18 s at 1,000,000 photos, 8.6 s at 500,000. Where it goes is in the profile of the start-up window below (the first profile, of the whole process, mixed in the import and is replaced by it).
 
 ## Not known
 
-- Which part of the 18 s is the database read, which the objects, which the views and the pages. A profile of the window from the first sample to `import_start_s` at 1,000,000 photos (image `shotwell-bench:p8dbg`, see `.agents.d/profiling.md`) answers it.
+- Answered in the profile of the start-up window below: reading the rows is under 2%, the derived structures (views, the folders branch, the maps, the events) are most of it. Open: the 20% of samples without a symbol, and the cost of making the photo objects in C (estimated, not measured).
 - Whether it is the same on a real library with thumbnails and a desktop session (the pages build more, not less).
 - Whether the user sees the window before the 18 s are over (the benchmark measures until the library is ready, not until something is on the screen).
 - The start-up of upstream at 500,000 and 1,000,000 photos, and of the old import (not run; extrapolating the quadratic would give minutes).
 
-## Next
+## Next (2026-12-01; the profile of the window is done)
 
-1. Profile the start-up window at 1,000,000 photos and list the items by inclusive time; look first at the folders branch (one tree entry per folder, rebuilt on each change of the collection) and at how the views are filled (one `add_many` or per photo).
-2. Re-measure after PR 66 on upstream alone (`up-sb` against `up-base50284cf0`, sizes 100,000 and 500,000), since the user-visible gain of PR 66 is probably the start-up and not the import.
+1. **The folders branch** (16% to 18% of start-up, the largest single item): make it lazy or one pass. `folders_branch_on_media_contents_altered` processes the path of every photo at start (`g_canonicalize_filename`, hash lookups, a tree row per folder). The sidebar only needs the children of a folder when the user expands it, **but this is read from the profile and not from the code**: check first what else uses the branch (counts, selection, drag and drop, "show in folder") before making it lazy.
+2. **The views of the pages:** `view_collection_monitor_source_collection` makes a `Thumbnail` per photo for each page; find which pages exist at launch and whether the others can wait until they are shown.
+3. **Share the maps** that every view fills again (about 12% of start-up is hash table lookups).
+4. Measure the floor that is only estimated: the time to make 1,000,000 photo objects from rows in C (a small program with the same fields), and the first screen only (rows for the newest page of photos).
+5. Check the same start-up with PR 66 on upstream alone (`up-sb` against `up-base50284cf0`, 100,000 and 500,000 photos): the user-visible gain of the sidebar change is probably the start-up and not the import (7.4 s to 1.7 s at 100,000 photos for v2).
+6. Check in a desktop session with thumbnails, and when the window appears (the benchmark ends at "library ready").
 
 ## Ideas, not justified by a profile yet (2026-12-01)
 
@@ -61,7 +65,7 @@ Needed to show the first screen: read the rows that the first page shows, make t
 
 Measured: reading all rows of the 451 MB database of 1,003,000 photos takes **0.7 s** for 8 columns iterated and 2.4 to 3.0 s for all columns into Python tuples (Python's object creation dominates; in C it is nearer the first). Not measured: making 1,000,000 photo objects in C, which I estimate at 1 to 2 s from the cost of a GObject with a few fields and a hash table entry. So **a floor for "everything in memory, no derived structures" is about 2 to 3 s against 18.3 s measured**, and the first screen alone is much less. The rest, about 85% of the 18 s, is derived structure: views, the folders branch, the events and the maps, all built from every photo before the window is shown.
 
-## What this suggests (not tried)
+## What this suggests (not tried; the order of work is in Next above)
 
 1. Build the folders branch and the per-page views lazily or in one pass: they are the two largest items (16% and 11% to 21%) and nothing on the first screen needs them for photos that are not shown.
 2. One hash lookup per photo into maps that are filled again by each view: share the maps.
