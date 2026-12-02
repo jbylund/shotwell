@@ -844,6 +844,21 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         return view.get_count();
     }
     
+#if BENCHMARK
+    // A hash of the source ids of the media in the order of the event's view.
+    public uint64 get_view_order_hash_for_benchmark() {
+        uint64 hash = (uint64) 0xcbf29ce484222325;
+        foreach (DataObject object in view.get_all()) {
+            string id = ((DataView) object).get_source().get_source_id();
+            for (int ctr = 0; ctr < id.length; ctr++)
+                hash = (hash ^ (uint64) id.data[ctr]) * 1099511628211;
+            hash = (hash ^ 0xff) * 1099511628211;
+        }
+        
+        return hash;
+    }
+#endif
+    
     public override Gee.Collection<MediaSource> get_media() {
         return (Gee.Collection<MediaSource>) view.get_sources();
     }
