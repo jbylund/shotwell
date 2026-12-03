@@ -403,6 +403,10 @@ public enum RawDeveloper {
     //
     // This does not touch the database or any Photo, so it can run on any thread.
     public BackingPhotoRow? develop(PhotoFileReader master_reader) {
+#if BENCHMARK
+        if (this != CAMERA)
+            BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
+#endif
         bool wrote_img_to_disk = false;
         BackingPhotoRow bps = null;
         

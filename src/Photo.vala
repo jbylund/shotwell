@@ -626,6 +626,9 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // enough to be used as the EMBEDDED development. This does not touch any Photo, so it can
     // run on any thread.
     public static bool is_embedded_development_available(PhotoFileReader master_reader) {
+#if BENCHMARK
+        BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
+#endif
         try {
             PhotoMetadata meta = master_reader.read_metadata();
             uint num_previews = meta.get_preview_count();
@@ -698,6 +701,9 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // photo from its file. Returns false if the file cannot be read as a photo. This does not
     // touch the database, so it can run on any thread.
     public static bool read_developed_backing_photo(BackingPhotoRow bpr) throws Error {
+#if BENCHMARK
+        BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
+#endif
         File file = File.new_for_path(bpr.filepath);
         FileInfo info = file.query_info(DirectoryMonitor.SUPPLIED_ATTRIBUTES,
             FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);

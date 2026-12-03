@@ -54,6 +54,8 @@ public enum Probe {
     // thumbnails made outside the import pipeline
     LIBRARY_PHOTO_GENERATE_THUMBNAILS, // LibraryPhoto.generate_thumbnails(), on the main thread
     THUMBNAIL_IMPORT_FROM_SOURCE,      // ThumbnailCache.import_from_source(), any thread
+    // files that the main thread reads to develop a RAW file or to read a development
+    MAIN_RAW_DEVELOPMENT_READ, // hit_on_main_thread() in the RAW development code
 
     COUNT;
 
@@ -129,6 +131,12 @@ public void add_since(Probe probe, int64 start_us) {
 public void hit(Probe probe) {
     int64 now = now_us();
     record(probe, now, now, 0);
+}
+
+// Counts one event if it happens on the main thread (the thread that runs the main loop)
+public void hit_on_main_thread(Probe probe) {
+    if (MainContext.default().is_owner())
+        hit(probe);
 }
 
 private int64 file_size(File file) {
