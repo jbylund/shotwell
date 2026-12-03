@@ -156,43 +156,27 @@ internal class CameraImportJob : BatchImportJob {
     // As prepare(), but the files are downloaded into memory, and the import writes them into the files that are
     // claimed for them here
     public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
-        File? dest_file = null;
-        try {
-            bool collision;
-            dest_file = LibraryFiles.generate_unique_file(filename, metadata, exposure_time, out collision);
-        } catch (Error err) {
-            warning("Unable to generate local file for %s: %s", import_file.get_filename(), err.message);
+        // the import names the files in the library when it writes them, as prepare() names them; until then the
+        // request names them by their path on the camera
+        request.download_basename = filename;
+        request.download_metadata = metadata;
+        request.download_time = exposure_time;
+        request.file = File.new_for_path(fulldir).get_child(filename);
+        if (associated != null) {
+            request.associated_basename = associated.get_basename();
+            request.associated = File.new_for_path(associated.fulldir).get_child(associated.filename);
         }
         
-        if (dest_file == null)
-            throw new FileError.FAILED("Unable to generate local file for %s".printf(import_file.get_filename()));
-        
-        // the claimed files are blacklisted until the import has written them, or the LibraryMonitor would
-        // think they are to be auto-imported; they are in the record of the request, which deletes them if the
-        // file is not imported (the download fails, or the file is refused)
-        LibraryMonitor.blacklist_file(dest_file, "CameraImportJob.download");
-        request.made.add_claimed(dest_file);
-        File? assoc_dest = null;
         try {
             request.contents = load_image(fulldir, filename, cancellable);
-            
-            if (associated != null) {
-                associated_file = RawDeveloper.CAMERA.create_backing_row_for_development(dest_file.get_path(),
-                    associated.get_basename());
-                assoc_dest = File.new_for_path(associated_file.filepath);
-                LibraryMonitor.blacklist_file(assoc_dest, "CameraImportJob.download");
-                request.made.add_claimed(assoc_dest);
+            if (associated != null)
                 request.associated_contents = load_image(associated.fulldir, associated.filename, cancellable);
-            }
         } catch (Error err) {
             request.contents = null;
             request.associated_contents = null;
             
             throw err;
         }
-        
-        request.file = dest_file;
-        request.associated = assoc_dest;
         
         return true;
     }

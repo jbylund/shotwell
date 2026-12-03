@@ -142,27 +142,67 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     return dest;
 }
 
-// Writes the bytes of a download (BatchImportJob.download()) into `dest`, the file in the library that the job
-// claimed and blacklisted for them; it stays blacklisted, for the caller to take off. `attributes_of` is a file whose attributes
-// `dest` is given, as File.copy() gives them with ALL_METADATA, or null for none (a camera: the file is as a
-// download makes it). On a failure `dest` is left for the caller to delete.
+// Writes the bytes of a download (BatchImportJob.download()) into the library: under `basename` in the folder that
+// `metadata` and `time` pick, as generate_unique_file() takes them (the name is claimed, then `named` is told of it,
+// then the bytes are written), with the attributes of `attributes_of` if there is one (a camera's file has none of
+// its own). The file is blacklisted from the LibraryMonitor and stays so, for the caller to take off. On a failure
+// the file is deleted and taken off the blacklist.
 //
 // This function is thread-safe.
-public void write_claimed(File dest, Bytes contents, File? attributes_of) throws Error {
+public File write_download(string basename, MediaMetadata? metadata, DateTime? time, Bytes contents,
+    File? attributes_of, NamedFunc? named = null) throws Error {
+    bool collision;
+    File? dest = generate_unique_file(basename, metadata, time, out collision);
+    if (dest == null)
+        throw new FileError.FAILED("Unable to generate a unique name for %s".printf(basename));
+    
+    write_download_into(dest, contents, attributes_of, named);
+    
+    return dest;
+}
+
+// The same for the JPEG that a camera made with a RAW file: next to `master`, under its own name, as
+// RawDeveloper.create_backing_row_for_development() names it.
+//
+// This function is thread-safe.
+public File write_download_next_to(File master, string basename, Bytes contents, File? attributes_of,
+    NamedFunc? named = null) throws Error {
+    File dest = File.new_for_path(RawDeveloper.CAMERA.create_backing_row_for_development(master.get_path(),
+        basename).filepath);
+    write_download_into(dest, contents, attributes_of, named);
+    
+    return dest;
+}
+
+private void write_download_into(File dest, Bytes contents, File? attributes_of, NamedFunc? named) throws Error {
+    if (named != null)
+        named(dest);
+    LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_download");
+    try {
 #if BENCHMARK
-    var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
+        var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
 #endif
-    FileUtils.set_data(dest.get_path(), contents.get_data());
-    if (attributes_of != null) {
-        try {
-            FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
-                FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-            dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-        } catch (Error err) {
-            if (!(err is IOError.NOT_SUPPORTED))
-                warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
-                    dest.get_path(), err.message);
+        FileUtils.set_data(dest.get_path(), contents.get_data());
+        if (attributes_of != null) {
+            try {
+                FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
+                    FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+                dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+            } catch (Error err) {
+                if (!(err is IOError.NOT_SUPPORTED))
+                    warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
+                        dest.get_path(), err.message);
+            }
         }
+    } catch (Error err) {
+        try {
+            dest.delete(null);
+        } catch (Error delete_err) {
+            // nothing more to do about it
+        }
+        LibraryMonitor.unblacklist_file(dest);
+        
+        throw err;
     }
 }
 
