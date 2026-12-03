@@ -17,7 +17,7 @@ Then the items:
 
 1. Delete what nothing uses.
 2. The source of a file does not change after the listing; a download is a value; `write()` returns what it wrote; one record of written files.
-3. One way for a camera to give its files (delete the v1 lazy path); pairing runs once, in the listing, for every source, and gives a unit (a master and its associated files); an ambiguous name is not paired, for every source; and a failed file classified by `convert_error()` (a failed camera download is `CAMERA_ERROR`).
+3. One way for a camera to give its files (delete the v1 lazy path); pairing runs once, in the listing, for every source, and gives a unit (a master and its associated files); an ambiguous name is not paired, for every source; and a failed file is classified by `convert_error()` (a failed camera download is `CAMERA_ERROR`).
 4. The kind of a file is decided once, with one dispatch to an analyzer, a video analyzer included.
 5. The development of a RAW file gets its own unit outside `LibraryPhoto`, used by the import's worker and by `set_raw_developer()`: the developer chosen once by a tested pure function, and no file read on the main thread for a pair. Keep `regenerate_thumbnails`. Find out why two `SHOTWELL` developments of one file differ.
 6. One library writer that names a unit once: the master gets the folder and the number, its other files take its stem next to it, and the names are claimed together; the same flow adds `0600` to every file.
