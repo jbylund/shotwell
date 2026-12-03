@@ -69,17 +69,50 @@ The microbenchmark measured about 30 µs for the same calls on a disk that was d
 
 All of this was measured inside the Docker Desktop VM, on a volume mounted with `noauto_da_alloc`. A native disk might behave differently.
 
+### Where the throughput was lost, and why the estimate missed it
+
+| Case | What it is | Files/s, baseline against staging |
+|---|---|---|
+| P8 | 3,000 JPEGs of 27 KB into a library of 100,000 photos | 1,612 against 1,355 (−16%) |
+| `real3k`, lazy jobs | 3,000 photos of 2.5 to 3.8 MB, as the camera's stand-in imports them | 510 against 467 (−8%) |
+| `real3k` | the same photos, from a folder | 592 against 565 (−5%) |
+| `raw600` | 600 RAW files | 118.7 against 113.5 (the runs overlap) |
+| `rawjpeg600` | 600 RAW+JPEG pairs | 277 against 272 (the runs overlap) |
+
+The estimate before the work said the throughput would not change, because the main thread had room: at `real3k` it is 15 to 17% busy (0.27 ms per file at about 590 files/s). That was checked on `real3k` only. In P8 the baseline's main thread is already saturated: `main_thread_busy_fraction` is 1.05 to 1.08, at 0.64 ms per file and about 1,630 files/s, because each small file costs the main thread the lookups and the commit into a large library, and the workers have little to do for a 27 KB file. There, every microsecond added to the main thread is lost throughput. At `real3k` the main thread kept room and the import still lost 5%; the renames probably competed with the workers' writes on the file system (a guess). The RAW sets are bound by the workers' decoding, and lost nothing that the spread of the runs shows.
+
+A second try must be measured at P8 first: it is the case where the main thread is the bottleneck.
+
 ## Why it was reverted
 
 It was over the owner's limit of +50 µs per file by a factor of 2 to 5, and cost 16% of the files/s at P8. The owner chose to revert it rather than raise the limit, keep only the staging of the library files, or add a stage.
 
 ## If you try again
 
-The design was right about the order of the names, the claim state, leftovers after a crash, and having one concurrency model. Its mistake was where the file system calls ran: on the main thread, while the disk was busy. Ways round that, none of them built:
+The design was right about the order of the names, the claim state, what a crash leaves, and one concurrency model. Its mistake was where the file system calls ran: on the main thread, which is the bottleneck at P8, while the disk is busy.
 
-1. **Name on a pipeline thread.** A single thread after the reorder buffer, before the committer, names and moves the staged files in file order. Files that the committer then refuses (duplicates, failures) are moved and deleted again, as copies were before. The main thread only makes rows. That still leaves the thumbnails.
-2. **Give the row its id before the commit.** The thumbnails' names come from the row's id, which is the only reason for the second stage. If the main thread handed out ids in file order (an explicit id on `PhotoTable` insert, from a counter the main thread owns), the workers could write thumbnails under their final names. Ids would then have gaps where files are refused. That changes the database layer and needs its own check.
-3. **Rename the thumbnails off the main thread.** A single thread could rename them, as long as it has finished before `flush_ready_sources()` hands the photo over. That is a hand-off of its own, which is what the attempt set out to remove.
-4. **Measure on a native disk first.** Compare the probes on a native ext4 or btrfs disk with the Docker volume before choosing among these. With the writes and the metadata calls on one disk, measure with the workers busy, not on an idle disk as the microbenchmark did.
+### Two things are handed out, for different reasons
 
-Keep whichever version you try under the same checks: H1, the `collide` set (5 runs giving the same names), `crash-check.sh`, `cam2-import.sh` with the order alternated, and the main thread at P8.
+- **The names of the files in the library** (the date folder, the name, a `_1` suffix): the workers choose them today as they write (`generate_unique_file()`). Item 7 moved them to the main thread so that a collision is numbered in the order of the files, and so that a file appears only with its row. That cost about 75 µs per file. The second reason is now covered without it: the written files stay blacklisted until the photo is in the collections (`5c5254a4`), and the journal of the import deletes what a killed process wrote and did not register (`ImportJournal`).
+- **The ids of the rows** (`PhotoTable.id`, `VideoTable.id`: `INTEGER PRIMARY KEY` without AUTOINCREMENT, so SQLite gives max(id) + 1 at the insert). The thumbnails are named after them (`thumb%016llx`, `video-%016llx`), which is the only reason the thumbnails wait for the row: the `ThumbnailWriterJob` stage, or item 7's three renames (about 100 µs per file).
+
+### The ids before the row: the way that keeps the main thread out of it
+
+If a worker knew the id of the row before the row exists, it would write the thumbnails under their final names in `write()`, the `ThumbnailWriterJob` stage would go, and the main thread would do nothing more than it does now. Two ways to give the id early:
+
+1. **A counter.** An atomic counter, seeded with max(id) + 1 when the table is opened; a worker takes the next value, and the main thread inserts the row with that id. All inserts go through `PhotoTable.add()` and `VideoTable.add()` (and the import-time insert in `PhotoTable`), so the counter goes there and every insert takes its id from it, not only the import's (the LibraryMonitor's auto-import and the Duplicate command insert rows too; an insert that let SQLite choose max(id) + 1 could take an id a worker holds). Ids are then never reused (today the id of the newest photo is given again once it is deleted), and a file that is refused leaves a gap. No semaphore and no worker of its own: one atomic add.
+2. **A random id.** A random positive 63-bit id needs no counter and no change to the other inserts. The chance that two ids collide is about n² / 2⁶⁴ for n rows: 5 × 10⁻¹⁰ for 100,000 photos, 5 × 10⁻⁸ for 1,000,000, 5 × 10⁻⁶ for 10,000,000; for one import of k photos into a library of N, about k·N / 2⁶³ (3 × 10⁻¹⁰ for 3,000 into 1,000,000). Small, but not zero, so a collision still needs a path of its own (the insert fails on the key: take another id and rename the three thumbnails), which is rare and hard to test. And the rows are no longer inserted at the end of the table's B-tree but at random places in it, so the inserts touch more pages and the file grows with half-full pages (read from how SQLite stores a rowid table; not measured). Nothing in `src` sorts by id (`grep "ORDER BY id"`: none), so the order of the ids does not matter to the code that was read.
+
+The counter is the smaller change and has no rare path; the random id is the smaller change to the other inserts. Either is a change to the database layer, and needs the photo and video tables' tests and a start-up of a large library.
+
+### The combination worth trying first
+
+Workers name the library files as today (no cost on the main thread), take an id for the row when they analyze the file, and write the thumbnails under their final names. The main thread inserts the row with that id. That gives one concurrency model (no `ThumbnailWriterJob`, no `import_workers`, no second failure point after the row) and costs the main thread nothing. It does not give collisions numbered in the order of the files, and a camera download still claims its names before it is written; both are smaller than the second concurrency model, and the first could be had later by naming on one pipeline thread (below).
+
+### Other ways, not built
+
+1. **Name on a pipeline thread.** A single thread after the reorder buffer, before the committer, names and moves the files in the order of the files; files that the committer then refuses (duplicates, failures) are moved and deleted again, as copies were before. This keeps the main thread out of the file system, and gives the order of the names.
+2. **Rename the thumbnails off the main thread**, on a thread of their own, done before `flush_ready_sources()` hands the photo over. A hand-off of its own: what the attempt set out to remove.
+3. **Measure on a native disk** as well as in the Docker volume, with the workers busy, not on an idle disk as the microbenchmark did.
+
+Keep any of them under the same checks: H1, the `collide` set (5 runs, the same names), `crash-check.sh`, `cam2-import.sh` with the order alternated, and the main thread and the files/s at P8.
