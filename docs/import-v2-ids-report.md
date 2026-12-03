@@ -2,7 +2,12 @@
 
 The round of `docs/import-v2-ids-goal.md`, on `joe/import-v2-ids` (from `ca76ad1f`, fork PR #74). Baseline build `ids-base` from `ca76ad1f`: `meson test` 23 of 23. The head: 24 of 24 (the new test is `row-id-counter`).
 
-All four items are done. Two kill-test failures that item 2 brought in are fixed. One check is not met: `cam2-import.sh` does not give 0 differences. The baseline does not give 0 either: it is a LibraryMonitor race from before this round, and item 2 makes it show more often. See "Not done or not checked" below; that one is a decision for the owner.
+All four items are done, and every check of the goal passes on the head build `ids-i7` (`ab5238dd`). Three fixes were needed on the way:
+
+- two for a kill in the middle of an import (item 2);
+- one for a LibraryMonitor race from before this round, which made `cam2-import.sh` differ and which item 2 made show more often.
+
+The last one is outside the import. It is its own commit, so it can be dropped or sent on its own (see item 3).
 
 ## The commits
 
@@ -17,6 +22,7 @@ All four items are done. Two kill-test failures that item 2 brought in are fixed
 | `38d0a970` | fix for item 2: a copy's name is journaled before the file is made |
 | `981c04a2` | bench: `crash-check.sh` lists the files it finds without a row |
 | `cb612dd3` | rest of item 3: the record of what an import made has no claims |
+| `ab5238dd` | fix for item 3's camera check: a file the LibraryMonitor's walk found unknown is not matched if an import is writing it, or if a monitor knows it by now |
 
 ## Item 1: row ids from a counter
 
@@ -58,7 +64,12 @@ Checks:
 - Matrix on the final build `ids-i5`, `THUMBNAIL_TOLERANCE=8`: 14 of 17 SAME. The three that are DIFFERENT are all lazy cases:
   - `real3k` lazy: the reports are the same, and 2 photos have thumbnails 1 px taller (85 against 86). The counters account for it: `library_photo_generate_thumbnails` is 2 in `ids-base` (its LibraryMonitor race made those thumbnails again) and 0 in `ids-i5`.
   - `corrupt-jpeg` lazy and `s1-n99` lazy with `SHOTWELL_FAIL_EVERY=7`: see item 3.
-- Matrix on the head build `ids-i6` (`cb612dd3`): 15 of 17 SAME, `real3k` lazy included; this time the baseline made no thumbnails again. The two DIFFERENT are the same two report changes as above. Invariants: 13 of 13 HOLDS.
+- Matrix on `ids-i6` (`cb612dd3`): 15 of 17 SAME, `real3k` lazy included; this time the baseline made no thumbnails again. The two DIFFERENT are the same two report changes as above. Invariants: 13 of 13 HOLDS.
+- Matrix on the head build `ids-i7` (`ab5238dd`): 14 of 17 SAME. The DIFFERENT are the same three:
+  - `real3k` lazy: 3 photos with thumbnails 1 px taller; `library_photo_generate_thumbnails` is 7 in `ids-base` and 0 in `ids-i7`;
+  - the two report changes.
+
+  Invariants: 13 of 13 HOLDS. Crash check: the four cases pass, and 10 more `real3k` kills at 700 ms pass.
 - Invariants: 13 of 13 HOLDS. This includes no thumbnail without a row, and no journal left.
 - `crash-check.sh`, `ids-i5` (each kill is followed by a start of the killed library):
 
@@ -97,7 +108,21 @@ Checks:
   - `real3k` lazy: see item 2.
   - The other lazy cases are SAME.
 - No name in the library changed. In `cam2-import.sh` the differences are in thumbnails only, and the files and rows match.
-- `cam2-import.sh`: **not 0**. See "Not done or not checked".
+- `cam2-import.sh`: 0 differences, after the fix `ab5238dd` (below):
+
+  | Runs | 0 differences | Monitor warnings a run |
+  |---|---|---|
+  | `cam-ids-i7` against itself | 6 of 6 | 0 |
+  | `ids-base` with only `ab5238dd` added, against `cam-ids-i7`, order alternated | 6 of 6 | 0 |
+  | `cam-ids-base` against itself (12 runs before the fix) | 11 of 12 | about 24 |
+  | `cam-ids-final` (`38d0a970`, without the fix) against itself | 7 of 12 | about 24 |
+  | `cam-ids-base` against `cam-ids-i7`, order alternated | 5 of 6 | 9 to 26 on the baseline's side, 0 on the other; the run that differs has 26 |
+
+The camera check needed a fix outside the import (`ab5238dd`):
+
+- **The race:** the LibraryMonitor's walk of the library at start-up (`LibraryMonitor.file_discovered()`) lists the files that no photo or video has. When the walk ends, `PhotoMonitor.relink_editables_and_developments()` matches each of them with the photos "by file characteristics alone", and gives a JPEG to the first of several photos as its development. A pair's camera JPEG that the import writes while the walk runs is unknown when the walk finds it. So it was given to some photo, and that photo's thumbnails were made again from another source. The log line is `Unknown file …/c00070_Nikon_D600_14bit_lossless.JPG could be matched with 9 photos; giving to …`, about 24 a run in both builds.
+- **Why it showed more often:** the baseline's stage after the commit usually wrote the import's thumbnails over the ones made again. Now the workers write them first, so the ones made again stay. A bisect of the camera build puts the change at item 2: `cam-ids-i2` and `cam-ids-i3` each differ in 2 of 6 runs.
+- **The fix:** at the match, a file that is blacklisted (an import is writing it), or that a monitor knows by now, is taken off the unknown files, as an adopted file is. It adds a blacklist lookup and the monitors' lookup for each unknown file, once, when the walk ends.
 - Crash check with the lazy jobs: passes (item 2).
 
 ## Item 4: the bytes of a download in the item only
@@ -114,35 +139,55 @@ Checks:
 
 On a laptop with other work running; the load is given with each table. Interleaved with `ids-base`.
 
-P8 (3,000 files of 27 KB into 100,000 photos), measured first, 5 runs each, load 7 to 8:
+P8 (3,000 files of 27 KB into 100,000 photos), measured first, 5 runs each:
 
-| Build | Main thread, ms per file (median, runs) | Files/s (median, runs) |
-|---|---|---|
-| `ids-base` | 0.721 (0.821 0.635 0.660 0.721 0.925) | 1,461 (1,334 1,558 1,594 1,461 1,228) |
-| `ids-i5` | 0.741 (0.741 0.756 0.880 0.664 0.706) | 1,587 (1,587 1,506 1,310 1,689 1,617) |
+| Build | Load | Main thread, ms per file (median, runs) | Files/s (median, runs) |
+|---|---|---|---|
+| `ids-base` | 7 to 8 | 0.721 (0.821 0.635 0.660 0.721 0.925) | 1,461 (1,334 1,558 1,594 1,461 1,228) |
+| `ids-i5` | 7 to 8 | 0.741 (0.741 0.756 0.880 0.664 0.706) | 1,587 (1,587 1,506 1,310 1,689 1,617) |
+| `ids-base` | 8 | 0.739 (0.739 0.809 0.669 0.671 0.929) | 1,454 (1,454 1,405 1,623 1,516 1,154) |
+| `ids-i7` | 8 | 0.781 (0.820 0.675 0.688 0.790 0.781) | 1,535 (1,409 1,606 1,613 1,461 1,535) |
 
-The main thread's median is 20 µs per file higher, which is well inside the spread of both builds. Files/s is 9% higher. An earlier run of `ids-i4` at load 16 gave 0.904 against the baseline's 0.971. I read this as no change on the main thread. If you want it settled, it needs more runs on a quiet machine.
+The main thread's median is 20 µs per file higher on `ids-i5`, and 42 µs on `ids-i7`. Both are inside the spread of the runs of both builds. Files/s is higher in both pairs, by 9% and 6%. An earlier run of `ids-i4` at load 16 gave 0.904 against the baseline's 0.971.
 
-The other cases, 3 runs each, load 11:
+Nothing in these changes adds work per file on the main thread:
+
+- it makes no thumbnail stage;
+- `import_create()` takes an id that it is given;
+- the monitor fix runs once, when the walk ends.
+
+I don't count it as a cost, but it is not settled. Settling it needs more runs on a quiet machine, and the goal makes that the owner's call.
+
+The other cases on `ids-i7`, 3 runs each, load 8:
 
 | Case | Build | Time (s) | Files/s | Main thread, ms per file | Runs (files/s) |
 |---|---|---|---|---|---|
-| `raw600` | `ids-base` | 4.718 | 115.5 | 0.904 | 116 116 100 |
-| `raw600` | `ids-i5` | 4.555 | 119.6 | 0.924 | 120 121 120 |
-| `rawjpeg600` | `ids-base` | 4.350 | 250.6 | 1.415 | 289 251 231 |
-| `rawjpeg600` | `ids-i5` | 3.882 | 280.8 | 1.490 | 281 280 307 |
-| `rawjpeg600` lazy | `ids-base` | 5.285 | 206.2 | 1.289 | 210 206 192 |
-| `rawjpeg600` lazy | `ids-i5` | 5.035 | 216.5 | 1.287 | 216 206 232 |
-| `real3k` | `ids-base` | 5.116 | 586.4 | 0.331 | 586 589 545 |
-| `real3k` | `ids-i5` | 5.187 | 578.4 | 0.339 | 578 565 591 |
-| `real3k` lazy | `ids-base` | 5.911 | 507.5 | 0.237 | 507 520 508 |
-| `real3k` lazy | `ids-i5` | 5.534 | 542.1 | 0.231 | 553 542 530 |
+| `raw600` | `ids-base` | 5.306 | 102.7 | 0.965 | 103 104 82 |
+| `raw600` | `ids-i7` | 4.769 | 114.3 | 1.036 | 108 114 117 |
+| `rawjpeg600` | `ids-base` | 5.973 | 182.5 | 1.947 | 168 200 183 |
+| `rawjpeg600` | `ids-i7` | 4.631 | 235.3 | 1.560 | 198 291 235 |
+| `rawjpeg600` lazy | `ids-base` | 5.804 | 187.8 | 1.288 | 108 188 201 |
+| `rawjpeg600` lazy | `ids-i7` | 6.084 | 179.2 | 1.366 | 162 179 187 |
+| `real3k` | `ids-base` | 6.584 | 455.7 | 0.361 | 518 456 434 |
+| `real3k` | `ids-i7` | 5.848 | 513.0 | 0.381 | 505 561 513 |
+| `real3k` lazy | `ids-base` | 5.776 | 519.4 | 0.249 | 542 396 519 |
+| `real3k` lazy | `ids-i7` | 5.552 | 540.3 | 0.264 | 540 542 509 |
 
-Nothing is slower beyond the spread of the runs. `real3k` is 1.4% lower in files/s, inside its spread (545 to 591).
+The same cases on `ids-i5`, load 11:
+
+| Case | `ids-base` files/s | `ids-i5` files/s |
+|---|---|---|
+| `raw600` | 115.5 (116 116 100) | 119.6 (120 121 120) |
+| `rawjpeg600` | 250.6 (289 251 231) | 280.8 (281 280 307) |
+| `rawjpeg600` lazy | 206.2 (210 206 192) | 216.5 (216 206 232) |
+| `real3k` | 586.4 (586 589 545) | 578.4 (578 565 591) |
+| `real3k` lazy | 507.5 (507 520 508) | 542.1 (553 542 530) |
+
+Nothing is slower beyond the spread of the runs. Bytes read per corpus byte are the same in both builds: 1.000 for `real3k` and its lazy case, 1.085 for `rawjpeg600` and its lazy case, 1.094 for `raw600`.
 
 ## Lines of product code
 
-`git diff ca76ad1f HEAD -- src`, without the benchmark-only files (`BenchmarkImport.vala`, `BenchCounters.vala`): 19 files, **+468 / −329, 139 more lines.**
+`git diff ca76ad1f HEAD -- src`, without the benchmark-only files (`BenchmarkImport.vala`, `BenchCounters.vala`): 20 files, **+493 / −329, 164 more lines.**
 
 | Commit | Added | Deleted |
 |---|---|---|
@@ -153,8 +198,9 @@ Nothing is slower beyond the spread of the runs. `real3k` is 1.4% lower in files
 | fix `3ea5401a` (thumbnails in the journal) | 92 | 15 |
 | fix `38d0a970` (names journaled before the claim) | 50 | 30 |
 | `cb612dd3` (no claims in the record) | 14 | 32 |
+| fix `ab5238dd` (the monitor's match) | 25 | 0 |
 
-The items alone are 46 lines more. Item 2 removed a stage and a thread pool, so it has fewer lines. The two crash fixes add 97 lines: they close windows that the stage after the commit used to hide. Tests: +102 / −14.
+The items alone are 46 lines more. Item 2 removed a stage and a thread pool, so it has fewer lines. The two crash fixes add 97 lines and the monitor fix 25: they close windows that the stage after the commit used to hide. Tests: +102 / −14.
 
 What is simpler, beyond the line count:
 
@@ -164,23 +210,10 @@ What is simpler, beyond the line count:
 
 ## Not done or not checked
 
-1. **`cam2-import.sh` does not give 0 differences.** Across 12 runs of each build against itself:
-   - `cam-ids-base` differs in 1 run;
-   - `cam-ids-final` differs in 5 runs;
-   - in the final gates, the cross runs (order alternated) gave 0 differences in 5 of 6, and 6 in the other.
-
-   Every difference is the three thumbnails of one RAW+JPEG pair. The files and the rows are the same.
-
-   The cause is a LibraryMonitor race from before this round. The monitor's walk of the library at start-up (`LibraryMonitor.file_discovered()`) does not check the blacklist. A pair's camera JPEG that the import writes while the walk runs is listed as unknown. When the walk ends, `PhotoMonitor.relink_editables_and_developments()` matches it "by file characteristics alone" with several photos and gives it to the first. That photo's thumbnails are then made again from another source. Both builds log about 24 of these warnings a run:
-
-   `Unknown file …/c00070_Nikon_D600_14bit_lossless.JPG could be matched with 9 photos; giving to …`
-
-   The baseline's stage after the commit usually wrote the import's thumbnails over the ones the monitor made. Now the workers write them first, so the monitor's are the ones that stay more often. A bisect of the camera build puts the change at item 2 (`cam-ids-i2`: 2 of 6 runs differ; `cam-ids-i3`: 2 of 6).
-
-   Fixing it means changing the LibraryMonitor or the PhotoMonitor, outside this round. It is the owner's decision.
-2. **The start-up of the 1,000,000-photo snapshot** was run only for item 1, with one run per build in each order. It was not run again after items 2 to 4.
-3. **P8** was not run on a quiet machine. The main thread's median is 20 µs per file higher, inside the spread (see "Speed").
-4. **The `collide` set** was not run on its own in this round.
-5. **One kill failure on `ids-i4c` was not captured** (1 problem in the first 3 runs). It came before `crash-check.sh` listed the files, and it was most likely the same empty claimed file. It has not appeared again on `ids-i5`: 0 of 30, and 0 of 13 in the other cases.
+1. **P8 on a quiet machine.** The main thread's median is 20 µs (`ids-i5`) and 42 µs (`ids-i7`) per file higher, inside the spread, on a machine at load 8 (see "Speed").
+2. **The start-up of the 1,000,000-photo snapshot** was run only for item 1, with one run per build in each order. It was not run again after items 2 to 4, or after the monitor fix. The monitor fix changes what the walk does at its end.
+3. **The `collide` set** was not run on its own in this round.
+4. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
+5. **One kill failure on `ids-i4c` was not captured** (1 problem in the first 3 runs). It came before `crash-check.sh` listed the files, and it was most likely the same empty claimed file. It has not appeared again: 0 of 30 on `ids-i5`, 0 of 13 in its other cases, and 0 of 14 on `ids-i7`.
 6. **The non-JPEG thumbnails** (a format other than JPEG for `write_pixbufs_for()`) still go through GIO's `replace()`. A kill during that write can leave a temporary file in the thumbnail folder. In these runs, every thumbnail is a JPEG.
 7. **The other in-process writers of the library** that claim a name without telling the journal (a RAW development's claim in `RawSupport` and the v1 `prepare()` paths) can still, in theory, take a name between the import's check that it is free and the claim. In that case the import's journal names a file that is not its own. The development's names follow a different pattern from the files the import copies, so I don't expect them to collide.
