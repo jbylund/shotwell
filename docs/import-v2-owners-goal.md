@@ -103,7 +103,7 @@ Change:
 
 - **Delete the v1 path of the lazy jobs:** `BatchImportJob.get_associated_file()`, `associated_job`, the `job.prepare()` fallback of the request, `CameraImportJob.prepare()` and `save_image()`, and `LazyCopyJob.prepare()`. If anything else still calls `prepare()` on a lazy job, list it.
 - **Pair once, in one flow.** One function pairs, and it runs once, in the import's listing, for every source: folders, the files given to an import, the camera, and the lazy stand-in. Its result is the unit: a master and its associated files. The camera page does not pair for the import. If it needs to show pairs before the import, it calls the same function on the same names, and the import does not take the page's result. `pair_up()` and `pair_lazy_jobs()` go.
-- **One rule for an ambiguous name**, for every source. Today a folder pairs by name order (greedy, as the old import did), and a camera refuses an ambiguous name. Which rule is the owner's decision (below). H0 shows what each rule gives.
+- **One rule for an ambiguous name, for every source: refuse (the owner's decision, 2026-12-03).** A name is ambiguous when one folder has more than one RAW file or more than one JPEG of it (`IMG_1.CR2`, `IMG_1.JPG` and `IMG_1.JPEG`): nothing in the names says which JPEG the camera made. Then none of the files of that name is paired, and each is imported as a photo of its own, as a camera does today. A folder pairs by name order today (the JPEG next to the RAW file in the sorted list), so this changes what a folder import gives for an ambiguous name, and only then. H0 shows the before and after for both sources; list the change in the report. The pairing function's comment says why it refuses.
 
 **A failed file is classified in one place (B3; the owner's decision, 2026-12-03).** `ImportDecision.decide()` classifies a file that could not be read or made by itself (`ImportDecision.vala:173-181`). Have it use `ImportResult.convert_error()`, the function every other path uses, so that a failed camera download is reported as `CAMERA_ERROR`, in the manifest's `camera_failed` list. Add the row to `import-decision-test`. The matrix cannot show it, because the lazy stand-in's errors are not `GPhotoError`. Say in the report what the old import gave for a failed camera download, read from the code.
 
@@ -216,10 +216,10 @@ Decided already (2026-12-03):
 - Two paths that do one job go through the same code (the principle above).
 - Every file the import writes gets `0600` added, by the one writer (item 6).
 - A failed file is classified by `convert_error()`; a failed camera download is `CAMERA_ERROR` (item 3).
+- An ambiguous name is not paired, for every source (item 3).
 
 Still the owner's:
 
-- **The pairing rule for an ambiguous name** (item 3): one rule for every source; which one.
 - **The names that the unit's naming changes** (item 6): proposed, and kept only once the owner has seen the list.
 - **Any other change to the modes or the names of files in the library.**
 - **Any other change to what the import reports for a file**, beyond the order of successes.
@@ -234,6 +234,8 @@ Still the owner's:
 - The listing in the pipeline (the last `BackgroundJob` of the import).
 - The readers round (`import-v2-readers-goal.md`).
 - Numbering colliding names in the order of the files (the owner accepted the order of the workers on 2026-12-03).
+- **Pairing by contents** (an idea of the owner's, for later): pair a RAW file and a JPEG by their metadata rather than their names. That could use the camera's serial number, the shutter count where the maker notes have one, and the capture time with its sub-seconds. It would tell which of two JPEGs of one name the camera made. It needs the pairing after the read, not before it.
+- **A command to pair two photos after the import**: today only the import attaches a camera JPEG to a RAW photo. A user whose ambiguous files were not paired has to remove the photos, move the wrong JPEG, and import again.
 
 ## How to work
 
