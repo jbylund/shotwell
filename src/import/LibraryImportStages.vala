@@ -156,23 +156,29 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
     private ImportID import_id;
     private RawDeveloper default_raw_developer;
     private ImportIndex index;
-    // these are for debugging and testing only
+#if BENCHMARK
+    // for the equivalence matrix: every n-th file fails, or is skipped
     private int fail_every = 0;
     private int skip_every = 0;
+#endif
     
     public LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index) {
         this.import_id = import_id;
         this.default_raw_developer = default_raw_developer;
         this.index = index;
+#if BENCHMARK
         fail_every = get_test_variable("SHOTWELL_FAIL_EVERY");
         skip_every = get_test_variable("SHOTWELL_SKIP_EVERY");
+#endif
     }
     
+#if BENCHMARK
     private static int get_test_variable(string name) {
         string value = Environment.get_variable(name);
         
         return (value == null || value.length == 0) ? 0 : int.parse(value);
     }
+#endif
     
     // The JPEG of a pair whose RAW file the library has is not read: the RAW file is a duplicate, and nothing is
     // made of either
@@ -202,6 +208,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             }
         }
         
+#if BENCHMARK
         // the test variables count the files, in the order of the files
         int64 count = facts.sequence + 1;
         if (fail_every > 0 && count % fail_every == 0) {
@@ -216,6 +223,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             
             return analysis;
         }
+#endif
         
         if (index.is_duplicate(facts.hashes.xxh3, facts.sequence)) {
             analysis.skipped = true;
