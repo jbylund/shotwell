@@ -196,6 +196,46 @@ private string escape(string? str) {
     return "\"" + str.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"";
 }
 
+// A path of the run as the same for every run: the source folder is SRC and the library LIB
+private string? relative_path(string? path) {
+    if (path == null)
+        return null;
+
+    string library = AppDirs.get_import_dir().get_path();
+    string source = source_dir.get_path();
+    if (path.has_prefix(library))
+        return "LIB" + path.substring(library.length);
+    if (path.has_prefix(source))
+        return "SRC" + path.substring(source.length);
+
+    return path;
+}
+
+// What the import reported for each file, as a JSON list sorted by its text (the successes are reported in
+// the order the thumbnails were written, which is not the order of the files): the identifiers, the file, the
+// result, what it duplicates, and the message
+private string per_file_json(ImportManifest manifest) {
+    Gee.ArrayList<string> lines = new Gee.ArrayList<string>();
+    foreach (BatchImportResult result in manifest.all) {
+        string? duplicate_of = null;
+        if (result.duplicate_of != null)
+            duplicate_of = result.duplicate_of.get_file().get_path();
+        lines.add("{ \"src\": %s, \"dest\": %s, \"file\": %s, \"result\": %s, \"duplicate_of\": %s, \"message\": %s }".printf(
+            escape(relative_path(result.src_identifier)), escape(relative_path(result.dest_identifier)),
+            escape(relative_path(result.file != null ? result.file.get_path() : null)),
+            escape(result.result.to_string()), escape(relative_path(duplicate_of)),
+            escape(result.errmsg)));
+    }
+    lines.sort();
+
+    StringBuilder out = new StringBuilder("[");
+    for (int i = 0; i < lines.size; i++)
+        out.append_printf("%s\n    %s", (i == 0) ? "" : ",", lines[i]);
+    out.append(lines.size > 0 ? "\n  ]" : "]");
+
+    return out.str;
+}
+
 // A file that is made when the import asks for it, by copying a file into the library, one at a time and in
 // order, the way the import from a camera downloads its files (SHOTWELL_BENCHMARK_LAZY_JOBS=1 imports the files
 // of the source folder as these jobs; it is how the import of jobs that are not files is tested without a
@@ -663,6 +703,7 @@ private bool finish() {
         manifest.skipped_photos.size, manifest.skipped_files.size, manifest.aborted.size,
         manifest.already_imported.size, manifest.corrupt_files.size);
     json.append_printf("  \"failures\": %d,\n", failures);
+    json.append_printf("  \"per_file\": %s,\n", per_file_json(manifest));
     json.append_printf("  \"ok\": %s,\n", exit_status == 0 ? "true" : "false");
     json.append_printf("  \"throughput_mb_s\": %.3f,\n", wall > 0 ? corpus_bytes / wall / 1e6 : 0.0);
     json.append_printf("  \"main_thread_callbacks_s\": %.6f,\n", main_thread_us / 1e6);
