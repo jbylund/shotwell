@@ -188,7 +188,7 @@ From the 10 runs:
 
 **What it shows:** the main thread does not do more work, the process uses the same CPU, and the import takes the same time. What is longer is the wall time inside the main thread's callbacks (`main_thread_callbacks_s` is wall time, perf counts time on the CPU). This fits the main thread waiting for a CPU more often: the workers now write the thumbnails during the import, on a machine at load 8. It is not proven, because there is no per-thread CPU counter in the results.
 
-The goal makes an added main-thread cost at P8 the owner's decision; it is not decided.
+**The owner's decision (2026-12-03): accepted.** The main thread does no more work, and files/s and the import's time are not worse.
 
 The other cases on `ids-i7`, 3 runs each, load 8:
 
@@ -242,7 +242,7 @@ What is simpler, beyond the line count:
 
 ## Not done or not checked
 
-1. **The main thread at P8 is 44 µs per file higher (7%) in wall time**, in `flush_ready_sources()` and `display_imported_timer()`. Its time on the CPU is the same, by the profile (see "Speed"). This is the owner's decision. That it waits for a CPU is not proven: there is no per-thread CPU counter.
+1. **The main thread at P8 is 44 µs per file higher (7%) in wall time**, in `flush_ready_sources()` and `display_imported_timer()`. Its time on the CPU is the same, by the profile (see "Speed"). The owner accepted it (2026-12-03). That it waits for a CPU is not proven: there is no per-thread CPU counter.
 2. **The start-up of the 1,000,000-photo snapshot** was run again on `ids-i7`, 3 runs per build, interleaved. All 6 were `ok`, with 1 file imported and 0 failures. `import_start_s`: `ids-base` 10.91, 11.11 and 10.44; `ids-i7` 10.48, 10.14 and 12.31. That is within the spread. The rows of the library after the start were not compared one by one.
 3. **The `collide` set** was not run on its own in this round.
 4. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
