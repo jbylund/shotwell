@@ -63,7 +63,7 @@ public class Thumbnail : MediaSourceItem {
         // size is calculated
         update_title(true);
         update_comment(true);
-        update_tags(true);
+        init_tags();
     }
 
     ~Thumbnail() {
@@ -72,6 +72,32 @@ public class Thumbnail : MediaSourceItem {
 
         Tag.global.container_contents_altered.disconnect(on_tag_contents_altered);
         Tag.global.items_altered.disconnect(on_tags_altered);
+    }
+    
+    // Whether a thumbnail has read its tags when it was made. Only the first one does: a line of
+    // text is measured when the thumbnail joins a page, every line without a newline then has the
+    // height of the first one measured (see CheckerboardItemText), and with titles and comments
+    // hidden (the default) the first one measured is the first thumbnail's line of tags, which this
+    // keeps real text.
+    private static bool first_tags_read = false;
+    
+    // A thumbnail's size depends only on whether it has a line of tags (see
+    // CheckerboardItem.set_tags_placeholder()). The list of its tags, which takes finding the
+    // hierarchy of each of them, is made when it is exposed, which is also when it is drawn and
+    // when it answers the mouse.
+    private void init_tags() {
+        if (!first_tags_read) {
+            first_tags_read = true;
+            update_tags(true);
+            
+            return;
+        }
+        
+        Gee.Collection<Tag>? tags = Tag.global.fetch_sorted_for_source(media);
+        if (tags == null || tags.size == 0)
+            clear_tags();
+        else
+            set_tags_placeholder();
     }
     
     private void update_tags(bool init = false) {
