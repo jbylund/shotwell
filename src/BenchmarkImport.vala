@@ -520,6 +520,12 @@ private void on_import_complete(ImportManifest manifest, BatchImportRoll import_
     rss_peak_kb = peak_rss_kb();
     result_manifest = manifest;
 
+    // SHOTWELL_BENCHMARK_SET_DEVELOPER=DEVELOPER: once the import is complete, the developer of each RAW photo is
+    // changed to DEVELOPER, as the user's command does; the settle time is for the thumbnails that this makes again
+    string? set_developer = Environment.get_variable("SHOTWELL_BENCHMARK_SET_DEVELOPER");
+    if (set_developer != null && set_developer != "")
+        set_developer_of_imported(manifest, RawDeveloper.from_string(set_developer));
+
     uint settle = DEFAULT_SETTLE_MSEC;
     string? env = Environment.get_variable("SHOTWELL_BENCHMARK_SETTLE_MS");
     if (env != null && env != "")
@@ -532,6 +538,21 @@ private void on_import_complete(ImportManifest manifest, BatchImportRoll import_
 
         return false;
     });
+}
+
+// SetRawDeveloperCommand, on each RAW photo that was imported
+private void set_developer_of_imported(ImportManifest manifest, RawDeveloper developer) {
+    Gee.ArrayList<DataView> views = new Gee.ArrayList<DataView>();
+    foreach (MediaSource source in manifest.imported) {
+        Photo? photo = source as Photo;
+        if (photo != null && photo.get_master_file_format() == PhotoFileFormat.RAW)
+            views.add(new DataView(photo));
+    }
+
+    SetRawDeveloperCommand command = new SetRawDeveloperCommand(views, developer);
+    foreach (DataView view in views)
+        command.execute_on_source(view.get_source());
+    printerr("benchmark: set the developer of %d RAW photos to %s\n", views.size, developer.to_string());
 }
 
 private bool finish() {
