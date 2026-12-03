@@ -83,7 +83,6 @@ executable(
         'import/ImportResult.vala',
         'import/BatchImportJob.vala',
         'import/ImportManifest.vala',
-        'import/ThumbnailWriter.vala',
         'import/FileFacts.vala',
         'import/BufferedFileReader.vala',
         'import/ImportPipeline.vala',
@@ -97,6 +96,8 @@ executable(
         'import/LibraryImportStages.vala',
         'import/ImportDecision.vala',
         'import/ImportMadeFiles.vala',
+        'import/ImportNaming.vala',
+        'import/ImportStaging.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',
@@ -306,7 +307,8 @@ executable(
         'video-support/VideoImportParams.vala',
         'video-support/Video.vala',
         'video-support/VideoSourceCollection.vala',
-        'video-support/VideoMetadata.vala'
+        'video-support/VideoMetadata.vala',
+        'util/rename-noreplace.c'
     ] + shotwell_resources + face_sources + benchmark_sources,
     include_directories : [vapi_incdir, xxhash_incdir],
     dependencies : [

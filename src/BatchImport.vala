@@ -4,6 +4,23 @@
 
 
 
+// A photo or a video that the import has put into the library, on its way to the observers of the import
+private class CompletedImportObject {
+    public MediaSource source;
+    public BatchImportJob original_job;
+    public BatchImportResult batch_result;
+    // the picture that the `imported` signal reports for it
+    public Gdk.Pixbuf? user_preview;
+    
+    public CompletedImportObject(MediaSource source, BatchImportJob original_job, BatchImportResult batch_result,
+        Gdk.Pixbuf? user_preview) {
+        this.source = source;
+        this.original_job = original_job;
+        this.batch_result = batch_result;
+        this.user_preview = user_preview;
+    }
+}
+
 // BatchImport performs the work of taking a file (supplied by BatchImportJob's) and properly importing
 // it into the system, including database additions and thumbnail creation.  It can be monitored by
 // multiple observers, but only one ImportReporter can be registered.
@@ -31,7 +48,6 @@ public class BatchImport : Object {
     private const int DISPLAY_QUEUE_TIMER_MSEC = 125;
     
     private static Workers feeder_workers = new Workers(1, false);
-    private static Workers import_workers = new Workers(Workers.thread_per_cpu_minus_one(), false);
     
     private Gee.Iterable<BatchImportJob> jobs;
     private BatchImportRoll import_roll;
@@ -49,20 +65,19 @@ public class BatchImport : Object {
     private Gee.HashSet<File> skipset;
     private Library library = new Library();
     private uint throbber_id = 0;
-    private uint max_outstanding_import_jobs = Workers.thread_per_cpu_minus_one();
     private bool untrash_duplicates = true;
     private bool mark_duplicates_online = true;
     
     // These queues are staging queues, holding batches of work that must happen in the import
     // process, working on them all at once to minimize overhead.
-    private Gee.List<CompletedImportObject> ready_thumbnails =
-        new Gee.LinkedList<CompletedImportObject>();
     private Gee.List<CompletedImportObject> display_imported_queue =
         new Gee.LinkedList<CompletedImportObject>();
     private Gee.List<CompletedImportObject> ready_sources = new Gee.LinkedList<CompletedImportObject>();
     
-    // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop
+    // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop, and where
+    // its workers write what they make
     private ImportPipeline<ImportAnalysis>? pipeline = null;
+    private ImportStaging? staging = null;
     private Cancellable pipeline_cancellable = new Cancellable();
     private ImportResult abort_result = ImportResult.SUCCESS;
 #if BENCHMARK
@@ -226,6 +241,13 @@ public class BatchImport : Object {
         completed = true;
         
         flush_ready_sources();
+        // what is left in staging was made for files that are not imported (a benchmark run can keep it, to look at)
+        bool keep_staging = false;
+#if BENCHMARK
+        keep_staging = Environment.get_variable("SHOTWELL_BENCHMARK_KEEP_STAGING") == "1";
+#endif
+        if (staging != null && !keep_staging)
+            staging.remove();
         
         debug("Import complete after %f", manifest.timer.elapsed());
         
@@ -310,13 +332,6 @@ public class BatchImport : Object {
     //
     // Importing the files: the pipeline and what the library decides about each outcome
     //
-    
-    private void flush_import_jobs() {
-        while (ready_thumbnails.size > 0 && import_workers.get_pending_job_count() < max_outstanding_import_jobs) {
-            import_workers.enqueue(new ThumbnailWriterJob(this, ready_thumbnails.remove_at(0),
-                on_thumbnail_writer_completed, cancellable, on_thumbnail_writer_cancelled));
-        }
-    }
     
     // What the library has, for ImportDecision.decide(): its collections and tables, and the contents of the files of
     // this import seen so far
@@ -543,9 +558,63 @@ public class BatchImport : Object {
         file_import_complete();
     }
     
-    // Puts a file that has been copied and prepared into the library: its row, its tombstone, the RAW developer
-    // and the association of its RAW+JPEG pair. What is left to do for it is its thumbnails.
+    // Gives what the workers staged for a file its final names, in the order of the files: the master, then the
+    // camera JPEG of a pair and the development of a RAW file, next to it. The rows and the analysis then name the
+    // final files, and the record has them.
+    private void place_staged(ImportRequest request, ImportAnalysis analysis) throws Error {
+        // a file imported where it is: it is there, and so is its development
+        if (analysis.staged_master == null)
+            return;
+        
+        File master = analysis.staged_master.place_in_library(null);
+        request.made.add(master);
+        analysis.final_file = master;
+        if (request.is_video) {
+            analysis.video.file = master;
+            analysis.video.row.filepath = master.get_path();
+            
+            return;
+        }
+        
+        PhotoAnalysis photo = analysis.photo;
+        photo.row.master.filepath = master.get_path();
+        if (analysis.staged_associated != null) {
+            File camera_file = analysis.staged_associated.place_in_library(master);
+            request.made.add(camera_file);
+            analysis.final_associated_file = camera_file;
+            if (photo.camera_backing != null)
+                photo.camera_backing.filepath = camera_file.get_path();
+        }
+        
+        // the thumbnails of a pair may have been made from the development: they name the same row
+        PreparedRawDevelopment? development = photo.raw_development;
+        if (development != null && development.row != null) {
+            StagedFile staged = new StagedFile.next_to_master(File.new_for_path(development.row.filepath), "",
+                development.developer);
+            development.row.filepath = staged.place_in_library(master).get_path();
+        }
+    }
+    
+    // Puts a file that has been copied and prepared into the library: its final names, its row, its tombstone, the
+    // RAW developer and the association of its RAW+JPEG pair. What is left to do for it is its thumbnails.
     private void import_ready(ImportRequest request, ImportAnalysis analysis) {
+        try {
+            place_staged(request, analysis);
+        } catch (Error err) {
+            warning("Unable to give %s its name in the library: %s", analysis.final_file.get_path(), err.message);
+            not_imported(request, analysis, ImportResult.convert_error(err, ImportResult.FILE_ERROR));
+            
+            return;
+        }
+        
+        // the user cancelled the import: a file that comes after that is not imported (its row is not made), and
+        // the report names it as it would have been named
+        if (cancellable.is_cancelled()) {
+            not_imported(request, analysis, ImportResult.USER_ABORT);
+            
+            return;
+        }
+        
         PhotoAnalysis? photo_analysis = analysis.photo;
         Tombstone? tombstone = Tombstone.global.locate(analysis.final_file);
         if (tombstone != null)
@@ -624,15 +693,45 @@ public class BatchImport : Object {
         
         if (result != ImportResult.SUCCESS) {
             not_imported(request, analysis, result);
-        } else {
-            CompletedImportObject completed = new CompletedImportObject(source,
-                request.is_video ? analysis.video.thumbnails : photo_analysis.pixbuf_thumbnails, request.job,
-                result_of(request.job, analysis.final_file, result), request.is_video ? null : photo_analysis.get_preview());
-            completed.encoded = request.is_video ? null : photo_analysis.thumbnails;
-            completed.regenerate_thumbnails = regenerate_thumbnails;
-            // what was made in the library for this photo, undone if it is not imported after all
-            completed.made = request.made;
-            ready_thumbnails.add(completed);
+            
+            return;
+        }
+        
+        adopt_thumbnails(source, analysis);
+        
+        BatchImportResult imported = result_of(request.job, analysis.final_file, result);
+        manifest.imported.add(source);
+        manifest.add_result(imported);
+        if (regenerate_thumbnails) {
+            debug("Regenerating the thumbnails of %s", source.to_string());
+            ((LibraryPhoto) source).notify_altered(new Alteration("image", "developer"));
+        }
+        
+        Gdk.Pixbuf? preview = request.is_video ? analysis.video.thumbnails.get(ThumbnailCache.Size.LARGEST)
+            : photo_analysis.get_preview();
+        display_imported_queue.add(new CompletedImportObject(source, request.job, imported, preview));
+    }
+    
+    // The thumbnails that the worker staged get the names of the id the photo or the video has now. If they cannot
+    // be moved, they are written again from what is in memory, as the writer of the thumbnails wrote them.
+    private void adopt_thumbnails(MediaSource source, ImportAnalysis analysis) {
+        try {
+            ThumbnailCache.adopt_staged(source, analysis.staged_thumbnails);
+            
+            return;
+        } catch (Error err) {
+            warning("Unable to give the thumbnails of %s their names: %s", source.to_string(), err.message);
+        }
+        
+        try {
+            if (analysis.video != null)
+                ThumbnailCache.import_thumbnails(source, analysis.video.thumbnails, true);
+            else if (analysis.photo.thumbnails != null)
+                ThumbnailCache.import_encoded(source, analysis.photo.thumbnails, true);
+            else
+                ThumbnailCache.import_thumbnails(source, analysis.photo.pixbuf_thumbnails, true);
+        } catch (Error err) {
+            warning("Unable to write the thumbnails of %s: %s", source.to_string(), err.message);
         }
     }
     
@@ -682,6 +781,10 @@ public class BatchImport : Object {
         
         file_imports_to_perform = items.size;
         
+        staging = new ImportStaging(import_roll.import_id);
+        foreach (ImportRequest request in requests)
+            request.staging = staging;
+        
         // a failure that stops the import (a full disk) is reported for each of the files that are left,
         // as the stages above do; it is not the user's cancel
         cancellable.cancelled.connect(() => { pipeline_cancellable.cancel(); });
@@ -697,7 +800,6 @@ public class BatchImport : Object {
         // at the priority of the completions of the thumbnail writer, so that neither starves the other
         pipeline.deliver((outcome) => {
             process_outcome(outcome);
-            flush_import_jobs();
         }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000);
     }
     
@@ -724,71 +826,6 @@ public class BatchImport : Object {
 #endif
         apply(ImportDecision.decide(case_of(outcome), library, abort_result, untrash_duplicates,
             mark_duplicates_online), outcome);
-    }
-    
-    //
-    // ThumbnailWriter stage
-    //
-    // Because the LibraryPhoto has been created at this stage, any cancelled work must also
-    // destroy the LibraryPhoto.
-    //
-    
-    private void on_thumbnail_writer_completed(BackgroundJob j) {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_THUMBNAIL_WRITER_COMPLETED); bench_scope.start();
-#endif
-        assert(!completed);
-        
-        ThumbnailWriterJob job = (ThumbnailWriterJob) j;
-        CompletedImportObject completed = job.completed_import_source;
-        
-        
-        if (completed.batch_result.result != ImportResult.SUCCESS) {
-            warning("Failed to import %s: unable to write thumbnails (%s)",
-                completed.source.to_string(), completed.batch_result.result.to_string());
-            
-            if (completed.source is LibraryPhoto)
-                LibraryPhoto.import_failed(completed.source as LibraryPhoto);
-            else if (completed.source is Video)
-                Video.import_failed(completed.source as Video);
-            completed.undo();
-
-            file_failed(completed.batch_result);
-        } else {
-            manifest.imported.add(completed.source);
-            manifest.add_result(completed.batch_result);
-            
-            // see on_import_files_completed()
-            if (completed.regenerate_thumbnails) {
-                debug("Regenerating the thumbnails of %s", completed.source.to_string());
-                ((LibraryPhoto) completed.source).notify_altered(new Alteration("image", "developer"));
-            }
-            
-            display_imported_queue.add(completed);
-        }
-        
-        flush_import_jobs();
-    }
-    
-    private void on_thumbnail_writer_cancelled(BackgroundJob j) {
-        assert(!completed);
-        
-        ThumbnailWriterJob job = (ThumbnailWriterJob) j;
-        CompletedImportObject completed = job.completed_import_source;
-        
-        
-        if (completed.source is LibraryPhoto)
-            LibraryPhoto.import_failed(completed.source as LibraryPhoto);
-        else if (completed.source is Video)
-            Video.import_failed(completed.source as Video);
-        completed.undo();
-        
-        // the photo was not imported: it is not a success
-        completed.batch_result.result = ImportResult.USER_ABORT;
-
-        file_failed(completed.batch_result);
-        
-        flush_import_jobs();
     }
     
     //
@@ -873,9 +910,8 @@ public class BatchImport : Object {
             // stash preview for reporting progress
             Gdk.Pixbuf user_preview = completed_object.user_preview;
             
-            // expensive pixbufs no longer needed
+            // the expensive pixbuf is no longer needed
             completed_object.user_preview = null;
-            completed_object.thumbnails = null;
             
             // Stage the number of ready media objects to incorporate into the system rather than
             // doing them one at a time, to keep the UI thread responsive.

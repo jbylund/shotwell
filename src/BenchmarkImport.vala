@@ -325,39 +325,30 @@ internal class LazyCopyJob : BatchImportJob {
         return filesize + ((associated != null) ? associated.filesize : 0);
     }
 
-    // The download of a camera into memory (CameraImportJob.download()): the source is read into memory, the
-    // files are claimed in the library, and the import writes them with the attributes of the source, as
-    // prepare()'s copy has them
+    // The download of a camera into memory (CameraImportJob.download()): the source is read into memory, and the
+    // import stages it where the request says and names it as prepare()'s copy is named, with the attributes of the
+    // source
     public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
-        bool collision;
-        File? dest = LibraryFiles.generate_unique_file(source.get_basename(), null, modified, out collision);
-        if (dest == null)
-            throw new FileError.FAILED("Unable to generate a file name");
+        request.download_basename = source.get_basename();
+        request.download_time = LibraryFiles.placement_time(null, modified);
+        request.file = request.staged_path(source.get_basename());
+        request.attributes_of = source;
+        if (associated != null) {
+            request.associated_basename = associated.get_basename();
+            request.associated = request.staged_path(associated.get_basename());
+            request.associated_attributes_of = associated.source;
+        }
 
-        LibraryMonitor.blacklist_file(dest, "LazyCopyJob.download");
-        request.made.add_claimed(dest);
-        File? assoc_dest = null;
         try {
             request.contents = read_contents(source, cancellable);
-            request.attributes_of = source;
-            if (associated != null) {
-                associated_row = RawDeveloper.CAMERA.create_backing_row_for_development(dest.get_path(),
-                    associated.get_basename());
-                assoc_dest = File.new_for_path(associated_row.filepath);
-                LibraryMonitor.blacklist_file(assoc_dest, "LazyCopyJob.download");
-                request.made.add_claimed(assoc_dest);
+            if (associated != null)
                 request.associated_contents = read_contents(associated.source, cancellable);
-                request.associated_attributes_of = associated.source;
-            }
         } catch (Error err) {
             request.contents = null;
             request.associated_contents = null;
 
             throw err;
         }
-
-        request.file = dest;
-        request.associated = assoc_dest;
 
         return true;
     }
@@ -586,6 +577,17 @@ public void start(string dir) {
     if (cancel_after != null && cancel_after != "") {
         Timeout.add((uint) int.parse(cancel_after), () => {
             batch_import.user_halt();
+
+            return false;
+        });
+    }
+
+    // SHOTWELL_BENCHMARK_KILL_AFTER_MS: the process is killed that long after the import started, as a crash would
+    // stop it (for the start-up after it: what the import left must not be imported)
+    string? kill_after = Environment.get_variable("SHOTWELL_BENCHMARK_KILL_AFTER_MS");
+    if (kill_after != null && kill_after != "") {
+        Timeout.add((uint) int.parse(kill_after), () => {
+            Posix.kill(Posix.getpid(), Posix.Signal.KILL);
 
             return false;
         });

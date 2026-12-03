@@ -17,15 +17,24 @@ public class ImportRequest : Object {
     public bool copy_to_library;
     public bool is_video = false;
     
-    // BatchImportJob.download(): the bytes of `file` and `associated`, which are claimed in the library and
-    // written by the stages; and a file whose attributes each is to be given (as File.copy() gives them), or null
+    // BatchImportJob.download(): the bytes of `file` and `associated`, which the stages write where they are (in the
+    // staging folder of the file: staged_path()); a file whose attributes each is to be given (as File.copy() gives
+    // them), or null; and what their final names are made from: the name of the file and the time that picks its
+    // folder (as generate_unique_file() takes them), and the name of the associated file, which goes next to it
     public bool in_memory = false;
     public Bytes? contents = null;
     public Bytes? associated_contents = null;
     public File? attributes_of = null;
     public File? associated_attributes_of = null;
+    public string? download_basename = null;
+    public DateTime? download_time = null;
+    public string? associated_basename = null;
     
-    // what the import made in the library for the file, undone if it is not imported
+    // where the stages write what they make for the file, and its place in the order of the import
+    public ImportStaging? staging = null;
+    public int64 sequence = -1;
+    
+    // what the import made for the file, undone if it is not imported
     public ImportMadeFiles made = new ImportMadeFiles((file) => { LibraryMonitor.unblacklist_file(file); });
     
     public ImportRequest(BatchImportJob job, File? file, File? associated, BatchImportJob? associated_job,
@@ -83,6 +92,7 @@ public class ImportRequest : Object {
     
     // The job downloads its file into memory, held in the budget of the pipeline, or else makes it its own way
     private void make_file(ImportItem item, Cancellable cancellable) throws Error {
+        sequence = item.sequence;
         uint64 size = job.get_download_size();
         if (size > 0 && !item.reserve((int64) size, cancellable))
             throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
@@ -99,6 +109,12 @@ public class ImportRequest : Object {
             throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
     }
     
+    // A file named `basename` in the staging folder of this file (made here), for download() to say where the stages
+    // write its bytes
+    public File staged_path(string basename) throws Error {
+        return staging.folder_for(sequence).get_child(basename);
+    }
+    
     // The path of the file, also while the job has not made it: where the job says it is
     public string get_path() {
         return (file != null) ? file.get_path()
@@ -111,9 +127,14 @@ public class ImportRequest : Object {
     }
 }
 
-// What the workers of an import made of a file (ImportAnalysisKind, in ImportDecision.vala). Each kind has the fields that are set for it: `result` for the
-// two kinds that are refused, `refused_file` for REFUSED, `photo` for PHOTO, `video` for VIDEO, and the files
-// written for a photo or a video (a video that is refused after it was written keeps them).
+// What the workers of an import made of a file (ImportAnalysisKind, in ImportDecision.vala). Each kind has the
+// fields that are set for it: `result` for the two kinds that are refused, `refused_file` for REFUSED, `photo` for
+// PHOTO, `video` for VIDEO, and the files written for a photo or a video (a video that is refused after it was
+// written keeps them).
+//
+// final_file and final_associated_file are where the file and the camera JPEG of a pair are: the file itself for
+// one imported where it is, or else the staged file until the main thread has given it its name
+// (place_in_library()). staged_master and staged_associated say what those names are made from.
 public class ImportAnalysis {
     public ImportAnalysisKind kind;
     public ImportResult result = ImportResult.SUCCESS;
@@ -123,6 +144,11 @@ public class ImportAnalysis {
     public File? final_file = null;
     // the copy of the camera JPEG of a pair
     public File? final_associated_file = null;
+    public StagedFile? staged_master = null;
+    public StagedFile? staged_associated = null;
+    // the thumbnails, as the photo or the video shows them, in the order of ThumbnailCache.ALL_SIZES: named after
+    // its id once it has a row
+    public File[]? staged_thumbnails = null;
     
     private ImportAnalysis(ImportAnalysisKind kind) {
         this.kind = kind;
@@ -152,9 +178,10 @@ public class ImportAnalysis {
         this(ImportAnalysisKind.VIDEO);
     }
     
-    // A video that was written and could not be made ready: refused, and the report names its copy
+    // A photo or a video that was written and then could not be imported (a video that could not be made ready,
+    // thumbnails that could not be written): refused, and the report names what was written for it
     public void refuse_written(ImportResult result) {
-        assert(kind == ImportAnalysisKind.VIDEO && final_file != null);
+        assert(is_kept() && final_file != null);
         
         kind = ImportAnalysisKind.REFUSED;
         this.result = result;
@@ -258,20 +285,25 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         }
         
         PhotoAnalysis photo = analysis.photo;
-        // the copy is made from the bytes that were read, not by reading the file again; the bytes of a download
-        // go into the file that the job claimed for them (which is in the record already). What is written goes
-        // into the record of the request.
+        // A copy, or a download, is written into the staging folder of the file, from the bytes that were read;
+        // the main thread gives it its final name. A file imported where it is stays where it is.
         File final_file = request.file;
         if (request.in_memory) {
-            LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
+            LibraryFiles.stage_contents(request.file, facts.contents, request.attributes_of);
+            analysis.staged_master = new StagedFile.by_date(request.file, request.download_basename,
+                request.download_time);
         } else if (request.copies_file()) {
-            final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true);
-            request.made.add(final_file);
+            analysis.staged_master = LibraryFiles.stage_bytes(request.staging.folder_for(facts.sequence), request.file,
+                photo.metadata, facts.contents);
+            final_file = analysis.staged_master.file;
         }
+        if (analysis.staged_master != null)
+            request.made.add(analysis.staged_master.file);
         
         analysis.final_file = final_file;
         photo.row.master.filepath = final_file.get_path();
-        // the row has the modification time of the file in the library, whatever the copy gave it
+        // the row has the modification time of the file in the library, whatever the copy gave it (the final name
+        // is the same file)
         photo.row.master.timestamp = query_file_modified(final_file);
         
         // the camera JPEG of a pair, the same way, and its row
@@ -280,14 +312,19 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             if (request.in_memory) {
                 if (facts.associated == null)
                     throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
-                LibraryFiles.write_claimed(request.associated, facts.associated.contents,
+                LibraryFiles.stage_contents(request.associated, facts.associated.contents,
                     request.associated_attributes_of);
+                analysis.staged_associated = new StagedFile.next_to_master(request.associated,
+                    request.associated_basename, null);
             } else if (request.copies_file()) {
-                camera_file = (photo.camera_contents != null)
-                    ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true)
-                    : LibraryFiles.duplicate(request.associated, null, true);
-                request.made.add(camera_file);
+                File folder = request.staging.folder_for(facts.sequence);
+                analysis.staged_associated = (photo.camera_contents != null)
+                    ? LibraryFiles.stage_bytes(folder, request.associated, photo.camera_metadata, photo.camera_contents)
+                    : LibraryFiles.stage_copy(folder, request.associated);
+                camera_file = analysis.staged_associated.file;
             }
+            if (analysis.staged_associated != null)
+                request.made.add(analysis.staged_associated.file);
             
             analysis.final_associated_file = camera_file;
             if (photo.camera_backing != null) {
@@ -311,6 +348,37 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                 && development.row != null && development.readable)
                 PhotoAnalyzer.make_development_thumbnails(photo, development.row, development.developer);
         }
+        
+        stage_thumbnails(facts, request, analysis);
+    }
+    
+    // Writes the thumbnails into the staging folder of the file, as the thumbnail cache keeps them for the photo or
+    // the video (Photo.get_preferred_thumbnail_format(), Video.get_preferred_thumbnail_format())
+    //
+    // A photo whose thumbnails cannot be written is not imported, with the result of the error: the thumbnail writer
+    // of the main thread reported it that way when it could not write them.
+    private void stage_thumbnails(FileFacts facts, ImportRequest request, ImportAnalysis analysis) throws Error {
+        File folder = request.staging.thumbnails_folder_for(facts.sequence);
+        try {
+            if (analysis.video != null) {
+                analysis.staged_thumbnails = ThumbnailCache.stage_pixbufs(folder, analysis.video.thumbnails,
+                    PhotoFileFormat.get_system_default_format());
+            } else if (analysis.photo.thumbnails != null) {
+                analysis.staged_thumbnails = ThumbnailCache.stage_encoded(folder, analysis.photo.thumbnails);
+            } else {
+                PhotoFileFormat format = analysis.photo.row.master.file_format;
+                analysis.staged_thumbnails = ThumbnailCache.stage_pixbufs(folder, analysis.photo.pixbuf_thumbnails,
+                    format.can_write_image() ? format : PhotoFileFormat.get_system_default_format());
+            }
+        } catch (Error err) {
+            warning("Not importing %s: unable to write its thumbnails: %s", request.file.get_path(), err.message);
+            analysis.refuse_written(ImportResult.convert_error(err, ImportResult.FILE_ERROR));
+            
+            return;
+        }
+        
+        foreach (File staged in analysis.staged_thumbnails)
+            request.made.add(staged);
     }
     
     private void write_video(FileFacts facts, ImportRequest request, ImportAnalysis analysis) throws Error {
@@ -319,7 +387,9 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         // the duration) and the metadata again
         File final_file = request.file;
         if (request.in_memory) {
-            LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
+            LibraryFiles.stage_contents(request.file, facts.contents, request.attributes_of);
+            analysis.staged_master = new StagedFile.by_date(request.file, request.download_basename,
+                request.download_time);
         } else if (request.copies_file()) {
             VideoMetadata? metadata = null;
             try {
@@ -327,16 +397,24 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             } catch (Error err) {
                 // the folder is chosen by the modification time of the file, as duplicate() does
             }
-            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true);
-            request.made.add(final_file);
+            analysis.staged_master = LibraryFiles.stage_bytes(request.staging.folder_for(facts.sequence), request.file,
+                metadata, facts.contents);
+            final_file = analysis.staged_master.file;
         }
+        if (analysis.staged_master != null)
+            request.made.add(analysis.staged_master.file);
         
         analysis.final_file = final_file;
         analysis.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());
         // a video that cannot be made ready is refused, and what was written for it is undone with the others
         ImportResult ready = VideoReader.prepare_for_import(analysis.video);
-        if (ready != ImportResult.SUCCESS)
+        if (ready != ImportResult.SUCCESS) {
             analysis.refuse_written(ready);
+            
+            return;
+        }
+        
+        stage_thumbnails(facts, request, analysis);
     }
 }

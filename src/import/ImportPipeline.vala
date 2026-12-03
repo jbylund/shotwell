@@ -15,9 +15,10 @@
 //                           a pair) if the stages want it. The bytes are held in the ByteBudget. The bytes of a
 //                           download are hashed and not read.
 //   workers, M threads      ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(), which
-//                           writes the files of the import (the copy into the library, the development of a RAW
-//                           file). Neither may use the collections of the library, its database, or anything else
-//                           of the main thread, and neither waits for the main context. Then the bytes are let go.
+//                           writes the files of the import into staging (the copy, the development of a RAW file,
+//                           the thumbnails), where the main context gives them their names. Neither may use the
+//                           collections of the library, its database, or anything else of the main thread, and
+//                           neither waits for the main context. Then the bytes are let go.
 //   reorder buffer          Puts the outcomes back into the order of the files.
 //   main context            deliver(): one idle source takes the outcomes that are there, for a tick budget at a
 //                           time, and gives them to the committer (BatchImport). The committer decides what each
@@ -26,9 +27,10 @@
 // Nothing after the dispatcher waits for the window, so the next outcome can always be made. Memory is bounded
 // twice: the bytes of files by the budget, and the files that are out (and so the outcomes that wait) by the window.
 //
-// write() runs before the committer decides. What an import makes for a file (a copy, a download's claimed names,
-// the development) goes into one record, ImportMadeFiles, and when the file is not imported, whatever the reason,
-// the committer undoes the record.
+// write() runs before the committer decides. What an import makes for a file goes into one record, ImportMadeFiles,
+// and when the file is not imported, whatever the reason, the committer undoes the record. A file that is imported
+// is given its names in the library by the committer, in the order of the files, in the step that makes its row
+// (ImportStaging, StagedFile), so the library directory has no file of the import that has no row.
 //
 // Cancel: every item still gets an outcome, in its place (IOError.CANCELLED for the ones not done), and nothing
 // stays held in the budget. After the last outcome the pipeline joins its threads.

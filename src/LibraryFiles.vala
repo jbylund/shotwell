@@ -26,20 +26,8 @@ public void select_copy_function() {
 // This function is thread safe.
 public File? generate_unique_file(string basename, MediaMetadata? metadata, DateTime ts, out bool collision)
     throws Error {
-    // use exposure timestamp over the supplied one (which probably comes from the file's
-    // modified time, or is simply time()), unless it's zero, in which case use current time
-    
-    DateTime timestamp = ts;
-    if (metadata != null) {
-        MetadataDateTime? date_time = metadata.get_creation_date_time();
-        if (date_time != null)
-            timestamp = date_time.get_timestamp();
-        else if (timestamp == null)
-            timestamp = new DateTime.now_utc();
-    }
-    
     // build a directory tree inside the library
-    File dir = AppDirs.get_baked_import_dir(timestamp);
+    File dir = AppDirs.get_baked_import_dir(placement_time(metadata, ts));
     try {
         dir.make_directory_with_parents(null);
     } catch (Error err) {
@@ -133,63 +121,28 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     return dest;
 }
 
-// Writes the bytes of a download (BatchImportJob.download()) into `dest`, the file in the library that the job
-// claimed and blacklisted for them, and takes it off the blacklist. `attributes_of` is a file whose attributes
-// `dest` is given, as File.copy() gives them with ALL_METADATA, or null for none (a camera: the file is as a
-// download makes it). On a failure `dest` is left for the caller to delete.
-//
-// This function is thread-safe.
-public void write_claimed(File dest, Bytes contents, File? attributes_of) throws Error {
-    try {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
-#endif
-        FileUtils.set_data(dest.get_path(), contents.get_data());
-        if (attributes_of != null) {
-            try {
-                FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
-                    FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-                dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-            } catch (Error err) {
-                if (!(err is IOError.NOT_SUPPORTED))
-                    warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
-                        dest.get_path(), err.message);
-            }
-        }
-    } finally {
-        LibraryMonitor.unblacklist_file(dest);
+// The time that picks the folder of a file in the library, as generate_unique_file() takes it: the creation time in
+// the metadata, else `ts` (the modification time of the file, or the time of a camera's listing), else now.
+public DateTime? placement_time(MediaMetadata? metadata, DateTime? ts) {
+    DateTime? timestamp = ts;
+    if (metadata != null) {
+        MetadataDateTime? date_time = metadata.get_creation_date_time();
+        if (date_time != null)
+            timestamp = date_time.get_timestamp();
+        else if (timestamp == null)
+            timestamp = new DateTime.now_utc();
     }
+    
+    return timestamp;
 }
 
-// Writes a file whose bytes are in memory to the library, where duplicate() would have copied it from `src`: the
-// same choice of the folder (by the creation time in the metadata, else by the modification time of `src`) and
-// of the name, and the same attributes of `src` given to the copy (the ones File.copy() carries with
-// ALL_METADATA, which `src` is asked for here, without reading it). `contents` are the bytes of `src`, and the
-// metadata is what the caller has read from them already; null if there is none.
-//
-// This function is thread-safe.
-public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool blacklist) throws Error {
-    DateTime? timestamp = null;
-    try {
-        timestamp = query_file_modified(src);
-    } catch (Error err) {
-        critical("Unable to access file modification for %s: %s", src.get_path(), err.message);
-    }
-    
-    bool collision;
-    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision);
-    if (dest == null)
-        throw new FileError.FAILED("Unable to generate unique pathname for destination");
-    
-    if (blacklist)
-        LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_bytes");
-    
-    try {
-        FileUtils.set_data(dest.get_path(), contents.get_data());
-        
+// Gives `dest` the attributes of `src` that File.copy() carries with ALL_METADATA (`src` is asked for them, not
+// read), and makes it writable for its owner, as a copy into the library is
+private void give_attributes(File? src, File dest) {
+    if (src != null) {
         try {
-            FileInfo info = src.query_info(dest.build_attribute_list_for_copy(FileCopyFlags.ALL_METADATA,
-                null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+            FileInfo info = src.query_info(dest.build_attribute_list_for_copy(FileCopyFlags.ALL_METADATA, null),
+                FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
             dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
         } catch (Error err) {
             // File.copy() does not fail for the attributes either. An attribute that the file system cannot
@@ -198,23 +151,12 @@ public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool 
                 warning("Could not give the attributes of %s to %s: %s", src.get_path(), dest.get_path(),
                     err.message);
         }
-    } catch (Error err) {
-        message("There was a problem writing %s: %s", dest.get_path(), err.message);
-        try {
-            dest.delete(null);
-        } catch (Error delete_err) {
-            // nothing more to do about it
-        }
-        if (blacklist)
-            LibraryMonitor.unblacklist_file(dest);
-        
-        throw err;
     }
     
-    if (blacklist)
-        LibraryMonitor.unblacklist_file(dest);
-    
-    // Make file writable by getting current Unix mode and or it with 600 (user read/write)
+    make_writable(dest);
+}
+
+private void make_writable(File dest) {
     try {
         FileInfo info = dest.query_info(FileAttribute.UNIX_MODE, FileQueryInfoFlags.NONE);
         uint32 mode = info.get_attribute_uint32(FileAttribute.UNIX_MODE) | 0600;
@@ -224,8 +166,67 @@ public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool 
     } catch (Error err) {
         warning("Could not make file writable: %s", err.message);
     }
+}
+
+// Writes `contents`, the bytes of `src`, into `folder` (a staging folder of an import), under the name of `src` and
+// with its attributes, and returns it with what its final name is made from: the name of `src`, and the folder of
+// the creation time in `metadata` (what the caller has read from the bytes) or else of the modification time of
+// `src`. The main thread gives it its name (StagedFile.place_in_library()). Any thread.
+public StagedFile stage_bytes(File folder, File src, MediaMetadata? metadata, Bytes contents) throws Error {
+    DateTime? modified = null;
+    try {
+        modified = query_file_modified(src);
+    } catch (Error err) {
+        critical("Unable to access file modification for %s: %s", src.get_path(), err.message);
+    }
     
-    return dest;
+    File staged = folder.get_child(src.get_basename());
+    stage_contents(staged, contents, src);
+    
+    return new StagedFile.by_date(staged, src.get_basename(), placement_time(metadata, modified));
+}
+
+// Writes `contents` into `staged`, with the attributes of `attributes_of` if there is one (a download has none of
+// its own). Any thread.
+public void stage_contents(File staged, Bytes contents, File? attributes_of) throws Error {
+#if BENCHMARK
+    var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, staged); bench_scope.start();
+#endif
+    FileUtils.set_data(staged.get_path(), contents.get_data());
+    give_attributes(attributes_of, staged);
+}
+
+// Copies `src` into `folder`, as duplicate() copies it into the library, for a file whose bytes the import does not
+// have (the JPEG of a pair that could not be read with its RAW file). Any thread.
+public StagedFile stage_copy(File folder, File src) throws Error {
+    DateTime? modified = null;
+    try {
+        modified = query_file_modified(src);
+    } catch (Error err) {
+        critical("Unable to access file modification for %s: %s", src.get_path(), err.message);
+    }
+    
+    MediaMetadata? metadata = null;
+    try {
+        if (VideoReader.is_supported_video_file(src))
+            metadata = new VideoReader(src).read_metadata();
+        else
+            metadata = PhotoFileFormat.get_by_file_extension(src).create_reader(src.get_path()).read_metadata();
+    } catch (Error err) {
+        // ignored, leave metadata as null
+    }
+    
+    File staged = folder.get_child(src.get_basename());
+#if BENCHMARK
+    var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, src); bench_scope.start();
+#endif
+    if (use_fallback_copy_func)
+        fallback_copy(src, staged, null);
+    else
+        src.copy(staged, FileCopyFlags.ALL_METADATA | FileCopyFlags.OVERWRITE, null, null);
+    make_writable(staged);
+    
+    return new StagedFile.by_date(staged, src.get_basename(), placement_time(metadata, modified));
 }
 
 public void fallback_copy(File? src, File? dst, FileProgressCallback? callback) throws Error {

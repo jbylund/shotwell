@@ -46,7 +46,8 @@ public void register_types_used_by_threads() {
         typeof(QuickTimeMetadataLoader),
         typeof(VideoImportParams),
         typeof(AVIMetadataLoader),
-        typeof(ImportMadeFiles)
+        typeof(ImportMadeFiles),
+        typeof(StagedFile)
     };
     
     QuickTimeMetadataLoader.register_types();

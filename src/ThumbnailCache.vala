@@ -247,6 +247,48 @@ public class ThumbnailCache : Object {
             get_cache_for(ALL_SIZES[ctr])._import_encoded(source, thumbnails[ctr], force);
     }
     
+    // The thumbnails of a file of an import, written by a worker into `folder` (its staging folder) before the photo
+    // or the video has its id, in the order of ALL_SIZES; adopt_staged() gives them the names of its id. JPEG files
+    // are written as they are, and pixbufs in `format`, as import_encoded() and import_thumbnails() write them. Any
+    // thread.
+    public static File[] stage_encoded(File folder, EncodedThumbnail[] thumbnails) throws Error {
+        assert(thumbnails.length == ALL_SIZES.length);
+        
+        File[] staged = new File[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            staged[ctr] = folder.get_child(PhotoFileFormat.JFIF.get_default_basename(
+                "thumb%d".printf(ALL_SIZES[ctr].get_scale())));
+            FileUtils.set_data(staged[ctr].get_path(), thumbnails[ctr].jpeg.get_data());
+        }
+        
+        return staged;
+    }
+    
+    public static File[] stage_pixbufs(File folder, Thumbnails thumbnails, PhotoFileFormat format) throws Error {
+        File[] staged = new File[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            staged[ctr] = folder.get_child(format.get_default_basename("thumb%d".printf(ALL_SIZES[ctr].get_scale())));
+            write_thumbnail(staged[ctr], thumbnails.get(ALL_SIZES[ctr]), format);
+        }
+        
+        return staged;
+    }
+    
+    // Gives the thumbnails that stage_encoded() or stage_pixbufs() wrote the names of `source`, which has its id
+    // now. On the main thread.
+    public static void adopt_staged(ThumbnailSource source, File[] staged) throws Error {
+        assert(staged.length == ALL_SIZES.length);
+        
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            ThumbnailCache cache = get_cache_for(ALL_SIZES[ctr]);
+            cache.remove_from_memory(source.get_source_id());
+            File dest = cache.get_source_cached_file(source);
+            if (FileUtils.rename(staged[ctr].get_path(), dest.get_path()) != 0)
+                throw new FileError.FAILED("Unable to move the thumbnail %s to %s: %s", staged[ctr].get_path(),
+                    dest.get_path(), strerror(errno));
+        }
+    }
+    
     public static void duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {
         big._duplicate(src_source, dest_source);
         medium._duplicate(src_source, dest_source);
@@ -705,8 +747,10 @@ public class ThumbnailCache : Object {
     }
     
     private void save_thumbnail(File file, Gdk.Pixbuf pixbuf, ThumbnailSource source) throws Error {
-        PhotoFileFormat format = source.get_preferred_thumbnail_format();
-        
+        write_thumbnail(file, pixbuf, source.get_preferred_thumbnail_format());
+    }
+    
+    private static void write_thumbnail(File file, Gdk.Pixbuf pixbuf, PhotoFileFormat format) throws Error {
         // A JPEG of plain RGB pixels is encoded here, in this process, and not by a glycin loader
         // (which costs a copy of the pixels each way and about as much CPU again as the encode)
         if (format == PhotoFileFormat.JFIF && !pixbuf.has_alpha && pixbuf.n_channels == 3

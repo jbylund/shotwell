@@ -190,6 +190,12 @@ import_made_files_test = executable('import-made-files-test',
 
 test('import-made-files', import_made_files_test)
 
+import_naming_test = executable('import-naming-test',
+  ['testImportNaming.vala', 'ImportNaming.vala', 'rename-noreplace.c'],
+  dependencies: [gee, gio, posix])
+
+test('import-naming', import_naming_test)
+
 import_index_test = executable('import-index-test',
   ['testImportIndex.vala', 'ImportIndex.vala'],
   dependencies: [gee, gio, threads_lib_dep])

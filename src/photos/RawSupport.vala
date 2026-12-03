@@ -361,27 +361,27 @@ public enum RawDeveloper {
         return false;
     }
     
+    // The name that a development of the RAW file `master_basename` is given next to it (before a suffix that
+    // makes it unique): its own name for a JPEG that came with it (camera_development_filename), and otherwise the
+    // name of the RAW file with its extension and the developer, as a JPEG.
+    public string development_basename(string master_basename, string? camera_development_filename = null) {
+        if (camera_development_filename != null)
+            return LibraryFiles.convert_basename(camera_development_filename);
+
+        string name, ext;
+        disassemble_filename(master_basename, out name, out ext);
+
+        return LibraryFiles.convert_basename(name + "_" + ext +
+            (this != CAMERA ? ("_" + this.to_string().down()) : "") + ".jpg");
+    }
+
     // Creates a backing JPEG.
     // raw_filepath is the full path of the imported RAW file.
     public BackingPhotoRow create_backing_row_for_development(string raw_filepath,
         string? camera_development_filename = null) throws Error {
         BackingPhotoRow ns = new BackingPhotoRow();
         File master = File.new_for_path(raw_filepath);
-        string name, ext;
-        disassemble_filename(master.get_basename(), out name, out ext);
-        
-        string basename;
-        
-        // If this image is coming in with an existing development, use its existing
-        // filename instead.
-        if (camera_development_filename == null) {
-            basename = name + "_" + ext +
-                (this != CAMERA ? ("_" + this.to_string().down()) : "") + ".jpg";
-        } else {
-            basename = camera_development_filename;
-        }
-        
-        string newbasename = LibraryFiles.convert_basename(basename);
+        string newbasename = development_basename(master.get_basename(), camera_development_filename);
 
         bool c;
         File? new_back = generate_unique_file(master.get_parent(), newbasename, out c);

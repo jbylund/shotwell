@@ -127,6 +127,8 @@ void library_exec(string[] mounts) {
     Tombstone.init();
 
     LibraryFiles.select_copy_function();
+    // what an import that did not end (the process was killed) wrote, before anything looks at the library
+    ImportStaging.remove_leftovers();
     
     if (aggregate_monitor != null)
         aggregate_monitor.next_step("LibraryPhoto.init");
