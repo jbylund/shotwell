@@ -13,33 +13,30 @@ File make_file(File dir, string name) throws Error {
 void undo_deletes_what_the_record_has_and_nothing_else() throws Error {
     File dir = File.new_for_path(DirUtils.make_tmp("made-files-XXXXXX"));
     File copy = make_file(dir, "copy.jpg");
-    File claimed = make_file(dir, "claimed.cr2");
+    File thumbnail = make_file(dir, "thumb0000000000000001.jpg");
     File other = make_file(dir, "not-made.jpg");
 
-    var released = new Gee.ArrayList<string>();
     var order = new Gee.ArrayList<string>();
-    var made = new ImportMadeFiles((file) => { released.add(file.get_basename()); });
-    made.add_claimed(claimed);
+    var made = new ImportMadeFiles();
     made.add(copy);
+    made.add(thumbnail);
     made.add_undo(() => {
         // the steps are undone from the last to the first: the files are still there
         order.add("development");
-        assert(copy.query_exists(null) && claimed.query_exists(null));
+        assert(copy.query_exists(null) && thumbnail.query_exists(null));
     });
     assert(made.size == 3);
 
     made.undo();
     assert(order.size == 1);
     assert(!copy.query_exists(null));
-    assert(!claimed.query_exists(null));
+    assert(!thumbnail.query_exists(null));
     assert(other.query_exists(null));
-    // only the claimed name is given up
-    assert(released.size == 1 && released[0] == "claimed.cr2");
     assert(made.size == 0);
 
     // a second undo does nothing
     made.undo();
-    assert(order.size == 1 && released.size == 1);
+    assert(order.size == 1);
 
     other.delete(null);
     dir.delete(null);
@@ -49,12 +46,10 @@ void a_file_that_is_gone_already_is_not_an_error() throws Error {
     File dir = File.new_for_path(DirUtils.make_tmp("made-files-XXXXXX"));
     File gone = dir.get_child("deleted-by-the-camera-page.jpg");
 
-    var released = new Gee.ArrayList<string>();
-    var made = new ImportMadeFiles((file) => { released.add(file.get_basename()); });
-    made.add_claimed(gone);
+    var made = new ImportMadeFiles();
+    made.add(gone);
     made.undo();
-    // its claim is given up all the same
-    assert(released.size == 1);
+    assert(made.size == 0);
 
     dir.delete(null);
 }

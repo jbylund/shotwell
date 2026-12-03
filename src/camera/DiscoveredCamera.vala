@@ -153,8 +153,7 @@ internal class CameraImportJob : BatchImportJob {
         return filesize + ((associated != null) ? associated.filesize : 0);
     }
     
-    // As prepare(), but the files are downloaded into memory, and the import writes them into the files that are
-    // claimed for them here
+    // As prepare(), but the files are downloaded into memory, and the import names and writes them
     public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
         // the import names the files in the library when it writes them, as prepare() names them; until then the
         // request names them by their path on the camera

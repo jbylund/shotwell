@@ -34,7 +34,7 @@ public class ImportRequest : Object {
     public string? associated_basename = null;
     
     // what the import made in the library for the file, undone if it is not imported
-    public ImportMadeFiles made = new ImportMadeFiles((file) => { LibraryMonitor.unblacklist_file(file); });
+    public ImportMadeFiles made = new ImportMadeFiles();
     // The files that the import wrote into the library for it, blacklisted from the LibraryMonitor until the photo
     // is in the collections of the library: the monitor looks for a file there, and the photo is added only when
     // BatchImport hands it over, after its thumbnails
@@ -280,7 +280,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         PhotoAnalysis photo = analysis.photo;
         // the copy is made from the bytes that were read, not by reading the file again, and so are a download's
         // files, named as the job's prepare() would have named them. What is written goes into the record of the
-        // request as soon as its name is claimed.
+        // request before the file is made under its name.
         File final_file = request.file;
         if (request.in_memory) {
             final_file = LibraryFiles.write_download(request.download_basename, request.download_metadata,

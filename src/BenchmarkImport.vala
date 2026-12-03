@@ -325,9 +325,9 @@ internal class LazyCopyJob : BatchImportJob {
         return filesize + ((associated != null) ? associated.filesize : 0);
     }
 
-    // The download of a camera into memory (CameraImportJob.download()): the source is read into memory, the
-    // files are claimed in the library, and the import writes them with the attributes of the source, as
-    // prepare()'s copy has them
+    // The download of a camera into memory (CameraImportJob.download()): the source is read into memory, and the
+    // import names and writes the files in the library, with the attributes of the source, as prepare()'s copy has
+    // them
     public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
         // the import names the files in the library when it writes them, as prepare() names them; until then the
         // request names them by their source
