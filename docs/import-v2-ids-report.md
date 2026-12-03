@@ -2,7 +2,7 @@
 
 The round of `docs/import-v2-ids-goal.md`, on `joe/import-v2-ids` (from `ca76ad1f`, fork PR #74). Baseline build `ids-base` from `ca76ad1f`: `meson test` 23 of 23. The head: 24 of 24 (the new test is `row-id-counter`).
 
-All four items are done, and the checks of the goal pass on the head build `ids-i7` (`ab5238dd`), but for one decision of the owner's that is open: item 3 changes which camera file gets which numbered name when names collide (see item 3). Three fixes were needed on the way:
+All four items are done, and the checks of the goal pass on the head build `ids-i7` (`ab5238dd`). Item 3 changes which camera file gets which numbered name when names collide; the owner accepted that (2026-12-03), and `equiv.py` now pairs such files by their bytes (see item 3). Three fixes were needed on the way:
 
 - two for a kill in the middle of an import (item 2);
 - one for a LibraryMonitor race from before this round, which made `cam2-import.sh` differ and which item 2 made show more often.
@@ -71,6 +71,8 @@ Checks:
   - `real3k` lazy: 3 photos with thumbnails 1 px taller; `library_photo_generate_thumbnails` is 7 in `ids-base` and 0 in `ids-i7`;
   - the two report changes.
 
+  Again with the `equiv.py` that pairs colliding names (item 3): 15 of 17 SAME, `real3k` lazy included (the baseline made no thumbnails again that time); the two DIFFERENT are the two report changes.
+
   Invariants: 13 of 13 HOLDS. Crash check: the four cases pass, and 10 more `real3k` kills at 700 ms pass.
 - Invariants: 13 of 13 HOLDS. This includes no thumbnail without a row, and no journal left.
 - `crash-check.sh`, `ids-i5` (each kill is followed by a start of the killed library):
@@ -109,14 +111,17 @@ Checks:
   - `corrupt-jpeg` and `s1-n99` with `SHOTWELL_FAIL_EVERY=7` are DIFFERENT only in the per-file results. These are the failed files, now reported by their camera path (2 records and 14 records). The libraries are the same: 0 differences.
   - `real3k` lazy: see item 2.
   - The other lazy cases are SAME.
-- **Names: one change, waiting on the owner.** Among camera files with the same name and the same date folder, which file gets the plain name and which gets `_1`, `_2` used to follow the order of the files. Now it follows the order the workers finish, as folder copies have since the last round. The set of names is the same. `collide` set, 4 runs of each build against itself:
+- **Names: one change, accepted by the owner (2026-12-03).** Among camera files with the same name and the same date folder, which file gets the plain name and which gets `_1`, `_2` used to follow the order of the files. Now it follows the order the workers finish, as folder copies have since the last round. The set of names is the same, and each name's row, thumbnails and bytes stay together. Before the pairing below, `collide` (4 runs of each build against itself) was folder 4 of 4 and lazy 2 of 4 SAME on `ids-i7`, and against `ids-base` folder 2 of 3 and lazy 0 of 3 SAME: in every DIFFERENT case the colliding files had swapped numbers.
 
-  | Case | `ids-base` | `ids-i7` |
+  `equiv.py` now pairs the files of a group of colliding names (a name and the names numbered from it, such as `IMG_0001.JPG`, `IMG_0001_1.JPG`, `IMG_0001_2.JPG`) by the SHA-256 of their bytes. It renames B's files to A's only if the whole group pairs one for one; otherwise the group is compared by name, as before. Each rename is listed as "differs between runs of one build". A file with other bytes put in a group is still DIFFERENT (checked on a copied run). With it:
+
+  | Builds (A v1, B v2) | `collide`, folder | `collide`, lazy |
   |---|---|---|
-  | `collide`, folder | 4 of 4 SAME | 4 of 4 SAME |
-  | `collide`, lazy | 4 of 4 SAME | 2 of 4 SAME |
+  | `ids-i7`, `ids-i7` | 4 of 4 SAME | 4 of 4 SAME |
+  | `ids-base`, `ids-i7` | 6 of 6 SAME | 6 of 6 SAME |
+  | `ids-base`, `ids-base` | 2 of 2 SAME | 2 of 2 SAME |
 
-  Against `ids-base`: folder 2 of 3 SAME, lazy 0 of 3. In every DIFFERENT case the reports are the same and the thumbnails of `IMG_0001_1.JPG` or `IMG_0001_2.JPG` belong to another of the colliding photos. Invariants of `collide`: HOLDS. `cam2-import.sh` did not show it, because its card has no names that collide.
+  Invariants of `collide`: HOLDS. `cam2-import.sh` did not show it, because its card has no names that collide.
 - `cam2-import.sh`: 0 differences, after the fix `ab5238dd` (below):
 
   | Runs | 0 differences | Monitor warnings a run |
@@ -252,7 +257,7 @@ What is simpler, beyond the line count:
 ## Not done or not checked
 
 1. **The main thread at P8 is 44 µs per file higher (7%) in wall time**, in `flush_ready_sources()` and `display_imported_timer()`. Its time on the CPU is the same, by the profile (see "Speed"). The owner accepted it (2026-12-03). That it waits for a CPU is not proven: there is no per-thread CPU counter.
-2. **The numbering of camera files whose names collide** follows the order the workers finish, not the order of the files (item 3). This is the owner's decision, and it is not decided yet.
+2. **The numbering of camera files whose names collide** follows the order the workers finish, not the order of the files (item 3). The owner accepted it (2026-12-03). Which photo of a camera gets the plain name can differ between two imports of the same card.
 3. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
 4. **One kill failure on `ids-i4c` was not captured** (1 problem in the first 3 runs). It came before `crash-check.sh` listed the files, and it was most likely the same empty claimed file. It has not appeared again: 0 of 30 on `ids-i5`, 0 of 13 in its other cases, and 0 of 14 on `ids-i7`.
 5. **The non-JPEG thumbnails** (a format other than JPEG for `write_pixbufs_for()`) still go through GIO's `replace()`. A kill during that write can leave a temporary file in the thumbnail folder. In these runs, every thumbnail is a JPEG.
