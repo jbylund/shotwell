@@ -30,7 +30,8 @@ evict() { python3 -I /bench/evict.py "$@"; }
 io_stat() { cat /sys/fs/cgroup/io.stat 2>/dev/null | tr '\n' ';'; }
 cpu_usec() { awk '/^usage_usec/ {print $2}' /sys/fs/cgroup/cpu.stat 2>/dev/null || echo 0; }
 
-run_dir="$(mktemp -d /work/run.XXXXXX)"
+# REUSE_RUN_DIR: the run directory of an earlier run (kept), whose library this run opens again instead of a fresh one
+run_dir="${REUSE_RUN_DIR:-$(mktemp -d /work/run.XXXXXX)}"
 cleanup() {
     [ -n "${weston_pid:-}" ] && kill "$weston_pid" 2>/dev/null || true
     if [ "${KEEP_RUN_DIR:-0}" != 1 ]; then rm -rf "$run_dir"; else echo "kept $run_dir" >&2; fi
@@ -97,7 +98,9 @@ io_before_import="$(io_stat)"
 cpu_before="$(cpu_usec)"
 t0="$(now)"
 set +e
-"${launcher[@]}" dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-runtime-monitoring \
+# RUNTIME_MONITORING=1: the library monitor is on, as in a normal start
+monitoring=(--no-runtime-monitoring); [ "${RUNTIME_MONITORING:-0}" = 1 ] && monitoring=()
+"${launcher[@]}" dbus-run-session -- "$shotwell" --datadir="$data_dir" "${monitoring[@]}" \
     --no-startup-progress --benchmark-import="$photos" > "$out.shotwell.json" 2> "$out.stderr.log"
 status=$?
 set -e

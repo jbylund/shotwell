@@ -591,6 +591,17 @@ public void start(string dir) {
         });
     }
 
+    // SHOTWELL_BENCHMARK_KILL_AFTER_MS: the process is killed that long after the import started, as a crash would
+    // stop it (for the start-up after it: build-aux/bench/crash-check.sh)
+    string? kill_after = Environment.get_variable("SHOTWELL_BENCHMARK_KILL_AFTER_MS");
+    if (kill_after != null && kill_after != "") {
+        Timeout.add((uint) int.parse(kill_after), () => {
+            Posix.kill(Posix.getpid(), Posix.Signal.KILL);
+
+            return false;
+        });
+    }
+
     LibraryWindow library_window = (LibraryWindow) AppWindow.get_instance();
     library_window.enqueue_batch_import(batch_import, true);
     library_window.switch_to_import_queue_page();
