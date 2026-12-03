@@ -38,6 +38,7 @@ if [ -n "$invariants" ] && [ ${#cases[@]} -eq 0 ]; then
         "rawjpeg600:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=1500" "rawjpeg600:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=3000"
         "raw600:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=1500" "formats-good:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=300"
         "videos:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=500" "real3k" "rawjpeg600" "raw600" "formats-good" "formats-bad" "videos"
+        "ambiguous" "ambiguous:SHOTWELL_BENCHMARK_LAZY_JOBS=1"
     )
 fi
 if [ ${#cases[@]} -eq 0 ]; then
@@ -48,6 +49,8 @@ if [ ${#cases[@]} -eq 0 ]; then
         real3k raw600 rawjpeg600
         "s1-n99:SHOTWELL_BENCHMARK_LAZY_JOBS=1" "s1-n99-pairs:SHOTWELL_BENCHMARK_LAZY_JOBS=1" "real3k:SHOTWELL_BENCHMARK_LAZY_JOBS=1"
         "corrupt-jpeg:SHOTWELL_BENCHMARK_LAZY_JOBS=1" "s1-n99:SHOTWELL_BENCHMARK_LAZY_JOBS=1,SHOTWELL_FAIL_EVERY=7"
+        collide "collide:SHOTWELL_BENCHMARK_LAZY_JOBS=1"
+        ambiguous "ambiguous:SHOTWELL_BENCHMARK_LAZY_JOBS=1"
     )
 fi
 

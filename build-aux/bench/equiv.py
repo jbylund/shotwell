@@ -8,8 +8,8 @@
 #   equiv.py RUN_A RUN_B          (inside the shotwell-bench image, work volume at /work)
 #
 # Compared: the PhotoTable and BackingPhotoTable rows (without ids, import ids and creation
-# times), the developments of each photo, the events and their members, the tags, the bytes of
-# every file in the library and the bytes of every thumbnail.
+# times), the developments of each photo, the events and their members, the tags, the bytes and
+# the permission bits of every file in the library, and the bytes of every thumbnail.
 #
 # Not compared across runs, but checked within each run: the "timestamp" columns. They are the
 # modification times of the files in the library, which are the time of the copy, so they always
@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 
@@ -140,6 +141,16 @@ def tree(root):
         for f in files:
             p = os.path.join(d, f)
             out[os.path.relpath(p, root)] = sha(p)
+    return out
+
+
+# The permission bits of each file of the library, as octal (0644)
+def modes(root):
+    out = {}
+    for d, dirs, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            out[os.path.relpath(p, root)] = "%04o" % stat.S_IMODE(os.lstat(p).st_mode)
     return out
 
 
@@ -259,6 +270,8 @@ def main():
     for name, other in renumber_collisions(la, lb, B):
         nondeterministic.append("library file %s of B has the bytes of %s of A: compared as %s" % (name, other, other))
     lb = {B.rename.get(k, k): v for k, v in lb.items()}
+    ma, mb = modes(A.lib), modes(B.lib)
+    mb = {B.rename.get(k, k): v for k, v in mb.items()}
 
     pa = {r["filename"]: r for r in (norm_photo(A, p) for p in A.photos)}
     pb = {r["filename"]: r for r in (norm_photo(B, p) for p in B.photos)}
@@ -287,6 +300,7 @@ def main():
     diff_maps("tag", norm_tags(A), norm_tags(B), report)
 
     diff_maps("library file", la, lb, report)
+    diff_maps("library file mode", ma, mb, report)
     tha, thb = thumbs(A), thumbs(B)
     if os.environ.get("THUMBNAIL_TOLERANCE"):
         close_thumbnails(A, B, tha, thb, report)
