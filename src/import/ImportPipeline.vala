@@ -4,9 +4,10 @@
 
 // How the import uses threads
 //
-// The import does not use Shotwell's Workers and BackgroundJob, where a pool runs a job and calls back on the main
-// loop, which makes every decision. Each import has one pipeline with threads of its own that only pass files on,
-// and one place where the library decides about each file: the main context, in the order of the files.
+// The import does not use Shotwell's Workers and BackgroundJob for its files, where a pool runs a job and calls back
+// on the main loop, which makes every decision (only the listing of the files, before the pipeline starts, is an
+// ImportListJob). Each import has one pipeline with threads of its own that only pass files on, and one place where
+// the library decides about each file: the main context, in the order of the files.
 //
 //   dispatcher, 1 thread    Numbers the items in their order. Waits while an item is `window` or more ahead of the
 //                           next outcome to be taken. Runs the prepare function of a lazy item: a camera downloads its
@@ -15,25 +16,41 @@
 //                           a pair) if the stages want it. The bytes are held in the ByteBudget. The bytes of a
 //                           download are hashed and not read.
 //   workers, M threads      ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(), which
-//                           writes the files of the import into staging (the copy, the development of a RAW file,
-//                           the thumbnails), where the main context gives them their names. Neither may use the
-//                           collections of the library, its database, or anything else of the main thread, and
-//                           neither waits for the main context. Then the bytes are let go.
+//                           writes the files of the import into staging. Neither may use the collections of the
+//                           library, its database, or anything else of the main thread, and neither waits for the
+//                           main context. Then the bytes are let go.
 //   reorder buffer          Puts the outcomes back into the order of the files.
 //   main context            deliver(): one idle source takes the outcomes that are there, for a tick budget at a
-//                           time, and gives them to the committer (BatchImport). The committer decides what each
-//                           file is in the library: a duplicate, in the trash, offline, or a new photo.
+//                           time, and gives them to the committer (BatchImport).
 //
 // Nothing after the dispatcher waits for the window, so the next outcome can always be made. Memory is bounded
 // twice: the bytes of files by the budget, and the files that are out (and so the outcomes that wait) by the window.
 //
-// write() runs before the committer decides. What an import makes for a file goes into one record, ImportMadeFiles,
-// and when the file is not imported, whatever the reason, the committer undoes the record. A file that is imported
-// is given its names in the library by the committer, in the order of the files, in the step that makes its row
-// (ImportStaging, StagedFile), so the library directory has no file of the import that has no row.
+// One file of a folder import that is copied into the library, from its item to its row:
+//
+//   1. The listing makes an ImportRequest for it; BatchImport gives the pipeline a plain ImportItem with its path.
+//   2. A reader reads and hashes it into a FileFacts.
+//   3. A worker analyzes it (LibraryImportStages.analyze(): an ImportAnalysis of one of five kinds) and, if it is a
+//      photo or a video to import, writes into the file's own staging folder (ImportStaging) the copy of its bytes,
+//      the copy of the camera JPEG of a pair, the development of a RAW file, and its thumbnails. Each staged file is
+//      in the request's record of what the import made (ImportMadeFiles), with what its final name is made from
+//      (StagedFile).
+//   4. On the main context, ImportDecision.decide() says what the library makes of it, from the outcome and from
+//      what the library has (a duplicate, a photo in the trash or offline, a failure, or a file to import), and
+//      BatchImport.apply() does it.
+//   5. For a file to import, the committer gives each staged file its final name, in the order of the files
+//      (StagedFile.place_in_library(), which never renames over a file), makes the row, and gives the thumbnails
+//      the names of the row's id (ThumbnailCache.adopt_staged()). The photo then goes to the observers of the import.
+//   6. For any other decision, and if anything in 5 fails, the committer undoes the record: it deletes what the
+//      import made for the file, and nothing else. What is left in staging is deleted when the import ends, and
+//      what a killed process left is deleted at the next start.
+//
+// So a file that the import copies into the library appears there only in the step that makes its row. A file
+// imported where it is stays where it is, and its development is written next to it by the worker, as before.
 //
 // Cancel: every item still gets an outcome, in its place (IOError.CANCELLED for the ones not done), and nothing
-// stays held in the budget. After the last outcome the pipeline joins its threads.
+// stays held in the budget; a file whose outcome comes after the user cancelled gets no row. After the last outcome
+// the pipeline joins its threads.
 //
 // The dispatcher orders only lazy items, which is what a camera needs. A source whose files take long to make but
 // can be made at the same time would not be lazy: its items would carry what the readers need to make the bytes
