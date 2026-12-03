@@ -134,6 +134,9 @@ public class ImportAnalysis {
     public File? final_file = null;
     // the copy of the camera JPEG of a pair
     public File? final_associated_file = null;
+    // the id the row of the photo or the video is to have: the thumbnails are written under it (write())
+    public PhotoID photo_id = PhotoID();
+    public VideoID video_id = VideoID();
     
     private ImportAnalysis(ImportAnalysisKind kind) {
         this.kind = kind;
@@ -163,9 +166,10 @@ public class ImportAnalysis {
         this(ImportAnalysisKind.VIDEO);
     }
     
-    // A video that was written and could not be made ready: refused, and the report names its copy
+    // A photo or a video that was written and then could not be imported (a video that could not be made ready,
+    // thumbnails that could not be written): refused, and the report names what was written for it
     public void refuse_written(ImportResult result) {
-        assert(kind == ImportAnalysisKind.VIDEO && final_file != null);
+        assert(is_kept() && final_file != null);
         
         kind = ImportAnalysisKind.REFUSED;
         this.result = result;
@@ -330,6 +334,35 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                 && development.row != null && development.readable)
                 PhotoAnalyzer.make_development_thumbnails(photo, development.row, development.developer);
         }
+        
+        write_thumbnails(request, analysis);
+    }
+    
+    // The row of the photo or the video gets its id now, and its thumbnails are written under it, as the thumbnail
+    // cache keeps them (Photo.get_preferred_thumbnail_format(), Video.get_preferred_thumbnail_format()), and go into
+    // the record. A photo whose thumbnails cannot be written is not imported, with the result of the error.
+    private void write_thumbnails(ImportRequest request, ImportAnalysis analysis) {
+        try {
+            File[] written;
+            if (analysis.video != null) {
+                analysis.video_id = VideoTable.get_instance().reserve_id();
+                written = ThumbnailCache.write_pixbufs_for(Video.thumbnail_name_for(analysis.video_id),
+                    analysis.video.thumbnails, PhotoFileFormat.get_system_default_format());
+            } else {
+                analysis.photo_id = PhotoTable.get_instance().reserve_id();
+                string name = Photo.thumbnail_name_for(analysis.photo_id);
+                PhotoFileFormat format = analysis.photo.row.master.file_format;
+                written = (analysis.photo.thumbnails != null)
+                    ? ThumbnailCache.write_encoded_for(name, analysis.photo.thumbnails)
+                    : ThumbnailCache.write_pixbufs_for(name, analysis.photo.pixbuf_thumbnails,
+                        format.can_write_image() ? format : PhotoFileFormat.get_system_default_format());
+            }
+            foreach (File file in written)
+                request.made.add(file);
+        } catch (Error err) {
+            warning("Not importing %s: unable to write its thumbnails: %s", request.file.get_path(), err.message);
+            analysis.refuse_written(ImportResult.convert_error(err, ImportResult.FILE_ERROR));
+        }
     }
     
     private void write_video(FileFacts facts, ImportRequest request, ImportAnalysis analysis) throws Error {
@@ -357,7 +390,12 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             request.job.get_exposure_time_override());
         // a video that cannot be made ready is refused, and what was written for it is undone with the others
         ImportResult ready = VideoReader.prepare_for_import(analysis.video);
-        if (ready != ImportResult.SUCCESS)
+        if (ready != ImportResult.SUCCESS) {
             analysis.refuse_written(ready);
+            
+            return;
+        }
+        
+        write_thumbnails(request, analysis);
     }
 }

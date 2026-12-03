@@ -83,7 +83,6 @@ executable(
         'import/ImportResult.vala',
         'import/BatchImportJob.vala',
         'import/ImportManifest.vala',
-        'import/ThumbnailWriter.vala',
         'import/FileFacts.vala',
         'import/BufferedFileReader.vala',
         'import/ImportPipeline.vala',

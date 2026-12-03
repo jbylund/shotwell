@@ -1608,10 +1608,15 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     }
     
     public override string get_source_id() {
-        // Because of historical reasons, need to format Photo's source ID without a dash for
-        // ThumbnailCache.  Note that any future routine designed to tear a source ID apart and
-        // locate by typename will need to account for this exception.
-        return ("%s%016" + int64.FORMAT_MODIFIER + "x").printf(get_typename(), get_instance_id());
+        return thumbnail_name_for(get_photo_id());
+    }
+    
+    // The source id of the photo with `photo_id`, which names its thumbnails, also before its row is made.
+    // Because of historical reasons, need to format Photo's source ID without a dash for
+    // ThumbnailCache.  Note that any future routine designed to tear a source ID apart and
+    // locate by typename will need to account for this exception.
+    public static string thumbnail_name_for(PhotoID photo_id) {
+        return ("%s%016" + int64.FORMAT_MODIFIER + "x").printf(TYPENAME, photo_id.id);
     }
     
     // Use this only if the master file's modification time has been changed (i.e. touched)
@@ -5226,10 +5231,11 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     // has not already been inserted in the database.  See PhotoTable.add() for which fields are
     // used and which are ignored.  The PhotoRow itself will be modified with the remaining values
     // as they are stored in the database.
+    // `reserved`: the id the row is to have (PhotoTable.reserve_id()), or none for the next one
     public static ImportResult import_create(PhotoRow row, Gee.Collection<string>? keywords,
-        Gee.Set<string>? hierarchical_keywords, out LibraryPhoto photo) {
+        Gee.Set<string>? hierarchical_keywords, out LibraryPhoto photo, PhotoID reserved = PhotoID()) {
         // add to the database
-        PhotoID photo_id = PhotoTable.get_instance().add(row);
+        PhotoID photo_id = PhotoTable.get_instance().add(row, reserved);
         if (photo_id.is_invalid()) {
             photo = null;
             

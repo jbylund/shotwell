@@ -208,12 +208,19 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
 #endif
     }
 
-    public static ImportResult import_create(VideoImportParams params, out Video video) {
+    // The source id of the video with `video_id`, which names its thumbnails, also before its row is made
+    public static string thumbnail_name_for(VideoID video_id) {
+        return ("%s-%016" + int64.FORMAT_MODIFIER + "x").printf(TYPENAME, video_id.id);
+    }
+
+    // `reserved`: the id the row is to have (VideoTable.reserve_id()), or none for the next one
+    public static ImportResult import_create(VideoImportParams params, out Video video,
+        VideoID reserved = VideoID()) {
         video = null;
 
         // add to the database
         try {
-            if (VideoTable.get_instance().add(params.row).is_invalid())
+            if (VideoTable.get_instance().add(params.row, reserved).is_invalid())
                 return ImportResult.DATABASE_ERROR;
         } catch (DatabaseError err) {
             return ImportResult.DATABASE_ERROR;
