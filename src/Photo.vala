@@ -36,42 +36,6 @@ public class PhotoImportParams {
     }
 }
 
-// The development of a RAW file that the import worker made before the Photo exists, see
-// Photo.prepare_raw_development_for_import(). Photo.set_raw_developer() uses it in place of
-// developing the photo itself.
-public class PreparedRawDevelopment {
-    // The developer it was made for
-    public RawDeveloper developer;
-    
-    // Whether the largest embedded preview is large enough for the EMBEDDED developer
-    public bool embedded_available = false;
-    
-    // The development, or null if no image was written
-    public BackingPhotoRow? row = null;
-    
-    // The result of Photo.read_developed_backing_photo() on row
-    public bool readable = false;
-    public Error? read_error = null;
-    
-    // Set once Photo.set_raw_developer() has used it
-    public bool used = false;
-    
-    // Deletes the development if set_raw_developer() has not used it, for example because the
-    // import was cancelled first
-    public void delete_if_unused() {
-        if (used || row == null)
-            return;
-        
-        try {
-            File.new_for_path(row.filepath).delete(null);
-        } catch (Error err) {
-            warning("Unable to delete unused RAW development %s: %s", row.filepath, err.message);
-        }
-        
-        row = null;
-    }
-}
-
 public abstract class PhotoTransformationState : Object {
     private bool is_broke = false;
     
@@ -213,11 +177,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // min and max size of source pixbuf cache LRU
     private const int SOURCE_PIXBUF_MIN_LRU_COUNT = 1;
     private const int SOURCE_PIXBUF_MAX_LRU_COUNT = 3;
-    
-    // Minimum raw embedded preview size we're willing to accept; any smaller than this, and 
-    // it's probably intended primarily for use only as a thumbnail and won't look good on the
-    // PhotoPage.
-    private const int MIN_EMBEDDED_SIZE = 1024;
     
     // Here, we cache the exposure time to avoid paying to access the row every time we
     // need to know it. This is initially set in the constructor, and updated whenever
@@ -615,133 +574,43 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
                 return false;
             
             case RawDeveloper.EMBEDDED:
-                return is_embedded_development_available(get_master_reader());
+                return RawDevelopment.is_embedded_available(get_master_reader());
             
             default:
                 assert_not_reached();
         }
     }
     
-    // Whether the largest preview embedded in the RAW file that master_reader reads is large
-    // enough to be used as the EMBEDDED development. This does not touch any Photo, so it can
-    // run on any thread.
-    public static bool is_embedded_development_available(PhotoFileReader master_reader) {
-#if BENCHMARK
-        BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
-#endif
-        try {
-            PhotoMetadata meta = master_reader.read_metadata();
-            uint num_previews = meta.get_preview_count();
-            
-            if (num_previews > 0) {
-                PhotoPreview? prev = meta.get_preview(num_previews - 1);
-
-                // Embedded preview could not be fetched?
-                if (prev == null)
-                    return false;
-                
-                Dimensions dims = prev.get_pixel_dimensions();
-                
-                // Largest embedded preview was an unacceptable size?
-                int preview_major_axis = (dims.width > dims.height) ? dims.width : dims.height;
-                if (preview_major_axis < MIN_EMBEDDED_SIZE)
-                    return false;
-                
-                // Preview was a supported size, use it.
-                return true;
-            }
-            
-            // Image has no embedded preview at all.
-            return false;
-        } catch (Error e) {
-            debug("Error accessing embedded preview. Message: %s", e.message);
+    // Adds a development that RawDevelopment made to the photo and to the database. A development that cannot be
+    // read as a photo is the photo's, but not in the database.
+    public void add_development(RawDevelopment development, bool notify = true) throws Error {
+        development.used = true;
+        if (development.read_error != null)
+            throw development.read_error.copy();
+        
+        if (development.readable) {
+            BackingPhotoTable.get_instance().add(development.row);
+            PhotoTable.get_instance().update_raw_development(row, development.developer, development.row.id);
         }
-        return false;
-    }
-    
-    // Reads info on a backing photo and adds it.
-    // Note: this function was created for importing new photos.  It will not
-    // notify of changes to the developments.
-    public void add_backing_photo_for_development(RawDeveloper d, BackingPhotoRow bpr, bool notify = true,
-        PreparedRawDevelopment? prepared = null) throws Error {
-        import_developed_backing_photo(row, d, bpr, prepared);
+        
         lock (developments) {
-            developments.set(d, bpr);
+            developments.set(development.developer, development.row);
         }
 
         if (notify)
             notify_altered(new Alteration("image", "developer"));
     }
     
-    // If prepared is not null, the import worker has already read bpr from its file.
-    public static void import_developed_backing_photo(PhotoRow row, RawDeveloper d, 
-        BackingPhotoRow bpr, PreparedRawDevelopment? prepared = null) throws Error {
-        bool readable;
-        if (prepared != null) {
-            if (prepared.read_error != null)
-                throw prepared.read_error.copy();
-            
-            readable = prepared.readable;
-        } else {
-            readable = read_developed_backing_photo(bpr);
-        }
-        
-        if (!readable) {
-            // TODO: Probably should remove from database, but simply exiting for now (prior code
-            // didn't even do this check)
-            return;
-        }
-        
-        // Add to DB.
-        BackingPhotoTable.get_instance().add(bpr);
-        PhotoTable.get_instance().update_raw_development(row, d, bpr.id);
-    }
-    
-    // Fills in the size, timestamp, dimensions and original orientation of a developed backing
-    // photo from its file. Returns false if the file cannot be read as a photo. This does not
-    // touch the database, so it can run on any thread.
-    public static bool read_developed_backing_photo(BackingPhotoRow bpr) throws Error {
-#if BENCHMARK
-        BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
-#endif
-        File file = File.new_for_path(bpr.filepath);
-        FileInfo info = file.query_info(DirectoryMonitor.SUPPLIED_ATTRIBUTES,
-            FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-        var timestamp = coarsify_date_time(info.get_modification_date_time());
-        
-        // Only the dimensions and the metadata are needed. BackingPhotoRow has no MD5, and
-        // NO_MD5 lets JfifSniffer read the dimensions from the JPEG header instead of
-        // decoding the whole image
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(
-            file, PhotoFileSniffer.Options.NO_MD5);
-        interrogator.interrogate();
-        
-        DetectedPhotoInformation? detected = interrogator.get_detected_photo_information();
-        if (detected == null || interrogator.get_is_photo_corrupted()) {
-            return false;
-        }
-        
-        bpr.dim = detected.image_dim;
-        bpr.filesize = info.get_size();
-        bpr.timestamp = timestamp;
-        bpr.original_orientation = detected.metadata != null ? detected.metadata.get_orientation() : 
-            Orientation.TOP_LEFT;
-        
-        return true;
-    }
-    
-    // "Develops" a raw photo
+    // "Develops" a raw photo: adds `prepared`, or, if it is null, the development that RawDevelopment makes
+    // with d.
     // Not thread-safe.
-    // If prepared is not null, it is the development of this photo with d that the import
-    // worker has already made.
-    private void develop_photo(RawDeveloper d, bool notify, PreparedRawDevelopment? prepared = null) {
-        BackingPhotoRow? bps = (prepared != null) ? prepared.row : d.develop(get_master_reader());
-        if (bps == null)
+    private void develop_photo(RawDeveloper d, bool notify, RawDevelopment? prepared = null) {
+        RawDevelopment development = prepared ?? RawDevelopment.make_with(get_master_reader(), d);
+        if (development.row == null)
             return;
         
         try {
-            // Read in backing photo info, add to DB.
-            add_backing_photo_for_development(d, bps, notify, prepared);
+            add_development(development, notify);
             
             notify_raw_development_modified();
         } catch (Error e) {
@@ -757,45 +626,32 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
     }
     
-    // Sets the developer and develops the photo.
+    // Sets the developer and develops the photo. The developer is the one that RawDevelopment.choose() gives for
+    // `wanted`.
     //
     // If prefetch is true, the developed image is loaded once to check that it can be
     // displayed. The import passes false: nothing displays the photo at that point, and the
     // image would be decoded only to be discarded again at the end of this method.
     //
-    // At import, prepared is what the import worker found and made for this photo, see
-    // prepare_raw_development_for_import(). It is used if it was made for the developer chosen
-    // here; otherwise the caller deletes it.
-    public void set_raw_developer(RawDeveloper d, bool notify = true, bool prefetch = true,
-        PreparedRawDevelopment? prepared = null) {
+    // At import, prepared is what the import worker found and made for this photo
+    // (RawDevelopment.make()). It is used if it was made for the developer chosen here, which it is unless the
+    // photo has not the camera JPEG that the worker expected; otherwise the caller deletes it.
+    public void set_raw_developer(RawDeveloper wanted, bool notify = true, bool prefetch = true,
+        RawDevelopment? prepared = null) {
         if (get_master_file_format() != PhotoFileFormat.RAW)
             return;
         
-        // If the caller has asked for 'embedded', but there's a camera development
-        // available, always prefer that instead, as it's likely to be of higher
-        // quality and resolution.
-        if (is_raw_developer_available(RawDeveloper.CAMERA) && (d == RawDeveloper.EMBEDDED))
-            d = RawDeveloper.CAMERA;
-            
-        // If the embedded preview is too small to be used in the PhotoPage, don't
-        // allow EMBEDDED to be chosen.
         bool embedded_available = (prepared != null) ? prepared.embedded_available
             : is_raw_developer_available(RawDeveloper.EMBEDDED);
-        if (!embedded_available && d != RawDeveloper.CAMERA)
-            d = RawDeveloper.SHOTWELL;
+        RawDeveloper d = RawDevelopment.choose(wanted, is_raw_developer_available(RawDeveloper.CAMERA),
+            embedded_available);
             
         lock (developments) {
             RawDeveloper stale_raw_developer = row.developer;
             
             // Perform development, bail out if it doesn't work.
-            if (!is_raw_developer_complete(d)) {
-                if (prepared != null && prepared.developer == d) {
-                    prepared.used = true;
-                    develop_photo(d, notify, prepared);
-                } else {
-                    develop_photo(d, notify);
-                }
-            }
+            if (!is_raw_developer_complete(d))
+                develop_photo(d, notify, (prepared != null && prepared.developer == d) ? prepared : null);
             if (!developments.has_key(d))
                 return; // we tried!
             
@@ -816,7 +672,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
                 }
             } else if (row.development_ids[d].is_invalid()) {
                 // the development could not be read back, so it was not added to the
-                // database (see import_developed_backing_photo()); stop here, as the
+                // database (see add_development()); stop here, as the
                 // reload above would have failed as well
                 return;
             }
@@ -897,11 +753,7 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     public void redevelop_raw(RawDeveloper d) {
         lock (developments) {
             delete_raw_development(d);
-            RawDeveloper dev = d;
-            if (dev == RawDeveloper.CAMERA)
-                dev = RawDeveloper.EMBEDDED;
-            
-            set_raw_developer(dev);
+            set_raw_developer(d);
         }
     }
     
@@ -1116,59 +968,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
 
         assert (result != null);
         return result;
-    }
-    
-    // Develops an imported RAW file as BatchImport's on_import_files_completed() and then
-    // set_raw_developer() will ask for, so that this work is done by the import worker and not
-    // by the main thread. The database is not touched; set_raw_developer() adds the result.
-    //
-    // has_camera_development tells whether a camera JPEG will be attached (RAW+JPEG pair).
-    // Returns null if the developer will be CAMERA, as the camera's JPEG needs no development.
-    // If the main thread then chooses a different developer (for example because attaching the
-    // camera JPEG failed, or the default developer was changed meanwhile), set_raw_developer()
-    // develops the photo itself and the caller deletes this development.
-    //
-    // NOTE: This method is thread-safe.
-    public static PreparedRawDevelopment? prepare_raw_development_for_import(File master,
-        bool has_camera_development, RawDeveloper default_developer, PhotoMetadata? metadata = null,
-        Bytes? contents = null) {
-        // The choice that on_import_files_completed() makes...
-        RawDeveloper d = default_developer;
-        if (d == RawDeveloper.CAMERA && !has_camera_development)
-            d = RawDeveloper.EMBEDDED;
-        
-        // ...and then set_raw_developer()
-        if (has_camera_development && d == RawDeveloper.EMBEDDED)
-            d = RawDeveloper.CAMERA;
-        
-        if (d == RawDeveloper.CAMERA)
-            return null;
-        
-        PhotoFileReader reader = PhotoFileFormat.RAW.create_reader(master.get_path());
-        
-        // the caller has read the metadata of this file already
-        RawReader? raw_reader = reader as RawReader;
-        if (metadata != null && raw_reader != null)
-            raw_reader.use_metadata(metadata);
-        if (contents != null && raw_reader != null)
-            raw_reader.use_contents(contents);
-        
-        PreparedRawDevelopment prepared = new PreparedRawDevelopment();
-        prepared.embedded_available = is_embedded_development_available(reader);
-        if (!prepared.embedded_available)
-            d = RawDeveloper.SHOTWELL;
-        
-        prepared.developer = d;
-        prepared.row = d.develop(reader);
-        if (prepared.row != null) {
-            try {
-                prepared.readable = read_developed_backing_photo(prepared.row);
-            } catch (Error err) {
-                prepared.read_error = err;
-            }
-        }
-        
-        return prepared;
     }
     
     public static void create_pre_import(PhotoImportParams params) {

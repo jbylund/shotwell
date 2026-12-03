@@ -172,18 +172,20 @@ public class VideoAnalysis {
     }
 }
 
-// What the workers wrote for a photo or a video (LibraryImportStages.write()): its file in the library, the copy of
-// the camera JPEG of a pair and the modification times of both, the development of a RAW file, the thumbnails
-// and the id they are written under, the video made ready, and the record of it all, which is undone if the
-// file is not imported. A file that was written and then could not be imported (a video that cannot be made
+// What the workers wrote for a photo or a video (LibraryImportStages.write()): its file in the library and its
+// modification time, the copy of the camera JPEG of a pair and the development that it is, the development of a RAW
+// file, the thumbnails and the id they are written under, the video made ready, and the record of it all, which is
+// undone if the file is not imported. A file that was written and then could not be imported (a video that cannot be made
 // ready, thumbnails that cannot be written) is `refused`, and its report names `final_file`.
 public class ImportWritten {
     public ImportMadeFiles made;
     public File final_file;
     public DateTime? final_timestamp = null;
     public File? final_associated_file = null;
-    public DateTime? associated_timestamp = null;
-    public PreparedRawDevelopment? raw_development = null;
+    // the CAMERA development of a pair: the copy of its camera JPEG
+    public RawDevelopment? camera_development = null;
+    // the development of a RAW file, made for the developer that RawDevelopment chose
+    public RawDevelopment? raw_development = null;
     // the thumbnails that were written for a photo
     public PhotoThumbnails? thumbnails = null;
     public VideoImportParams? video = null;
@@ -273,8 +275,9 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         // the disk, and associated, as it always was
         FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? facts.associated : null;
         
+        // the photo of a pair shows its camera JPEG if the developer is the camera's
         PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id, camera_jpeg,
-            default_raw_developer != RawDeveloper.SHOTWELL);
+            RawDevelopment.choose(default_raw_developer, true, true) == RawDeveloper.CAMERA);
         if (photo.result != ImportResult.SUCCESS)
             return new ImportAnalysis.refused(photo.result, file);
         
@@ -351,26 +354,30 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             }
             
             written.final_associated_file = camera_file;
-            if (photo.camera_backing != null)
-                written.associated_timestamp = query_file_modified(camera_file);
+            // its row from what its bytes told, or else read from the copy
+            written.camera_development = RawDevelopment.camera(photo.camera_backing, camera_file,
+                (photo.camera_backing != null) ? query_file_modified(camera_file) : null);
         }
         
         // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
-        // thread (the default developer decides what is made)
+        // thread: the default developer, and what the file has, decide what is made
         written.thumbnails = photo.thumbnails;
         if (photo.row.master.file_format == PhotoFileFormat.RAW) {
-            PreparedRawDevelopment? development = Photo.prepare_raw_development_for_import(final_file,
-                written.final_associated_file != null, default_raw_developer, photo.metadata, facts.contents);
+            RawReader reader = (RawReader) PhotoFileFormat.RAW.create_reader(final_file.get_path());
+            if (photo.metadata != null)
+                reader.use_metadata(photo.metadata);
+            if (facts.contents != null)
+                reader.use_contents(facts.contents);
+            // the photo has the camera JPEG unless the library cannot have it (Photo.add_development())
+            bool has_camera = written.camera_development != null && written.camera_development.read_error == null;
+            RawDevelopment development = RawDevelopment.make(reader, default_raw_developer, has_camera,
+                written.made.note);
             written.raw_development = development;
-            if (development != null) {
-                written.made.add_undo(() => { development.delete_if_unused(); });
-                if (development.row != null)
-                    written.made.note(File.new_for_path(development.row.filepath));
-            }
+            written.made.add_undo(() => { development.delete_if_unused(); });
             
             // a pair whose photo shows a development of the RAW file has the thumbnails of that image
-            if (written.final_associated_file != null && photo.camera_backing == null && development != null
-                && development.row != null && development.readable)
+            if (written.final_associated_file != null && photo.thumbnails.backing == null && development.row != null
+                && development.readable)
                 written.thumbnails = PhotoAnalyzer.make_development_thumbnails(photo.thumbnails,
                     final_file.get_path(), development.row, development.developer);
         }

@@ -6,7 +6,7 @@
 // per line, in a file of the data directory, so that what a killed process wrote and never registered can be
 // deleted at the next start. The workers append a name before the file is made under it. The
 // journal is deleted when the import ends. At start-up, before the LibraryMonitor starts, clean_up() reads what
-// journals are left: a file that no photo or video has is deleted, with the developments named after it.
+// journals are left: a file that no photo or video has is deleted.
 public class ImportJournal {
     private const string PREFIX = "import-";
     private const string SUFFIX = ".journal";
@@ -50,9 +50,8 @@ public class ImportJournal {
 
     public delegate bool KnownFunc(File file);
 
-    // Deletes what the journals of imports that did not end name and `known` does not know, and the developments
-    // next to such a file that are named after it (and are not known either), then the journals. On the main
-    // thread, at start-up, once the photos and the videos are loaded.
+    // Deletes what the journals of imports that did not end name and `known` does not know, then the journals. On
+    // the main thread, at start-up, once the photos and the videos are loaded.
     public static void clean_up(KnownFunc known) {
         File dir = AppDirs.get_data_dir();
         Gee.ArrayList<File> journals = new Gee.ArrayList<File>();
@@ -93,7 +92,7 @@ public class ImportJournal {
                         continue;
                     }
 
-                    deleted += delete_with_developments(written, known);
+                    deleted += delete_with_temporary(written, known);
                 }
                 journal.delete(null);
             } catch (Error err) {
@@ -105,28 +104,23 @@ public class ImportJournal {
         }
     }
 
-    // `written`, the temporary file that FileUtils.set_data() writes before it renames it to `written` (its name and
-    // six characters), and the files next to it named as its developments are (NAME_EXT_, then a suffix and ".jpg":
-    // RawDeveloper.create_backing_row_for_development()) that `known` does not know
-    private static int delete_with_developments(File written, KnownFunc known) {
+    // `written`, and the temporary file that FileUtils.set_data() writes before it renames it to `written` (its name
+    // and six characters), if `known` does not know it. A development of a RAW file is in the journal itself: its
+    // name is written before the file is made (RawDeveloper.develop())
+    private static int delete_with_temporary(File written, KnownFunc known) {
         int deleted = 0;
         string basename = written.get_basename();
-        string name, ext;
-        disassemble_filename(basename, out name, out ext);
-        string prefix = (name + "_" + (ext ?? "") + "_").down();
         try {
             FileEnumerator siblings = written.get_parent().enumerate_children("standard::name", FileQueryInfoFlags.NONE,
                 null);
             FileInfo? info;
             while ((info = siblings.next_file(null)) != null) {
                 string sibling_name = info.get_name();
-                bool temporary = sibling_name.has_prefix(basename + ".") && sibling_name.length == basename.length + 7;
-                string sibling = sibling_name.down();
-                if (!temporary && (!sibling.has_prefix(prefix) || !sibling.has_suffix(".jpg")))
+                if (!sibling_name.has_prefix(basename + ".") || sibling_name.length != basename.length + 7)
                     continue;
 
-                File development = written.get_parent().get_child(info.get_name());
-                if (!known(development) && try_delete(development))
+                File temporary = written.get_parent().get_child(sibling_name);
+                if (!known(temporary) && try_delete(temporary))
                     deleted++;
             }
         } catch (Error err) {

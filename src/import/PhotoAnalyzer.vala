@@ -18,8 +18,8 @@ public class PhotoAnalysis {
     // its thumbnails, and the image they were made from
     public PhotoThumbnails thumbnails = new PhotoThumbnails();
     // For a RAW file that was imported with the JPEG its camera made: the JPEG (its bytes, its metadata, and the row
-    // that is its development, which the committer completes with the file the writer made of it). The thumbnails are
-    // of that JPEG, as the photo shows it
+    // that is its development, which the writer completes with the file it made of it). The thumbnails are of that
+    // JPEG if the photo shows it
     public Bytes? camera_contents = null;
     public PhotoMetadata? camera_metadata = null;
     public BackingPhotoRow? camera_backing = null;
@@ -165,9 +165,10 @@ public class PhotoAnalyzer {
     }
     
     // Gives the analysis of a RAW file the JPEG that its camera made with it (a RAW+JPEG pair): its bytes and metadata,
-    // for the writer to copy it, and the row of its development from what the bytes tell. When the JPEG is what the
-    // photo shows (its developer is the camera's) the thumbnails are made from it; if it cannot be read that way the
-    // thumbnails are the RAW file's and the pair is registered as it always was.
+    // for the writer to copy it, and the row of its development from what the bytes tell, whatever the developer.
+    // When the JPEG is what the photo shows (its developer is the camera's) the thumbnails are made from it; if they
+    // cannot be made that way they are the RAW file's. A JPEG whose size the bytes do not tell has no row here: the
+    // writer reads it from the copy (RawDevelopment.camera()).
     private static void add_camera_jpeg(PhotoAnalysis analysis, FileFacts jpeg, bool shows_it) {
         analysis.camera_contents = jpeg.contents;
         analysis.camera_metadata = new PhotoMetadata();
@@ -178,11 +179,20 @@ public class PhotoAnalyzer {
         }
         
         int width = 0, height = 0;
-        if (!shows_it || !JpegScaled.dimensions(jpeg.contents.get_data(), out width, out height))
+        if (!JpegScaled.dimensions(jpeg.contents.get_data(), out width, out height))
             return;
         
         Orientation orientation = (analysis.camera_metadata != null) ? analysis.camera_metadata.get_orientation()
             : Orientation.TOP_LEFT;
+        BackingPhotoRow backing = new BackingPhotoRow();
+        backing.file_format = PhotoFileFormat.JFIF;
+        backing.dim = Dimensions(width, height);
+        backing.filesize = jpeg.size;
+        backing.original_orientation = orientation;
+        analysis.camera_backing = backing;
+        if (!shows_it)
+            return;
+        
         try {
             analysis.thumbnails.encoded = JpegAnalyzer.analyze(jpeg.contents, thumbnail_sizes_of_image,
                 (int) orientation).thumbnails;
@@ -192,12 +202,6 @@ public class PhotoAnalyzer {
             return;
         }
         
-        BackingPhotoRow backing = new BackingPhotoRow();
-        backing.file_format = PhotoFileFormat.JFIF;
-        backing.dim = Dimensions(width, height);
-        backing.filesize = jpeg.size;
-        backing.original_orientation = orientation;
-        analysis.camera_backing = backing;
         analysis.thumbnails.backing = backing;
         analysis.thumbnails.developer = RawDeveloper.CAMERA;
     }

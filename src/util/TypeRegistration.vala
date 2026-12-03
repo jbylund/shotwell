@@ -40,7 +40,7 @@ public void register_types_used_by_threads() {
         typeof(HierarchicalKeywordField),
         typeof(MetadataDateTime),
         typeof(Thumbnails),
-        typeof(PreparedRawDevelopment),
+        typeof(RawDevelopment),
         typeof(GRaw.Processor),
         typeof(GRaw.ProcessedImage),
         typeof(VideoReader),

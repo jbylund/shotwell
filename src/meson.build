@@ -144,6 +144,7 @@ executable(
         'photos/JfifSupport.vala',
         'photos/BmpSupport.vala',
         'photos/RawSupport.vala',
+        'photos/RawDevelopment.vala',
         'photos/PngSupport.vala',
         'photos/TiffSupport.vala',
         'photos/WebPSupport.vala',

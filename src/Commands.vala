@@ -1279,12 +1279,8 @@ public class SetRawDeveloperCommand : MultipleDataSourceCommand {
     
     public override void execute_on_source(DataSource source) {
         Photo? photo = source as Photo;
-        if (is_raw_photo(photo)) {
-            if (new_developer == RawDeveloper.CAMERA && !photo.is_raw_developer_available(RawDeveloper.CAMERA))
-                photo.set_raw_developer(RawDeveloper.EMBEDDED);
-            else
-                photo.set_raw_developer(new_developer);
-        }
+        if (is_raw_photo(photo))
+            photo.set_raw_developer(new_developer);
     }
     
     public override void undo_on_source(DataSource source) {

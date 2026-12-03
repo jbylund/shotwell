@@ -393,7 +393,8 @@ public enum RawDeveloper {
     }
     
     // Develops the RAW file that master_reader reads into a new JPEG next to it (see
-    // create_backing_row_for_development()), for the SHOTWELL and EMBEDDED developers.
+    // create_backing_row_for_development()), for the SHOTWELL and EMBEDDED developers. `named` is
+    // told of the name of the JPEG before the file is made.
     //
     // Returns the new BackingPhotoRow, with only filepath and file_format set, if the image
     // was written. The row is returned even if writing the metadata to the JPEG failed
@@ -402,7 +403,7 @@ public enum RawDeveloper {
     // developments come from the camera, so there is nothing to develop and null is returned.
     //
     // This does not touch the database or any Photo, so it can run on any thread.
-    public BackingPhotoRow? develop(PhotoFileReader master_reader) {
+    public BackingPhotoRow? develop(PhotoFileReader master_reader, ClaimFunc? named = null) {
 #if BENCHMARK
         if (this != CAMERA)
             BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
@@ -414,7 +415,7 @@ public enum RawDeveloper {
             case SHOTWELL:
                 try {
                     // Create file and prep.
-                    bps = create_backing_row_for_development(master_reader.get_filepath());
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), null, named);
                     // Don't rotate this pixbuf before writing it out. We don't
                     // need to because we'll display it using the orientation
                     // from the parent raw file, so rotating it here would cause
@@ -474,7 +475,7 @@ public enum RawDeveloper {
                     }
 
                     // Write out file.
-                    bps = create_backing_row_for_development(master_reader.get_filepath());
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), null, named);
 
                     // Peek at data. If we really have a JPEG image, just use it,
                     // otherwise do GdkPixbuf roundtrip

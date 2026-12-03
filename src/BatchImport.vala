@@ -599,45 +599,30 @@ public class BatchImport : Object {
             LibraryPhoto library_photo = source as LibraryPhoto;
             library_photo.block_thumbnail_generation = true;
             
-            if (written.final_associated_file != null) {
-                // Associate RAW+JPEG in database. A JPEG that the worker has read is added as it is; any other is
-                // read from its file
-                PreparedRawDevelopment? prepared_camera = null;
-                BackingPhotoRow bpr = photo_analysis.camera_backing;
-                if (bpr != null) {
-                    bpr.filepath = written.final_associated_file.get_path();
-                    bpr.timestamp = written.associated_timestamp;
-                    prepared_camera = new PreparedRawDevelopment();
-                    prepared_camera.developer = RawDeveloper.CAMERA;
-                    prepared_camera.row = bpr;
-                    prepared_camera.readable = true;
-                } else {
-                    bpr = new BackingPhotoRow();
-                    bpr.file_format = PhotoFileFormat.JFIF;
-                    bpr.filepath = written.final_associated_file.get_path();
-                }
-                debug("Associating %s with sibling %s", photo.get_file().get_path(), bpr.filepath);
+            // the camera JPEG of a pair, which the worker read, is the photo's CAMERA development
+            if (written.camera_development != null) {
+                debug("Associating %s with sibling %s", photo.get_file().get_path(),
+                    written.final_associated_file.get_path());
                 try {
                     // no notification, which would regenerate the thumbnails; see below
-                    photo.add_backing_photo_for_development(RawDeveloper.CAMERA, bpr, false, prepared_camera);
+                    photo.add_development(written.camera_development, false);
                 } catch (Error e) {
-                    warning("Unable to associate JPEG with RAW. File: %s Error: %s", bpr.filepath, e.message);
+                    warning("Unable to associate JPEG with RAW. File: %s Error: %s",
+                        written.final_associated_file.get_path(), e.message);
                 }
             }
             
-            // Set the default developer for raw photos
-            if (photo.get_master_file_format() == PhotoFileFormat.RAW) {
-                RawDeveloper d = Config.Facade.get_instance().get_default_raw_developer();
-                if (d == RawDeveloper.CAMERA && !photo.is_raw_developer_available(d))
-                    d = RawDeveloper.EMBEDDED;
+            // the developer of a RAW file and its development, which the worker chose and made for the default
+            // developer; the photo chooses again by the same rule, and develops itself only if it has not the
+            // camera JPEG that the worker expected
+            if (written.raw_development != null) {
+                RawDevelopment development = written.raw_development;
+                photo.set_default_raw_developer(development.developer);
+                photo.set_raw_developer(development.wanted, false, false, development);
                 
-                photo.set_default_raw_developer(d);
-                photo.set_raw_developer(d, false, false, written.raw_development);
+                // set_raw_developer() made a different development than the import worker
+                development.delete_if_unused();
             }
-            
-            // set_raw_developer() made a different development than the import worker
-            if (written.raw_development != null)
-                written.raw_development.delete_if_unused();
             
             // The import worker made the thumbnails of a RAW+JPEG pair from the image it
             // expected the photo to show. If the photo shows anything else, they are
