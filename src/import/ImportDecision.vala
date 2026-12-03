@@ -171,10 +171,9 @@ public class ImportDecision {
             return failed(abort_result, ImportReportNaming.BY_SOURCE);
 
         if (file.error != null && file.hashes == null) {
-            bool cancelled = file.error.matches(IOError.quark(), IOError.CANCELLED);
-            ImportDecision unread = failed(cancelled ? ImportResult.USER_ABORT : ImportResult.FILE_ERROR,
+            ImportDecision unread = failed(ImportResult.convert_error(file.error, ImportResult.FILE_ERROR),
                 ImportReportNaming.BY_SOURCE);
-            if (!cancelled)
+            if (unread.result != ImportResult.USER_ABORT)
                 unread.warning = "Unable to read file %s: %s".printf(file.path, file.error.message);
 
             return unread;
@@ -188,7 +187,8 @@ public class ImportDecision {
             return known;
 
         if (file.error != null) {
-            ImportDecision error = failed(ImportResult.FILE_ERROR, ImportReportNaming.FROM_ERROR);
+            ImportDecision error = failed(ImportResult.convert_error(file.error, ImportResult.FILE_ERROR),
+                ImportReportNaming.FROM_ERROR);
             error.warning = "Import error %s: %s".printf(file.path, file.error.message);
 
             return error;

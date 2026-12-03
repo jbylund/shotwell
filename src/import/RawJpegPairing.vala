@@ -6,8 +6,14 @@
 // they are in the same folder and have the same name without the extension (IMG_0001.CR2 and IMG_0001.JPG);
 // the pair is imported as one photo that has the JPEG as the development that the camera made.
 //
-// This is a function of the names only, so that every source of files (a folder, a list of files given to
-// the import, a camera) pairs them in the same way, and so that it is tested alone.
+// A name is ambiguous when its folder has more than one RAW file or more than one JPEG of it (IMG_1.CR2, IMG_1.JPG
+// and IMG_1.JPEG): nothing in the names says which JPEG the camera made with the RAW file, and a wrong guess would
+// hide a JPEG inside a photo that is not its own. None of the files of an ambiguous name is paired; each is a file of
+// its own.
+//
+// This is a function of the names only, so that every source of files (a folder, a list of files given to the
+// import, a camera) pairs them in the same way, and so that it is tested alone. The import's listing pairs the
+// files of every source with it (ImportList.find_pairs()), and the camera's page shows the pairs it gives.
 public class RawJpegPairing {
     public delegate bool ExtensionTest(string extension);
     
@@ -25,63 +31,51 @@ public class RawJpegPairing {
         return (offset <= 0) ? basename : basename.substring(0, offset);
     }
     
-    // Finds the pairs among `paths` (full paths of files). The files are looked at in the order that `compare`
-    // gives to their paths, so that the files of one name are next to each other; a RAW file is paired with the
-    // JPEG just before it, or else with the one just after it, if that is in its folder and has its name. A
-    // JPEG is the pair of one RAW file only (the first that wants it).
+    // Finds the pairs among `paths` (full paths of files). `ambiguous` gets the folder and name (without the
+    // extension) of each name that is not paired because it is ambiguous, for the caller to report.
     //
     // Returns, for each RAW file that has a JPEG, the index in `paths` of the RAW file and of its JPEG.
-    public static Gee.Map<int, int> find_pairs(Gee.List<string> paths, ExtensionTest is_raw,
-        ExtensionTest is_jpeg, CompareDataFunc<string> compare) {
-        int count = paths.size;
-        int[] order = new int[count];
-        for (int ctr = 0; ctr < count; ctr++)
-            order[ctr] = ctr;
-        
-        // a stable sort of the indexes by path
-        Gee.ArrayList<int> sorted = new Gee.ArrayList<int>();
-        foreach (int index in order)
-            sorted.add(index);
-        sorted.sort((a, b) => {
-            int result = compare(paths.get(a), paths.get(b));
-            
-            return (result != 0) ? result : a - b;
-        });
-        
-        Gee.HashMap<int, int> pairs = new Gee.HashMap<int, int>();
-        Gee.HashSet<int> taken = new Gee.HashSet<int>();
-        for (int ctr = 0; ctr < count; ctr++) {
-            int raw = sorted.get(ctr);
-            string? extension = get_extension(Path.get_basename(paths.get(raw)));
-            if (extension == null || !is_raw(extension))
+    public static Gee.Map<int, int> find_pairs(Gee.List<string> paths, ExtensionTest is_raw, ExtensionTest is_jpeg,
+        Gee.List<string>? ambiguous = null) {
+        // the RAW files and the JPEGs of each folder and name, in the order of `paths`
+        Gee.HashMap<string, Gee.ArrayList<int>> raws = new Gee.HashMap<string, Gee.ArrayList<int>>();
+        Gee.HashMap<string, Gee.ArrayList<int>> jpegs = new Gee.HashMap<string, Gee.ArrayList<int>>();
+        Gee.ArrayList<string> names = new Gee.ArrayList<string>();
+        for (int ctr = 0; ctr < paths.size; ctr++) {
+            string basename = Path.get_basename(paths.get(ctr));
+            string? extension = get_extension(basename);
+            if (extension == null)
                 continue;
             
-            if (ctr > 0 && is_pair(paths, raw, sorted.get(ctr - 1), is_jpeg)
-                && !taken.contains(sorted.get(ctr - 1))) {
-                pairs.set(raw, sorted.get(ctr - 1));
-                taken.add(sorted.get(ctr - 1));
-            } else if (ctr < count - 1 && is_pair(paths, raw, sorted.get(ctr + 1), is_jpeg)
-                && !taken.contains(sorted.get(ctr + 1))) {
-                pairs.set(raw, sorted.get(ctr + 1));
-                taken.add(sorted.get(ctr + 1));
-            }
+            Gee.HashMap<string, Gee.ArrayList<int>> kind;
+            if (is_raw(extension))
+                kind = raws;
+            else if (is_jpeg(extension))
+                kind = jpegs;
+            else
+                continue;
+            
+            string name = Path.build_filename(Path.get_dirname(paths.get(ctr)), get_stem(basename));
+            if (!raws.has_key(name) && !jpegs.has_key(name))
+                names.add(name);
+            if (!kind.has_key(name))
+                kind.set(name, new Gee.ArrayList<int>());
+            kind.get(name).add(ctr);
+        }
+        
+        Gee.HashMap<int, int> pairs = new Gee.HashMap<int, int>();
+        foreach (string name in names) {
+            Gee.ArrayList<int>? raw = raws.get(name);
+            Gee.ArrayList<int>? jpeg = jpegs.get(name);
+            if (raw == null || jpeg == null)
+                continue;
+            
+            if (raw.size == 1 && jpeg.size == 1)
+                pairs.set(raw.get(0), jpeg.get(0));
+            else if (ambiguous != null)
+                ambiguous.add(name);
         }
         
         return pairs;
-    }
-    
-    private static bool is_pair(Gee.List<string> paths, int raw, int maybe_jpeg, ExtensionTest is_jpeg) {
-        string raw_path = paths.get(raw);
-        string other_path = paths.get(maybe_jpeg);
-        if (Path.get_dirname(raw_path) != Path.get_dirname(other_path))
-            return false;
-        
-        string raw_name = Path.get_basename(raw_path);
-        string other_name = Path.get_basename(other_path);
-        string? other_extension = get_extension(other_name);
-        if (other_extension == null || !is_jpeg(other_extension))
-            return false;
-        
-        return get_stem(raw_name) == get_stem(other_name);
     }
 }

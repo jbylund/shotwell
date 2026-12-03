@@ -11,8 +11,6 @@ internal class CameraImportJob : BatchImportJob {
     private uint64 filesize;
     private PhotoMetadata metadata;
     private DateTime exposure_time;
-    private CameraImportJob? associated = null;
-    private BackingPhotoRow? associated_file = null;
     private DuplicatedFile? duplicated_file;
     
     public CameraImportJob(GPhoto.Context context, ImportSource import_file,
@@ -21,7 +19,7 @@ internal class CameraImportJob : BatchImportJob {
         this.import_file = import_file;
         this.duplicated_file = duplicated_file;
         
-        // stash everything called in prepare(), as it may/will be called from a separate thread
+        // stash everything download() uses, as it is called from a separate thread
         camera = import_file.get_camera();
         fulldir = import_file.get_fulldir();
         // this should've been caught long ago when the files were first enumerated
@@ -62,10 +60,6 @@ internal class CameraImportJob : BatchImportJob {
         return fulldir;
     }
     
-    public override void set_associated(BatchImportJob associated) {
-        this.associated = associated as CameraImportJob;
-    }
-    
     public ImportSource get_source() {
         return import_file;
     }
@@ -81,103 +75,25 @@ internal class CameraImportJob : BatchImportJob {
         return true;
     }
     
-    public override bool prepare(out File file_to_import, out bool copy_to_library,
-        Cancellable? cancellable = null) throws Error {
-        file_to_import = null;
-        copy_to_library = false;
-        
-        File dest_file = null;
-        try {
-            bool collision;
-            dest_file = LibraryFiles.generate_unique_file(filename, metadata, exposure_time,
-                out collision);
-        } catch (Error err) {
-            warning("Unable to generate local file for %s: %s", import_file.get_filename(),
-                err.message);
-        }
-        
-        if (dest_file == null) {
-            message("Unable to generate local file for %s", import_file.get_filename());
-            
-            return false;
-        }
-        
-        // always blacklist the copied images from the LibraryMonitor, otherwise it'll think
-        // they should be auto-imported
-        LibraryMonitor.blacklist_file(dest_file, "CameraImportJob.prepare");
-        try {
-            save_image(fulldir, filename, dest_file, cancellable);
-        } catch (Error err) {
-            // Remove the (possibly partial) download before propagating a cancellation or failure.
-            try_delete_file(dest_file);
-            throw err;
-        } finally {
-            LibraryMonitor.unblacklist_file(dest_file);
-        }
-        
-        // Copy over associated file, if it exists.
-        if (associated != null) {
-            try {
-                associated_file = 
-                    RawDeveloper.CAMERA.create_backing_row_for_development(dest_file.get_path(),
-                        associated.get_basename());
-            } catch (Error err) {
-                warning("Unable to generate backing associated file for %s: %s", associated.filename,
-                    err.message);
-            }
-            
-            if (associated_file == null) {
-                message("Unable to generate backing associated file for %s", associated.filename);
-                return false;
-            }
-            
-            File assoc_dest = File.new_for_path(associated_file.filepath);
-            LibraryMonitor.blacklist_file(assoc_dest, "CameraImportJob.prepare");
-            try {
-                save_image(associated.fulldir, associated.filename, assoc_dest, cancellable);
-            } catch (Error err) {
-                try_delete_file(assoc_dest);
-                throw err;
-            } finally {
-                LibraryMonitor.unblacklist_file(assoc_dest);
-            }
-        }
-        
-        file_to_import = dest_file;
-        copy_to_library = false;
-        
+    public override bool downloads() {
         return true;
-    }
-
-    public override uint64 get_download_size() {
-        return filesize + ((associated != null) ? associated.filesize : 0);
     }
     
-    // As prepare(), but the files are downloaded into memory, and the import names and writes them
-    public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
-        // the import names the files in the library when it writes them, as prepare() names them; until then the
-        // request names them by their path on the camera
-        request.download_basename = filename;
-        request.download_metadata = metadata;
-        request.download_time = exposure_time;
-        request.file = File.new_for_path(fulldir).get_child(filename);
-        if (associated != null) {
-            request.associated_basename = associated.get_basename();
-            request.associated = File.new_for_path(associated.fulldir).get_child(associated.filename);
-        }
-        
-        try {
-            request.download_item.contents = load_image(fulldir, filename, cancellable);
-            if (associated != null)
-                request.download_item.associated_contents = load_image(associated.fulldir, associated.filename, cancellable);
-        } catch (Error err) {
-            request.download_item.contents = null;
-            request.download_item.associated_contents = null;
-            
-            throw err;
-        }
-        
-        return true;
+    public override uint64 get_download_size() {
+        return filesize;
+    }
+    
+    public override MediaMetadata? get_download_metadata() {
+        return metadata;
+    }
+    
+    public override DateTime? get_download_time() {
+        return exposure_time;
+    }
+    
+    // The file off the camera into memory; the import names and writes it in the library
+    public override Bytes download(Cancellable? cancellable = null) throws Error {
+        return load_image(fulldir, filename, cancellable);
     }
     
     // Downloads folder/filename off the camera into memory. When cancellable is cancelled, gphoto2 aborts the
@@ -202,59 +118,6 @@ internal class CameraImportJob : BatchImportJob {
             throw new GPhotoError.LIBRARY("No contents for %s/%s", folder, filename);
         
         return contents;
-    }
-    
-    private static void try_delete_file(File file) {
-        try {
-            file.delete(null);
-        } catch (Error err) {
-            warning("Unable to delete partial camera download %s: %s", file.get_path(), err.message);
-        }
-    }
-
-    // Downloads folder/filename off the camera into dest_file.  When cancellable is cancelled,
-    // gphoto2 aborts the in-flight transfer via the context's cancel func and this throws
-    // IOError.CANCELLED.
-    private void save_image(string folder, string filename, File dest_file,
-        Cancellable? cancellable = null) throws Error {
-        var fd = Posix.creat(dest_file.get_path(), 0640);
-        if (fd < 0) {
-            throw new IOError.FAILED("[%d] Error creating file %s: %m", GLib.errno, dest_file.get_path());
-        }
-
-        // gphoto2 invokes the context's cancel func periodically during a transfer; return
-        // CANCEL to abort an in-flight download when the caller has cancelled.
-        if (cancellable != null)
-            context.set_cancel_func((ctx) => cancellable.is_cancelled() ? GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK);
-        else
-            context.set_cancel_func(null);
-
-        GPhoto.CameraFile camera_file;
-        GPhoto.Result res = GPhoto.CameraFile.create_from_fd(out camera_file, fd);
-        if (res != GPhoto.Result.OK) {
-            context.set_cancel_func(null);
-            throw new GPhotoError.LIBRARY("[%d] Error allocating camera file: %s", (int) res, res.as_string());
-        }
-
-        res = camera.get_file(folder, filename, GPhoto.CameraFileType.NORMAL, camera_file, context);
-        // Clear the cancel func so a stale Cancellable isn't referenced by later, unrelated transfers.
-        context.set_cancel_func(null);
-
-        if (cancellable != null && cancellable.is_cancelled())
-            throw new IOError.CANCELLED("Camera download cancelled by user");
-
-        if (res != GPhoto.Result.OK) {
-            throw new GPhotoError.LIBRARY("[%d] Error retrieving file object for %s/%s: %s",
-                (int) res, folder, filename, res.as_string());
-        }
-    }
-
-    public override File? get_associated_file() {
-        if (associated_file == null) {
-            return null;
-        }
-
-        return File.new_for_path(associated_file.filepath);
     }
 }
     

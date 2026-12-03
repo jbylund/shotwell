@@ -10,28 +10,12 @@
 // A file of an import, with what the source of the import knows about it
 public class ImportRequest : Object {
     public BatchImportJob job;
-    // null until the job has made it, for a file that is not there yet (a camera downloads it)
-    public File? file;
+    // the file, or for a download the path the job has it under
+    public File file;
     public File? associated;
     public BatchImportJob? associated_job;
     public bool copy_to_library;
     public bool is_video = false;
-    
-    // BatchImportJob.download(): the item it gives the bytes of `file` and `associated` to (ImportItem.contents,
-    // associated_contents), which the stages write into the library; a file whose attributes each is to be given
-    // (as File.copy() gives them), or null; and what their names in the
-    // library are made from: the name, the metadata and the time that pick its folder (as generate_unique_file()
-    // takes them), and the name of the JPEG of a RAW file, which goes next to it. Until the bytes are written,
-    // `file` and `associated` are where the job has them (the path on the camera), and name them in a report; once
-    // they are written, the files in the library.
-    public bool in_memory = false;
-    public ImportItem? download_item = null;
-    public File? attributes_of = null;
-    public File? associated_attributes_of = null;
-    public string? download_basename = null;
-    public MediaMetadata? download_metadata = null;
-    public DateTime? download_time = null;
-    public string? associated_basename = null;
     
     // what the import made in the library for the file, undone if it is not imported
     public ImportMadeFiles made = new ImportMadeFiles();
@@ -47,78 +31,41 @@ public class ImportRequest : Object {
         written.clear();
     }
     
-    public ImportRequest(BatchImportJob job, File? file, File? associated, BatchImportJob? associated_job,
+    public ImportRequest(BatchImportJob job, File file, File? associated, BatchImportJob? associated_job,
         bool copy_to_library) {
         this.job = job;
         this.file = file;
         this.associated = associated;
         this.associated_job = associated_job;
         this.copy_to_library = copy_to_library;
-        if (file != null)
-            is_video = VideoReader.is_supported_video_file(file);
-    }
-    
-    // A job has still to make the file, or its associated file (a camera downloads them): prepare() does it
-    public bool needs_prepare() {
-        return file == null || (associated == null && associated_job != null);
-    }
-    
-    // Makes the file of the job, if it does not have it yet, and its associated file: called by the pipeline on
-    // the thread that orders the files, for one file at a time, in the order of the files (a camera cannot
-    // give two at once). Returns the path of the file, and gives the item the path of the associated file.
-    public string prepare(ImportItem item, Cancellable cancellable) throws Error {
-        if (file == null)
-            make_file(item, cancellable);
-
-        // a job can make the file associated with its own (a camera downloads the JPEG of a RAW file with it)
-        if (associated == null)
-            associated = job.get_associated_file();
-
-        if (associated == null && associated_job != null) {
-            try {
-                if (!associated_job.prepare(out associated, out copy_to_library, cancellable))
-                    warning("Unable to get the file of %s", associated_job.get_source_identifier());
-            } catch (Error err) {
-                if (err is IOError.CANCELLED)
-                    throw err;
-                
-                warning("Unable to get the file of %s: %s", associated_job.get_source_identifier(),
-                    err.message);
-            }
-        }
-        
         is_video = VideoReader.is_supported_video_file(file);
+    }
+    
+    // The job downloads the file and its associated file (a camera): prepare() does it
+    public bool needs_prepare() {
+        return job.downloads();
+    }
+    
+    // Downloads the bytes of the file, and of its associated file, into the item, held in the budget of the
+    // pipeline: called by the pipeline on the thread that orders the files, for one file at a time, in the order
+    // of the files (a camera cannot give two at once). The readers take the bytes from the item, and the stages
+    // write them. Until then `file` and `associated` are where the job has them (the path on the camera), and
+    // name them in a report. Returns the path of the file, and gives the item the path of the associated file.
+    public string prepare(ImportItem item, Cancellable cancellable) throws Error {
+        uint64 size = job.get_download_size() + ((associated_job != null) ? associated_job.get_download_size() : 0);
+        if (size > 0 && !item.reserve((int64) size, cancellable))
+            throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
+        
+        item.contents = job.download(cancellable);
+        if (associated_job != null)
+            item.associated_contents = associated_job.download(cancellable);
         item.associated_path = (associated != null) ? associated.get_path() : null;
         
         return file.get_path();
     }
     
-    // The job downloads its file into memory, held in the budget of the pipeline, or else makes it its own way
-    private void make_file(ImportItem item, Cancellable cancellable) throws Error {
-        uint64 size = job.get_download_size();
-        if (size > 0 && !item.reserve((int64) size, cancellable))
-            throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
-        
-        // the readers take the bytes of a download from the item, and the stages write them from the facts
-        download_item = item;
-        bool downloaded = job.download(this, cancellable);
-        download_item = null;
-        if (downloaded) {
-            in_memory = true;
-            copy_to_library = false;
-            
-            return;
-        }
-        
-        item.release_contents();
-        if (!job.prepare(out file, out copy_to_library, cancellable))
-            throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
-    }
-    
-    // The path of the file, also while the job has not made it: where the job says it is
     public string get_path() {
-        return (file != null) ? file.get_path()
-            : File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path();
+        return file.get_path();
     }
     
     // The file is copied into the library when it is written: never a file that is in the library directory already
@@ -282,9 +229,10 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         // files, named as the job's prepare() would have named them. What is written goes into the record of the
         // request before the file is made under its name.
         File final_file = request.file;
-        if (request.in_memory) {
-            final_file = LibraryFiles.write_download(request.download_basename, request.download_metadata,
-                request.download_time, facts.contents, request.attributes_of, (named) => { request.made.add(named); });
+        if (request.job.downloads()) {
+            final_file = LibraryFiles.write_download(request.job.get_basename(),
+                request.job.get_download_metadata(), request.job.get_download_time(), facts.contents,
+                request.job.get_download_attributes(), (named) => { request.made.add(named); });
             request.written.add(final_file);
             request.file = final_file;
         } else if (request.copies_file()) {
@@ -301,11 +249,11 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         // the camera JPEG of a pair, the same way, and its row
         if (request.associated != null) {
             File camera_file = request.associated;
-            if (request.in_memory) {
+            if (request.job.downloads()) {
                 if (facts.associated == null)
                     throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
-                camera_file = LibraryFiles.write_download_next_to(final_file, request.associated_basename,
-                    facts.associated.contents, request.associated_attributes_of, (named) => { request.made.add(named); });
+                camera_file = LibraryFiles.write_download_next_to(final_file, request.associated_job.get_basename(),
+                    facts.associated.contents, request.associated_job.get_download_attributes(), (named) => { request.made.add(named); });
                 request.written.add(camera_file);
                 request.associated = camera_file;
             } else if (request.copies_file()) {
@@ -379,9 +327,10 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         // LibraryFiles.duplicate() chooses it; GStreamer then reads what it needs of the copy (the preview frame,
         // the duration) and the metadata again
         File final_file = request.file;
-        if (request.in_memory) {
-            final_file = LibraryFiles.write_download(request.download_basename, request.download_metadata,
-                request.download_time, facts.contents, request.attributes_of, (named) => { request.made.add(named); });
+        if (request.job.downloads()) {
+            final_file = LibraryFiles.write_download(request.job.get_basename(),
+                request.job.get_download_metadata(), request.job.get_download_time(), facts.contents,
+                request.job.get_download_attributes(), (named) => { request.made.add(named); });
             request.written.add(final_file);
             request.file = final_file;
         } else if (request.copies_file()) {

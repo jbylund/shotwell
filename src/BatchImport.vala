@@ -414,7 +414,7 @@ public class BatchImport : Object {
         ImportCase file = new ImportCase();
         file.file = request.file;
         file.source_identifier = request.job.get_source_identifier();
-        file.path = (request.file != null) ? request.file.get_path() : request.job.get_dest_identifier();
+        file.path = request.file.get_path();
         file.is_video = request.is_video;
         file.hashes = (outcome.facts != null) ? outcome.facts.hashes : null;
         file.error = outcome.error;
@@ -474,8 +474,8 @@ public class BatchImport : Object {
     private static BatchImportResult failure_of(ImportDecision decision, ImportOutcome<ImportAnalysis> outcome) {
         ImportRequest request = (ImportRequest) outcome.item.source_data;
         BatchImportJob job = request.job;
-        File? file = request.file;
-        string path = (file != null) ? file.get_path() : job.get_dest_identifier();
+        File file = request.file;
+        string path = file.get_path();
         
         switch (decision.naming) {
             case ImportReportNaming.FROM_ERROR:
@@ -688,8 +688,8 @@ public class BatchImport : Object {
     }
     
     private void start_import(Gee.List<ImportRequest> requests) {
-        // a file that is there is given as it is; a file that its job has still to make is made when its turn
-        // comes, in the order of the files, on the thread that hands them out (a camera gives one at a time)
+        // a file that is there is given as it is; a download is made when its turn comes, in the order of the
+        // files, on the thread that hands them out (a camera gives one at a time)
         Gee.ArrayList<ImportItem> items = new Gee.ArrayList<ImportItem>();
         foreach (ImportRequest request in requests) {
             if (request.needs_prepare()) {

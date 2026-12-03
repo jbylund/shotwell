@@ -1114,84 +1114,28 @@ public class ImportPage : CheckerboardPage {
     }
     
 
-    // What a RAW file and its JPEG have in common: the folder on the camera, and the name without
-    // the extension. A photo in a folder that cannot be read has no key and is not paired.
-    private static string? get_pair_key(PhotoImportSource photo) {
-        string? fulldir = photo.get_fulldir();
-        if (fulldir == null)
-            return null;
-
-        string name;
-        string ext;
-        disassemble_filename(photo.get_filename(), out name, out ext);
-
-        return "%s/%s".printf(fulldir, name);
-    }
-
-    // The files that have the same name (see get_pair_key()). A name with exactly one RAW file and
-    // exactly one JPEG is a pair. With more of either it is not clear which belong together, so
-    // none is paired and all of them stay in the list.
-    // Returns the JPEG that was paired with the RAW file, or null if there is no pair.
-    private static PhotoImportSource? pair_up(string key, Gee.Collection<PhotoImportSource> same_name) {
-        PhotoImportSource? raw = null;
-        PhotoImportSource? jpeg = null;
-        int raw_count = 0;
-        int jpeg_count = 0;
-        foreach (var photo in same_name) {
-            if (photo.get_file_format() == PhotoFileFormat.RAW) {
-                raw = photo;
-                raw_count++;
-            } else if (photo.get_file_format() == PhotoFileFormat.JFIF) {
-                jpeg = photo;
-                jpeg_count++;
-            }
-        }
-
-        if (raw_count > 0 && jpeg_count > 0 && (raw_count > 1 || jpeg_count > 1)) {
-            warning("Not pairing the %d RAW and %d JPEG files named %s: not clear which belong together",
-                raw_count, jpeg_count, key);
-
-            return null;
-        }
-
-        if (raw == null || jpeg == null)
-            return null;
-
-        debug("Found RAW+JPEG pair: %s and %s", raw.get_filename(), jpeg.get_filename());
-        raw.set_associated(jpeg);
-
-        return jpeg;
-    }
-
-    // Try to match RAW+JPEG pairs: a RAW file and a JPEG with the same name in the same folder. The
-    // JPEG is taken out of the list, and is the associated file of the RAW file. It does not matter
-    // where the files are in the list.
+    // Shows the RAW+JPEG pairs of the camera as the import will pair them (ImportList.find_pairs(), on the paths of
+    // the files on the camera): the JPEG is taken out of the list, and is the associated file of the RAW file, so
+    // that importing the RAW file imports both. A photo in a folder that cannot be read is not paired.
     private void auto_match_raw_jpeg(Gee.ArrayList<ImportSource> import_list) {
-        // Group the photos by name.
-        var by_name = new Gee.HashMap<string, Gee.List<PhotoImportSource>>();
+        var photos = new Gee.ArrayList<PhotoImportSource>();
+        var paths = new Gee.ArrayList<string>();
         foreach (var source in import_list) {
             var photo = source as PhotoImportSource;
-            if (photo == null)
+            if (photo == null || photo.get_fulldir() == null)
                 continue;
 
-            string? key = get_pair_key(photo);
-            if (key == null)
-                continue;
-
-            var same_name = by_name.get(key);
-            if (same_name == null) {
-                same_name = new Gee.ArrayList<PhotoImportSource>();
-                by_name.set(key, same_name);
-            }
-            same_name.add(photo);
+            photos.add(photo);
+            paths.add(Path.build_filename(photo.get_fulldir(), photo.get_filename()));
         }
 
-        // Decide for each name.
         var paired = new Gee.HashSet<ImportSource>();
-        foreach (var entry in by_name.entries) {
-            var jpeg = pair_up(entry.key, entry.value);
-            if (jpeg != null)
-                paired.add(jpeg);
+        foreach (var pair in ImportList.find_pairs(paths).entries) {
+            PhotoImportSource raw = photos.get(pair.key);
+            PhotoImportSource jpeg = photos.get(pair.value);
+            debug("Found RAW+JPEG pair: %s and %s", raw.get_filename(), jpeg.get_filename());
+            raw.set_associated(jpeg);
+            paired.add(jpeg);
         }
 
         // Take the paired JPEGs out of the list, keeping the order of the others. Removing them one
@@ -1451,16 +1395,12 @@ public class ImportPage : CheckerboardPage {
                 continue;
             }
             
-            var import_job = dcamera.create_import_job(import_file);
+            jobs.add((CameraImportJob) dcamera.create_import_job(import_file));
             
-            // Maintain RAW+JPEG association.
+            // the JPEG of a RAW+JPEG pair is imported with it: the import pairs them again, by the same rule
             if (import_file is PhotoImportSource && 
-                ((PhotoImportSource) import_file).get_associated() != null) {
-                    var j = dcamera.create_import_job(((PhotoImportSource) import_file).get_associated());
-                import_job.set_associated(j);
-            }
-            
-            jobs.add((CameraImportJob)import_job);
+                ((PhotoImportSource) import_file).get_associated() != null)
+                jobs.add((CameraImportJob) dcamera.create_import_job(((PhotoImportSource) import_file).get_associated()));
         }
         
         debug("Importing %d files from %s", jobs.size, dcamera.display_name);

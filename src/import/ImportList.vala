@@ -3,9 +3,9 @@
  */
 
 // The files of an import: what its jobs give, in order, a folder walked with the rules of FolderWalk, and the
-// RAW+JPEG pairs found (RawJpegPairing). A file that a job makes when its turn comes (a camera) is a request without
-// a file yet; ImportRequest.prepare() makes it. What goes wrong while listing is in `failures`, with the result the
-// import reports for it.
+// RAW+JPEG pairs found (RawJpegPairing), for every source. A file that a job downloads when its turn comes (a camera)
+// is a request for the path the job has it under; ImportRequest.prepare() downloads it. What goes wrong while listing
+// is in `failures`, with the result the import reports for it.
 public class ImportList {
     public Gee.List<ImportRequest> requests = new Gee.ArrayList<ImportRequest>();
     public uint64 total_bytes = 0;
@@ -107,13 +107,35 @@ public class ImportList {
             if (file_or_dir != null && skip != null && skip.contains(file_or_dir))
                 return;
             
-            // a file that is there is given as it is; any other job makes its file when its turn comes
+            // a file that is there is given as it is; a download, under the path the job has it under
             File? file = null;
-            bool copy_to_library = true;
-            if (job is FileImportJob)
-                job.prepare(out file, out copy_to_library);
+            bool copy_to_library = false;
+            if (job.downloads())
+                file = File.new_for_path(job.get_path()).get_child(job.get_basename());
+            else if (!job.prepare(out file, out copy_to_library)) {
+                fail(new BatchImportResult(job, null, job.get_source_identifier(), job.get_dest_identifier(), null,
+                    ImportResult.FILE_ERROR));
+                
+                return;
+            }
             requests.add(new ImportRequest(job, file, null, null, copy_to_library));
         }
+    }
+    
+    // The pairs of RAW files and JPEGs among `paths` (RawJpegPairing), with the extensions of the formats that
+    // Shotwell knows: what the import pairs, and what the camera's page shows as pairs. The names that are
+    // ambiguous are logged.
+    public static Gee.Map<int, int> find_pairs(Gee.List<string> paths) {
+        Gee.ArrayList<string> ambiguous = new Gee.ArrayList<string>();
+        Gee.Map<int, int> pairs = RawJpegPairing.find_pairs(paths,
+            (extension) => { return RawFileFormatProperties.get_instance().is_recognized_extension(extension); },
+            (extension) => { return JfifFileFormatProperties.get_instance().is_recognized_extension(extension); },
+            ambiguous);
+        foreach (string name in ambiguous)
+            message("Not pairing the RAW and JPEG files named %s: more than one of either, and not clear which "
+                + "belong together", name);
+        
+        return pairs;
     }
     
     // A RAW file and the JPEG of its camera are one request: the JPEG is the association of the RAW file
@@ -122,31 +144,29 @@ public class ImportList {
         foreach (ImportRequest request in requests)
             paths.add(request.get_path());
         
-        Gee.Map<int, int> pairs = RawJpegPairing.find_pairs(paths,
-            (extension) => { return RawFileFormatProperties.get_instance().is_recognized_extension(extension); },
-            (extension) => { return JfifFileFormatProperties.get_instance().is_recognized_extension(extension); },
-            compare_paths);
+        Gee.Map<int, int> pairs = find_pairs(paths);
         
-        Gee.List<ImportRequest> paired = new Gee.ArrayList<ImportRequest>();
+        if (pairs.size == 0)
+            return;
+        
+        bool[] is_paired_jpeg = new bool[requests.size];
         foreach (Gee.Map.Entry<int, int> pair in pairs.entries) {
             ImportRequest jpeg = requests.get(pair.value);
             ImportRequest raw = requests.get(pair.key);
             raw.associated = jpeg.file;
             raw.associated_job = jpeg.job;
-            paired.add(jpeg);
+            is_paired_jpeg[pair.value] = true;
         }
-        requests.remove_all(paired);
+        
+        // the others keep their order
+        Gee.List<ImportRequest> kept = new Gee.ArrayList<ImportRequest>();
+        for (int i = 0; i < requests.size; i++) {
+            if (!is_paired_jpeg[i])
+                kept.add(requests.get(i));
+        }
+        requests = kept;
     }
-    
-    // The order the files of an import are paired in: their paths as the locale sorts them (a path that is not
-    // UTF-8 as it is escaped)
-    private static int compare_paths(string a, string b) {
-        return utf8_cs_compare(get_sort_key(a), get_sort_key(b));
-    }
-    
-    private static string get_sort_key(string path) {
-        return path.validate() ? path : Uri.escape_string(path, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-    }
+
 }
 
 // Lists the files of an import on a worker thread, and gives the list to the main loop

@@ -108,6 +108,8 @@ string name_of(ImportResult result) {
         case ImportResult.FILE_ERROR: return "FILE_ERROR";
         case ImportResult.USER_ABORT: return "USER_ABORT";
         case ImportResult.DISK_FULL: return "DISK_FULL";
+        case ImportResult.DISK_FAILURE: return "DISK_FAILURE";
+        case ImportResult.CAMERA_ERROR: return "CAMERA_ERROR";
         case ImportResult.NOT_AN_IMAGE: return "NOT_AN_IMAGE";
         case ImportResult.UNSUPPORTED_FORMAT: return "UNSUPPORTED_FORMAT";
         default: return "result %d".printf((int) result);
@@ -195,7 +197,7 @@ void the_library_decides_in_its_order() {
         o.abort_result = ImportResult.DISK_FULL;
         l.photo = p;
     });
-    row("stopped: a file with an error is reported for its error", "FAILED FILE_ERROR BY_SOURCE warning", (f, l, o) => {
+    row("stopped: a file with an error is reported for its error", "FAILED DISK_FAILURE BY_SOURCE warning", (f, l, o) => {
         o.abort_result = ImportResult.DISK_FULL;
         f.error = new IOError.FAILED("broken");
         f.hashes = null;
@@ -210,6 +212,17 @@ void the_library_decides_in_its_order() {
     });
     row("not read", "FAILED FILE_ERROR BY_SOURCE warning", (f, l, o) => {
         f.error = new IOError.NOT_FOUND("gone");
+        f.hashes = null;
+        f.analyzed = false;
+    });
+    // the error is classified as every failure is (ImportResult.convert_error())
+    row("not read: the camera failed", "FAILED CAMERA_ERROR BY_SOURCE warning", (f, l, o) => {
+        f.error = new GPhotoError.LIBRARY("the camera is gone");
+        f.hashes = null;
+        f.analyzed = false;
+    });
+    row("not read: the disk failed", "FAILED DISK_FAILURE BY_SOURCE warning", (f, l, o) => {
+        f.error = new IOError.FAILED("short read");
         f.hashes = null;
         f.analyzed = false;
     });
@@ -325,7 +338,7 @@ void the_library_decides_in_its_order() {
     });
 
     // 4. the analysis or the write failed
-    row("the analysis or the write failed", "FAILED FILE_ERROR FROM_ERROR warning +noted", (f, l, o) => {
+    row("the analysis or the write failed", "FAILED DISK_FAILURE FROM_ERROR warning +noted", (f, l, o) => {
         f.error = new IOError.FAILED("broken");
         f.analyzed = false;
     });

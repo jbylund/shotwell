@@ -24,13 +24,6 @@ public abstract class BatchImportJob {
     public virtual DuplicatedFile? get_duplicated_file() {
         return null;
     }
-
-    public virtual File? get_associated_file() {
-        return null;
-    }
-    
-    // Attaches a sibling job (for RAW+JPEG)
-    public abstract void set_associated(BatchImportJob associated);
     
     // Returns the file size of the BatchImportJob or returns a file/directory which can be queried
     // by BatchImportJob to determine it.  Returns true if the size is return, false if the File is
@@ -39,28 +32,49 @@ public abstract class BatchImportJob {
     // filesize should only be returned if BatchImportJob represents a single file.
     public abstract bool determine_file_size(out uint64 filesize, out File file_or_dir);
     
-    // NOTE: prepare( ) is called from a background thread in the worker pool.  If the caller
-    // supplied a Cancellable, the job may use it to abort long-running work (e.g. a camera
-    // download) and should throw IOError.CANCELLED when it is cancelled.
-    public abstract bool prepare(out File file_to_import, out bool copy_to_library,
-        Cancellable? cancellable = null) throws Error;
-    
-    // A job whose file is not there yet (a camera) can download it into memory instead of into the library: it
-    // gives the bytes to the item that is prepared (request.download_item.contents, and associated_contents for the
-    // JPEG of a RAW file), says what their names in the library are made from (request.download_basename,
-    // download_metadata, download_time, associated_basename) and where the files are until then (request.file and
-    // request.associated: the path on the camera). The import names and writes them as it writes a copy. It claims
-    // nothing. False if the job cannot: prepare() is called.
-    //
-    // NOTE: called from a background thread, as prepare() is.
-    public virtual bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
+    // The file or the folder of a job whose files are there (not downloads()), and whether it is copied into the
+    // library. Called by the listing, from a background thread.
+    public virtual bool prepare(out File file_to_import, out bool copy_to_library,
+        Cancellable? cancellable = null) throws Error {
+        file_to_import = null;
+        copy_to_library = false;
+        
         return false;
     }
     
-    // The bytes that download() gives (the file and its associated file), held in the budget of the import
-    // while they are in memory; 0 if not known
+    // A job whose file is not there yet (a camera): the import downloads it into memory with download() when its
+    // turn comes, and names and writes it in the library as it writes a copy. Until then, the file is named by the
+    // path the job has it under (get_path() and get_basename(): the path on the camera).
+    public virtual bool downloads() {
+        return false;
+    }
+    
+    // The bytes of the file of a job that downloads(). Throws IOError.CANCELLED if `cancellable` is cancelled first.
+    //
+    // NOTE: called from a background thread, one file at a time and in the order of the files.
+    public virtual Bytes download(Cancellable? cancellable = null) throws Error {
+        throw new IOError.NOT_SUPPORTED("%s is not downloaded".printf(get_source_identifier()));
+    }
+    
+    // The bytes that download() gives, held in the budget of the import while they are in memory; 0 if not known
     public virtual uint64 get_download_size() {
         return 0;
+    }
+    
+    // What the name of a download in the library is made from, as LibraryFiles.generate_unique_file() takes it:
+    // get_basename(), and the metadata and the time that pick its folder
+    public virtual MediaMetadata? get_download_metadata() {
+        return null;
+    }
+    
+    public virtual DateTime? get_download_time() {
+        return null;
+    }
+    
+    // A file whose attributes the download is given in the library (as File.copy() gives them), or null: a
+    // camera's file has none of its own
+    public virtual File? get_download_attributes() {
+        return null;
     }
     
     // Completes the import for the new library photo once it's been imported.
@@ -89,7 +103,6 @@ public abstract class BatchImportJob {
 public class FileImportJob : BatchImportJob {
     private File file_or_dir;
     private bool copy_to_library;
-    private FileImportJob? associated = null;
     private bool _recurse;
     
     public FileImportJob(File file_or_dir, bool copy_to_library, bool recurse) {
@@ -116,10 +129,6 @@ public class FileImportJob : BatchImportJob {
     
     public override string get_path() {
         return is_directory() ? file_or_dir.get_path() : file_or_dir.get_parent().get_path();
-    }
-    
-    public override void set_associated(BatchImportJob associated) {
-        this.associated = associated as FileImportJob;
     }
     
     public override bool determine_file_size(out uint64 filesize, out File file) {
