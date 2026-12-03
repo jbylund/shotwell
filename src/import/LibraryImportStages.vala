@@ -131,23 +131,7 @@ public class ImportRequest : Object {
     }
 }
 
-// What the workers of an import found a file to be
-public enum ImportAnalysisKind {
-    // not imported for a reason found before the file was looked into (what it is called, the test variables):
-    // the report names the job, as it always did
-    REFUSED_BY_NAME,
-    // not imported for a reason found in the file, or because a video that was written could not be made
-    // ready: the report names refused_file
-    REFUSED,
-    // the contents are a duplicate as far as the workers know: nothing was made
-    SKIPPED,
-    // to be imported: `photo`, and the files written for it
-    PHOTO,
-    // to be imported: the files written for it, and `video` once it has been written
-    VIDEO
-}
-
-// What the workers of an import made of a file. Each kind has the fields that are set for it: `result` for the
+// What the workers of an import made of a file (ImportAnalysisKind, in ImportDecision.vala). Each kind has the fields that are set for it: `result` for the
 // two kinds that are refused, `refused_file` for REFUSED, `photo` for PHOTO, `video` for VIDEO, and the files
 // written for a photo or a video (a video that is refused after it was written keeps them).
 public class ImportAnalysis {

@@ -95,6 +95,7 @@ executable(
         'import/FolderWalk.vala',
         'import/ImportList.vala',
         'import/LibraryImportStages.vala',
+        'import/ImportDecision.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',
