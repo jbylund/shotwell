@@ -95,14 +95,15 @@ Done when:
 - The matrix (H1 included), `collide`, the invariants, `crash-check.sh` (folders and lazy) and `cam2-import.sh` pass as in the last round.
 - P8: the main thread is not higher. Measure before keeping.
 
-### 3. One way for a camera to give its files, and one pairing rule (finding 2, B1)
+### 3. One way for a camera to give its files, and one pairing flow (finding 2, B1)
+
+A RAW file and the JPEG its camera made are not two files that happen to be related: they are one photo with several files, and so is a RAW file with its development. This item makes that a unit; item 6 names and writes the unit.
 
 Change:
 
-- Delete the v1 path of the lazy jobs: `BatchImportJob.get_associated_file()`, `associated_job`, the `job.prepare()` fallback of the request, `CameraImportJob.prepare()` and `save_image()`, and `LazyCopyJob.prepare()`. If anything else still calls `prepare()` on a lazy job, list it.
-- A RAW file and its JPEG are paired once, by one function, before the import's listing. The listing does not pair what a source has paired already. Where a source needs a different rule for ambiguous names, that rule is a parameter of the one function, not a second function.
-
-The rule for an ambiguous name is the owner's decision (below). Until the owner decides, keep each source's present rule: a folder pairs by name order, as the old import did, and a camera refuses an ambiguous name. Either way, a file is paired by one rule only.
+- **Delete the v1 path of the lazy jobs:** `BatchImportJob.get_associated_file()`, `associated_job`, the `job.prepare()` fallback of the request, `CameraImportJob.prepare()` and `save_image()`, and `LazyCopyJob.prepare()`. If anything else still calls `prepare()` on a lazy job, list it.
+- **Pair once, in one flow.** One function pairs, and it runs once, in the import's listing, for every source: folders, the files given to an import, the camera, and the lazy stand-in. Its result is the unit: a master and its associated files. The camera page does not pair for the import. If it needs to show pairs before the import, it calls the same function on the same names, and the import does not take the page's result. `pair_up()` and `pair_lazy_jobs()` go.
+- **One rule for an ambiguous name**, for every source. Today a folder pairs by name order (greedy, as the old import did), and a camera refuses an ambiguous name. Which rule is the owner's decision (below). H0 shows what each rule gives.
 
 **A failed file is classified in one place (B3; the owner's decision, 2026-12-03).** `ImportDecision.decide()` classifies a file that could not be read or made by itself (`ImportDecision.vala:173-181`). Have it use `ImportResult.convert_error()`, the function every other path uses, so that a failed camera download is reported as `CAMERA_ERROR`, in the manifest's `camera_failed` list. Add the row to `import-decision-test`. The matrix cannot show it, because the lazy stand-in's errors are not `GPhotoError`. Say in the report what the old import gave for a failed camera download, read from the code.
 
@@ -153,17 +154,24 @@ Done when:
 
 If the choice needs something that only the main thread knows, write down what it is, and keep that part on the main thread.
 
-### 6. One library writer (finding 7)
+### 6. One library writer, which names a unit once (finding 7)
 
-Change: one function writes a file into the library, in one flow:
+Change: one function writes a unit (item 3) into the library, in one flow:
 
-1. it names the file (date folder, base name, collision number);
-2. it claims the name, with the journal told first;
-3. it writes the bytes;
-4. it sets the attributes and the mode;
-5. it records the file.
+1. **It names the unit.** The master gets the date folder (from its metadata, or else its time) and its base name. Every other file of the unit takes the master's stem, next to it: the camera JPEG with its own extension (`IMG_0001.CR2` and `IMG_0001.JPG`), a development as `create_backing_row_for_development()` names it now (`IMG_0001_CR2_shotwell.jpg`).
+2. **It claims the names together, with the journal told first.** A stem is free only if every name of the unit is free in that folder. A collision numbers the stem of the whole unit (`IMG_0001_1.CR2` and `IMG_0001_1.JPG`), not each file on its own.
+3. It writes the bytes.
+4. It sets the attributes and the mode.
+5. It records the files.
 
-A folder copy, a download, and the camera JPEG of a pair all go through that flow. What differs between them is only an input: the naming rule (the date folder, or next to the master) and where the attributes come from (the source file, or the camera's listing). `write_bytes()`, `write_download()` and `write_download_next_to()` become calls of it, or are gone. On the import's path, `duplicate()` is replaced: the camera JPEG of a pair is written from the bytes that were read. A copy that fails fails the file; it is not only logged.
+A folder copy and a download go through the same flow, and a single file is a unit of one. The only input that differs between sources is where the attributes come from: the source file, or none for a camera's file. `write_bytes()`, `write_download()` and `write_download_next_to()` become calls of it, or are gone. On the import's path, `duplicate()` is replaced: the camera JPEG of a pair is written from the bytes that were read. A copy that fails fails the file; it is not only logged. A development that is made later (when the user changes the developer) is named by the same rule, from the master's name.
+
+**What this changes in the names (the owner's decision: it is proposed here, and kept only once the owner has seen the names that change).** In the normal case nothing changes: both rules give `2012/01/02/IMG_0001.CR2` and `2012/01/02/IMG_0001.JPG`. Two cases change:
+
+- **A collision.** Today the camera JPEG is numbered on its own, so a RAW file `IMG_0001_1.CR2` can have `IMG_0001.JPG` or `IMG_0001_2.JPG`. With the unit, it has `IMG_0001_1.JPG`.
+- **A folder copy whose JPEG has another date than its RAW file.** Today the JPEG goes into the date folder of its own metadata. With the unit, it goes next to the RAW file, as a download's JPEG already does.
+
+Before keeping it, run the H0 set, `collide` and a pair set with colliding names (add one to `collide` if it has none), and list every name in the library that changes, against `own-base`.
 
 **The modes (the owner's decision, 2026-12-03):** every file the import writes gets `0600` added to its mode, by the same step of the one flow. Today only `write_bytes()` does it, and a download does not. H0b shows the change for downloads: it is expected, and it is the only change of mode.
 
@@ -191,7 +199,7 @@ Then look at the three queues and two timers between an outcome and the collecti
 1. H0 and H0b are done, and B1 is either reproduced and fixed by item 3, or shown not to happen.
 2. Items 1 to 6 are done, or stopped at an owner decision and said so. Items 7 and 8 are done, or said to be left.
 3. `meson test` passes, with any new tests.
-4. The matrix (`--baseline own-base`) says SAME for every default case, H1 included, at `THUMBNAIL_TOLERANCE=8`. The only differences allowed are the decided ones: the modes of downloads (item 6), and B1 as the owner decides. The H0 set and `collide` are SAME otherwise.
+4. The matrix (`--baseline own-base`) says SAME for every default case, H1 included, at `THUMBNAIL_TOLERANCE=8`. The only differences allowed are the decided ones: the modes of downloads (item 6), the names that the unit's naming changes once the owner has accepted them (item 6), and B1 as the owner decides. The H0 set and `collide` are SAME otherwise.
 5. The invariants hold, `crash-check.sh` passes (folders and lazy jobs), and `cam2-import.sh` gives 0 differences with the order alternated (6 runs or more each).
 6. Not slower: P8 first, then `real3k`, `raw600`, `rawjpeg600` and the lazy cases. Interleaved, 3 runs or more (10 for P8), medians, on a machine whose load you report.
 7. If anything in `src/db/` changes, a start-up of the 1,000,000-photo snapshot with `ROWS=1` gives the same rows.
@@ -211,7 +219,8 @@ Decided already (2026-12-03):
 
 Still the owner's:
 
-- **The pairing rule for an ambiguous name** (item 3): one rule for every source, or the present rule of each source, as a parameter.
+- **The pairing rule for an ambiguous name** (item 3): one rule for every source; which one.
+- **The names that the unit's naming changes** (item 6): proposed, and kept only once the owner has seen the list.
 - **Any other change to the modes or the names of files in the library.**
 - **Any other change to what the import reports for a file**, beyond the order of successes.
 - **Removing `regenerate_thumbnails`**, or anything that makes thumbnails come out wrong in a case it covers.
