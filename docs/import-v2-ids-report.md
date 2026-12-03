@@ -156,7 +156,23 @@ Nothing in these changes adds work per file on the main thread:
 - `import_create()` takes an id that it is given;
 - the monitor fix runs once, when the walk ends.
 
-I don't count it as a cost, but it is not settled. Settling it needs more runs on a quiet machine, and the goal makes that the owner's call.
+Then 10 runs each, interleaved, at load 6 to 8:
+
+| Build | Main thread, ms per file (median) | Runs | Files/s (median) |
+|---|---|---|---|
+| `ids-base` | 0.655 | 0.903 0.661 0.638 0.634 0.664 0.728 0.646 0.676 0.644 0.650 | 1,615 |
+| `ids-i7` | 0.699 | 0.645 0.700 0.797 0.668 0.712 0.699 0.866 0.663 0.705 0.684 | 1,634 |
+
+With 10 runs the difference is clear: **the main thread does 44 µs more per file (7%) at P8**, and files/s is not lower. The extra time is not in the per-file callback: it is in the callbacks that add photos to the collections and show them.
+
+| Main-thread probe, µs per file (median of 10) | `ids-base` | `ids-i7` |
+|---|---|---|
+| `main_process_prepared_file` (3,000 calls) | 133.4 | 134.2 |
+| `main_flush_ready_sources` (14 calls) | 261.1 | 278.2 |
+| `main_display_imported_timer` (13 calls) | 258.5 | 283.8 |
+| `main_thumbnail_writer_completed` | 0.5 | 0 (gone) |
+
+Where in those two the time goes is not measured. The likely difference: when a photo joins the collections and the views, its thumbnails now exist on disk already, where in the baseline they were still to be written. The goal makes an added main-thread cost at P8 the owner's decision; it is not decided.
 
 The other cases on `ids-i7`, 3 runs each, load 8:
 
@@ -210,8 +226,8 @@ What is simpler, beyond the line count:
 
 ## Not done or not checked
 
-1. **P8 on a quiet machine.** The main thread's median is 20 µs (`ids-i5`) and 42 µs (`ids-i7`) per file higher, inside the spread, on a machine at load 8 (see "Speed").
-2. **The start-up of the 1,000,000-photo snapshot** was run only for item 1, with one run per build in each order. It was not run again after items 2 to 4, or after the monitor fix. The monitor fix changes what the walk does at its end.
+1. **The main thread at P8 is 44 µs per file higher (7%)**, in `flush_ready_sources()` and `display_imported_timer()` (see "Speed"). This is the owner's decision. Why those two take longer is not measured (no profile).
+2. **The start-up of the 1,000,000-photo snapshot** was run again on `ids-i7`, 3 runs per build, interleaved. All 6 were `ok`, with 1 file imported and 0 failures. `import_start_s`: `ids-base` 10.91, 11.11 and 10.44; `ids-i7` 10.48, 10.14 and 12.31. That is within the spread. The rows of the library after the start were not compared one by one.
 3. **The `collide` set** was not run on its own in this round.
 4. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
 5. **One kill failure on `ids-i4c` was not captured** (1 problem in the first 3 runs). It came before `crash-check.sh` listed the files, and it was most likely the same empty claimed file. It has not appeared again: 0 of 30 on `ids-i5`, 0 of 13 in its other cases, and 0 of 14 on `ids-i7`.
