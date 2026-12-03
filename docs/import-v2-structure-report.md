@@ -15,6 +15,7 @@ The report of the round of `import-v2-structure-goal.md`, on `joe/import-v2-stru
 | 6 | The worker decides which development a RAW file shows | **Stopped**: nothing to change (below) | none |
 | 7 | Stage, then name and register | **Built, measured, and reverted at the owner's decision**: over the main-thread limit (below) | kept on `joe/import-v2-staging-attempt` |
 | 8 | The comment and the report | **Done** | `7450fdb3`, this file |
+| | Written files stay blacklisted until the photo is in the collections (found by item 7) | **Done** | `5c5254a4` |
 | | A start-up after a killed import (harness) | **Done** | `4c77d329` |
 
 ### H1. Per-file results (`63824b8d`)
@@ -87,6 +88,12 @@ What it found that stays true of the code as it is (read from the code and measu
 
 The comment at the top of `ImportPipeline.vala` follows one file of a folder import from its item to its row (the reader, the worker's analysis and writes, `decide()` and `apply()`), or to the undo of its record, and names the two Workers jobs that are left (the listing, and the thumbnails after the row).
 
+### Written files stay blacklisted until the photo is in the collections (`5c5254a4`)
+
+Found by item 7's attempt, and true of this code too: the LibraryMonitor looks for a file in the collections of the library, and the import adds a photo to them only when `flush_ready_sources()` hands it over, after its thumbnails. The copies and the downloads were taken off the blacklist as soon as they were written, so the monitor could take one for an unknown file and give it to a photo, which then made its thumbnails again. Now `write_bytes()`, `write_claimed()` and the import's `duplicate()` leave the name blacklisted, the request keeps the files it wrote, and they are taken off when the photos are in the collections, or when the file is not imported after all.
+
+Measured: `real3k` with lazy jobs, 5 runs against `struct-base`: this build made thumbnails again 0 times in all 5; `struct-base` made them again in 2 of its 5 runs (6 and 3 photos), and those two are the runs the matrix called DIFFERENT. The camera: the monitor still logs its "Unknown file … could be matched" warnings (27 and 24 in one run of each build); each build against itself gave 0 differences in 6 of 6 runs; against each other, 4 of 10 runs differed by 3 to 6 thumbnails, and in the one run examined (`camwho`, run 3) it was `struct-base` whose thumbnail of the photo was written after all the import's thumbnails (made again), and this build's was written with the others. Where the camera's warnings come from now was not traced.
+
 ### Harnesses added
 
 - **H1** (above).
@@ -94,24 +101,24 @@ The comment at the top of `ImportPipeline.vala` follows one file of a folder imp
 - **`empty`**, a corpus set with no files, for a start that imports nothing.
 - **`crash-check.sh`** (`4c77d329`): `SHOTWELL_BENCHMARK_KILL_AFTER_MS` kills the process during an import; `run-in-container.sh` can open a kept run again (`REUSE_RUN_DIR`) with the library monitor on (`RUNTIME_MONITORING=1`); the script checks that the start after the kill adds no row and that the library has no file without a row.
 
-## The gates of the round (final HEAD, build `struct-final`)
+## The gates of the round (final HEAD, build `struct-final2`)
 
 - **Unit tests**: 23 of 23 (`build.sh --test`), with the new `import-decision-test` and `import-made-files-test`; `reorder-buffer-test` and `bounded-queue-test` changed with item 1.
-- **Equivalence** (`equiv-matrix.sh --baseline struct-base struct-final`, `THUMBNAIL_TOLERANCE=8`, with H1): 16 of 17 default cases SAME. The other is `real3k` with lazy jobs: the per-file results are the same, and a few photos' thumbnails were made again (128×85 against 128×86), the LibraryMonitor race that `struct-base` shows against itself. Extra cases, all SAME: `collide`, `s1-n99-pairs`, `raw600` and `rawjpeg600` with `RAW_DEVELOPER=EMBEDDED`, `formats-good`, `videos`.
-- **Invariants** (`equiv-matrix.sh --invariants struct-final`): 13 of 13 hold.
-- **The camera** (`cam2-import.sh`, gPhoto's `disk:` camera, 99 RAW+JPEG pairs, `cam-final` against `cam-base` built from `f88ba7ee`, the order alternated): 6 of 6 runs with 0 differences; run time 2,314 to 2,620 ms first and 2,311 to 3,217 ms second, against 2,324 to 2,926 and 2,813 to 2,917 for the baseline.
-- **Collisions**: 5 runs of `collide` gave one list of names. That does not show that the numbering follows the file order: the baseline numbered them in another order once (during item 7's checks), as the workers finished.
-- **A killed import** (`crash-check.sh`): the start after it adds no row, but the library keeps the copies the killed import had written without their rows: 75 files in `rawjpeg600` (killed after 1.5 s) and 62 in `real3k` (after 0.7 s). The script exits with 1 for it. Not fixed; item 7 would have fixed it (it is in `import-v2-staging-attempt.md`).
-- **Speed and the main thread** (`struct-base` against `struct-final`, interleaved, 3 runs, medians, load 5 to 7):
+- **Equivalence** (`equiv-matrix.sh --baseline struct-base struct-final2`, `THUMBNAIL_TOLERANCE=8`, with H1): **17 of 17** default cases SAME. The lazy `real3k` case can still differ when the baseline's run hits its race (2 of 5 runs above); this build's runs made no thumbnail again. Before the blacklist fix (build `struct-final`) the extra cases were all SAME: `collide`, `s1-n99-pairs`, `raw600` and `rawjpeg600` with `RAW_DEVELOPER=EMBEDDED`, `formats-good`, `videos`.
+- **Invariants** (`equiv-matrix.sh --invariants struct-final2`): 13 of 13 hold. The invariants that item 7 was to add (no staging left after a cancel; a start after a crash deletes the staging) went with item 7.
+- **The camera** (`cam2-import.sh`, gPhoto's `disk:` camera, 99 RAW+JPEG pairs, builds made by `cam2-build.sh` with `cam2-import.patch` from `f88ba7ee` and from the final HEAD): see the fix above. Before the fix (`cam-final`, items 1 to 5): 6 of 6 runs with 0 differences.
+- **Collisions**: 5 runs of `collide` (`struct-final`) gave one list of names. That does not show that the numbering follows the file order: the baseline numbered them in another order once (during item 7's checks), as the workers finished.
+- **A killed import** (`crash-check.sh`, `struct-final`): the start after it adds no row, but the library keeps the copies the killed import had written without their rows: 75 files in `rawjpeg600` (killed after 1.5 s) and 62 in `real3k` (after 0.7 s). The script exits with 1 for it. Not fixed; item 7 would have fixed it (`import-v2-staging-attempt.md`).
+- **Speed and the main thread** (`struct-base` against `struct-final2`, interleaved, 3 runs, medians, load 4 to 7):
 
-| Case | Files/s | Main thread, ms per file | Bytes read per corpus byte |
+| Case | Files/s (runs) | Main thread, ms per file | Bytes read per corpus byte |
 |---|---|---|---|
-| `real3k` | 586 against 590 | 0.257 against 0.267 | 1.000, 1.000 |
-| `raw600` | 119.6 against 119.8 | 0.970 against 0.937 | 1.094, 1.094 |
-| `rawjpeg600` | 294 against 303 | 1.417 against 1.450 | 1.085, 1.085 |
-| P8 (3,000 into 100,000) | 1,631 against 1,682 | 0.642 against 0.620 | |
+| `real3k` | 611 (589 to 641) against 591 (576 to 624) | 0.239 against 0.251 | 1.000, 1.000 |
+| `raw600` | 117.5 (117 to 123) against 123.2 (122 to 124) | 1.152 against 1.033 | 1.094, 1.094 |
+| `rawjpeg600` | 331 (265 to 335) against 277 (274 to 312) | 1.467 against 1.507 | 1.085, 1.085 |
+| P8 (3,000 into 100,000) | 1,636 (1,623 to 1,708) against 1,711 (1,628 to 1,717) | 0.641 against 0.644 | |
 
-Not slower: every difference is within the spread of the runs, in both directions.
+The runs of the two builds overlap in every case: not slower beyond the spread of the runs.
 
 ## What is there now
 
@@ -129,11 +136,11 @@ Not slower: every difference is within the spread of the runs, in both direction
 | Unit tests of the committer | 0 | `import-decision-test` (30 rows), `import-made-files-test` (2) |
 | Where a name in the library is chosen | folder copies on the workers, camera on the dispatcher | unchanged |
 
-**Lines** (`git diff --shortstat f88ba7ee..HEAD`, product code: without tests, docs, `build-aux` and the benchmark-only `BenchmarkImport.vala` and `BenchCounters.vala`): 11 files, +845 −716, **+129** net: +71 of code, +50 of comments, +8 blank. By commit: item 1 −212, item 2 +8, item 3 +38, item 4 +284 (the decision and its view of the library: `ImportDecision.vala` is 294 lines, 63 of them comments), item 5 0, item 8 +11. Tests: +551 −300.
+**Lines** (`git diff --shortstat f88ba7ee..HEAD`, product code: without tests, docs, `build-aux` and the benchmark-only `BenchmarkImport.vala` and `BenchCounters.vala`): 12 files, +895 −737, **+158** net: +87 of code, +62 of comments, +9 blank. By commit: item 1 −212, item 2 +8, item 3 +38, item 4 +284 (the decision and its view of the library: `ImportDecision.vala` is 294 lines, 63 of them comments), item 5 0, item 8 +11, the blacklist fix +29. Tests: +551 −300.
 
 ## Not done, or not checked
 
-- **Item 7**, reverted (above): the import still uses two concurrency models for a file, a camera download still claims its names before it is written, collisions are numbered in the order the workers finish, and the LibraryMonitor race is still there.
+- **Item 7**, reverted (above): the import still uses two concurrency models for a file, a camera download still claims its names before it is written, and collisions are numbered in the order the workers finish. The LibraryMonitor race is fixed for the lazy case (above); the camera's warnings are still logged, and not traced.
 - **Item 6**: nothing to change without the owner accepting wrong thumbnails in the cases above.
 - **Reports of files that are not imported**: the owner would expect a file that is not imported to be reported by its source, not by a name in the library that the import gave it and then deleted (a video that could not be made ready, a photo whose thumbnails could not be written, a failed camera download). Not changed in this round: it changes what the import reports, and is a change of its own.
 - **Cancel**: unchanged. Photos whose rows exist when the user cancels are removed if their thumbnail jobs had not run yet; which those are depends on timing. A rollback of the whole import was discussed and not chosen.
