@@ -59,3 +59,5 @@
 - Matrix vs own-base: default cases all SAME except ambiguous x2 (decided). Developers: EMBEDDED raw600/rawjpeg600/s1-n99-pairs SAME; SHOTWELL s1-n99-pairs SAME; raw600 and rawjpeg600 SHOTWELL DIFFERENT only in RAF developments (libraw OpenMP), rerun with OMP_NUM_THREADS=1.
 - Counters after (own-i5): MAIN_RAW_DEVELOPMENT_READ 0 in all 9 (before 0/545/99 per developer); LIBRARY_PHOTO_GENERATE_THUMBNAILS 0 in all 9 (before 0). Wall times not comparable (other jobs ran at the same time).
 - Grep: RawDeveloper.develop() is called only in RawDevelopment; RawDevelopment.choose() is the only choice, called by Photo.set_raw_developer, RawDevelopment.make (worker), and LibraryImportStages.analyze (shows the camera JPEG?).
+
+- Developer changed by hand (SHOTWELL_BENCHMARK_SET_DEVELOPER, own-base-dev vs own-i5d, OMP_NUM_THREADS=1, settle 8 s): 5/5 SAME: s1-n99-pairs CAMERA->SHOTWELL (198 backing rows each), SHOTWELL->EMBEDDED, SHOTWELL->CAMERA; raw600 EMBEDDED->CAMERA (436 backing), SHOTWELL->EMBEDDED (545 backing).

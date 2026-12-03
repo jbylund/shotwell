@@ -28,7 +28,7 @@ The SHOTWELL difference is explained: libraw's OpenMP decode of Fujifilm RAF fil
 Not yet done, or done but not read (these were queued when the session paused; their output, if any, is in the session's scratchpad `own/`, which may be gone):
 
 1. `raw600` and `rawjpeg600` with `RAW_DEVELOPER=SHOTWELL,OMP_NUM_THREADS=1`, own-base against own-i5 (`i5-omp.sh`). Expect SAME.
-2. The developer changed by hand (`i5-hand.sh`): `own-base-dev` (af74e689 + the hook, built from a scratch worktree `basedev`) against `own-i5d` (item 5 + the hook), 5 cases. Expect SAME. If `own-base-dev` is gone: `git worktree add --detach DIR af74e689`, `git cherry-pick --no-commit 9219bac1`, `build.sh --test own-base-dev DIR`.
+2. Done after the pause began: the developer changed by hand (`i5-hand.sh`), `own-base-dev` (af74e689 + the hook) against `own-i5d` (item 5 + the hook): all 5 cases SAME (s1-n99-pairs set to SHOTWELL; SHOTWELL set to EMBEDDED; SHOTWELL set to CAMERA; raw600 EMBEDDED set to CAMERA; raw600 SHOTWELL set to EMBEDDED; one libraw thread, settle 8 s).
 3. P8, 10 runs each, own-base against own-i5 (`p8.sh OUT own-base own-i5 10`).
 4. The camera check of item 5: build `cam-own-i5` from `1bc33b7d` with `docs/camera-repro/cam2-build.sh` and run `cam-runs.sh cam-own-base cam-own-i5 6 2`. Watch for the thumbnail difference that one self-run of `cam-own-i4` showed (notes.md, item 4).
 5. The invariants and `crash4.sh` on own-i5.
