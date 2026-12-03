@@ -41,6 +41,8 @@ Checks:
 - Unit test `test/testRowIdCounter.vala`. Ids from 8 threads × 1,000 are unique and larger than the table's largest. A row gets the id it was given. An id that was handed out and never inserted is not handed out again. An empty table starts at 1.
 - Matrix against `ids-base` (`ids-i1`): 17 of 17 SAME. Invariants: 13 of 13 HOLDS.
 - Start-up of the 1,000,000-photo snapshot, interleaved (`import_start_s`): `ids-base` 11.89 and 9.98; `ids-i1` 13.58 and 10.13. That is within the spread.
+- The same on the head build `ids-i7`. Timing, 3 runs each: `ids-base` 10.91, 11.11 and 10.44; `ids-i7` 10.48, 10.14 and 12.31. All `ok`, 1 file imported, 0 failures.
+- The rows after the start, 2 runs each with `ROWS=1` (`docs/import-measurements/rows-fingerprint.py`): every run of both builds gives the same fingerprint for every table. That covers the 1,000,000 photos of the snapshot (all columns), the 33,325 events, and the one photo and one event that the start added.
 
 ## Item 2: the thumbnails are written by the workers
 
@@ -107,7 +109,14 @@ Checks:
   - `corrupt-jpeg` and `s1-n99` with `SHOTWELL_FAIL_EVERY=7` are DIFFERENT only in the per-file results. These are the failed files, now reported by their camera path (2 records and 14 records). The libraries are the same: 0 differences.
   - `real3k` lazy: see item 2.
   - The other lazy cases are SAME.
-- No name in the library changed. In `cam2-import.sh` the differences are in thumbnails only, and the files and rows match.
+- **Names: one change, waiting on the owner.** Among camera files with the same name and the same date folder, which file gets the plain name and which gets `_1`, `_2` used to follow the order of the files. Now it follows the order the workers finish, as folder copies have since the last round. The set of names is the same. `collide` set, 4 runs of each build against itself:
+
+  | Case | `ids-base` | `ids-i7` |
+  |---|---|---|
+  | `collide`, folder | 4 of 4 SAME | 4 of 4 SAME |
+  | `collide`, lazy | 4 of 4 SAME | 2 of 4 SAME |
+
+  Against `ids-base`: folder 2 of 3 SAME, lazy 0 of 3. In every DIFFERENT case the reports are the same and the thumbnails of `IMG_0001_1.JPG` or `IMG_0001_2.JPG` belong to another of the colliding photos. Invariants of `collide`: HOLDS. `cam2-import.sh` did not show it, because its card has no names that collide.
 - `cam2-import.sh`: 0 differences, after the fix `ab5238dd` (below):
 
   | Runs | 0 differences | Monitor warnings a run |
@@ -243,8 +252,7 @@ What is simpler, beyond the line count:
 ## Not done or not checked
 
 1. **The main thread at P8 is 44 µs per file higher (7%) in wall time**, in `flush_ready_sources()` and `display_imported_timer()`. Its time on the CPU is the same, by the profile (see "Speed"). The owner accepted it (2026-12-03). That it waits for a CPU is not proven: there is no per-thread CPU counter.
-2. **The start-up of the 1,000,000-photo snapshot** was run again on `ids-i7`, 3 runs per build, interleaved. All 6 were `ok`, with 1 file imported and 0 failures. `import_start_s`: `ids-base` 10.91, 11.11 and 10.44; `ids-i7` 10.48, 10.14 and 12.31. That is within the spread. The rows of the library after the start were not compared one by one.
-3. **The `collide` set** was not run on its own in this round.
+2. **The numbering of camera files whose names collide** follows the order the workers finish, not the order of the files (item 3). This is the owner's decision, and it is not decided yet.
 4. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
 5. **One kill failure on `ids-i4c` was not captured** (1 problem in the first 3 runs). It came before `crash-check.sh` listed the files, and it was most likely the same empty claimed file. It has not appeared again: 0 of 30 on `ids-i5`, 0 of 13 in its other cases, and 0 of 14 on `ids-i7`.
 6. **The non-JPEG thumbnails** (a format other than JPEG for `write_pixbufs_for()`) still go through GIO's `replace()`. A kill during that write can leave a temporary file in the thumbnail folder. In these runs, every thumbnail is a JPEG.
