@@ -82,14 +82,16 @@ public class ImportList {
             }
             
             try {
+                // a file of the folder is listed by its kind, which its request has
                 FolderWalk.walk(dir, job.recurse(),
-                    (file) => {
-                        return (Photo.is_file_image(file) && PhotoFileFormat.is_file_supported(file))
-                            || VideoReader.is_supported_video_file(file);
-                    },
+                    (file) => { return true; },
                     (file, file_size) => {
+                        ImportRequest request = new ImportRequest(job, file, copy_to_library);
+                        if (!request.kind.is_imported())
+                            return;
+                        
                         total_bytes += file_size;
-                        requests.add(new ImportRequest(job, file, null, null, copy_to_library));
+                        requests.add(request);
                     },
                     (folder, err) => {
                         fail_with(job, folder, folder.get_path(), folder.get_path(), err);
@@ -118,7 +120,7 @@ public class ImportList {
                 
                 return;
             }
-            requests.add(new ImportRequest(job, file, null, null, copy_to_library));
+            requests.add(new ImportRequest(job, file, copy_to_library));
         }
     }
     
@@ -153,7 +155,7 @@ public class ImportList {
         foreach (Gee.Map.Entry<int, int> pair in pairs.entries) {
             ImportRequest jpeg = requests.get(pair.value);
             ImportRequest raw = requests.get(pair.key);
-            requests.set(pair.key, new ImportRequest(raw.job, raw.file, jpeg.file, jpeg.job, raw.copy_to_library));
+            requests.set(pair.key, new ImportRequest.paired(raw, jpeg));
             is_paired_jpeg[pair.value] = true;
         }
         

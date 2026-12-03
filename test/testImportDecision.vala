@@ -14,7 +14,7 @@ class Source : Object {
 }
 
 // The library of one case: what it has for the one file of the case
-class FakeLibrary : Object, ImportLibraryView {
+class FakeLibrary : Object, ImportLibraryView<Object?> {
     public Source? photo = null;
     public ImportLibraryState photo_state = ImportLibraryState.REGISTERED;
     public Source? video = null;
@@ -51,11 +51,11 @@ class FakeLibrary : Object, ImportLibraryView {
         return 7;
     }
 
-    public bool is_duplicate_photo(File file, ContentHashes hashes) {
+    public bool is_duplicate_photo(Object? source, ContentHashes hashes) {
         return duplicate_photo;
     }
 
-    public int64 duplicate_photo_id(File file, ContentHashes hashes) {
+    public int64 duplicate_photo_id(Object? source, ContentHashes hashes) {
         return 5;
     }
 
@@ -100,7 +100,7 @@ class Options {
     public bool mark_duplicates_online = true;
 }
 
-delegate void Setup(ImportCase file, FakeLibrary library, Options options);
+delegate void Setup(ImportCase<Object?> file, FakeLibrary library, Options options);
 
 string name_of(ImportResult result) {
     switch (result) {
@@ -163,7 +163,7 @@ int failures = 0;
 
 // One row: a photo /src/a.jpg that was read and analyzed, changed by `setup`, and the decision it must get
 void row(string name, string expected, Setup setup) {
-    ImportCase file = new ImportCase();
+    ImportCase<Object?> file = new ImportCase<Object?>();
     file.file = File.new_for_path("/src/a.jpg");
     file.source_identifier = "/src";
     file.path = "/src/a.jpg";

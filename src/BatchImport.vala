@@ -327,7 +327,7 @@ public class BatchImport : Object {
     
     // What the library has, for ImportDecision.decide(): its collections and tables, and the contents of the files of
     // this import seen so far
-    private class Library : Object, ImportLibraryView {
+    private class Library : Object, ImportLibraryView<ImportRequest> {
         // the index of the workers, which knows the first file of each contents in this import
         public ImportIndex? index = null;
         
@@ -360,13 +360,12 @@ public class BatchImport : Object {
             return VideoTable.get_instance().get_duplicate_ids(file, hashes)[0].id;
         }
         
-        public bool is_duplicate_photo(File file, ContentHashes hashes) {
-            return Photo.is_duplicate(file, null, hashes, PhotoFileFormat.get_by_file_extension(file));
+        public bool is_duplicate_photo(ImportRequest source, ContentHashes hashes) {
+            return Photo.is_duplicate(source.file, null, hashes, source.format);
         }
         
-        public int64 duplicate_photo_id(File file, ContentHashes hashes) {
-            return PhotoTable.get_instance().get_duplicate_ids(file, null, hashes,
-                PhotoFileFormat.get_by_file_extension(file))[0].id;
+        public int64 duplicate_photo_id(ImportRequest source, ContentHashes hashes) {
+            return PhotoTable.get_instance().get_duplicate_ids(source.file, null, hashes, source.format)[0].id;
         }
         
         public Object? offline_video_of_file(File file) {
@@ -407,10 +406,12 @@ public class BatchImport : Object {
     }
     
     // What decide() needs to know about an outcome
-    private static ImportCase case_of(ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+    private static ImportCase<ImportRequest> case_of(
+        ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         ImportRequest request = outcome.item.source;
-        ImportCase file = new ImportCase();
+        ImportCase<ImportRequest> file = new ImportCase<ImportRequest>();
         file.file = reported_file(outcome);
+        file.source = request;
         file.sequence = outcome.item.sequence;
         file.source_identifier = request.job.get_source_identifier();
         file.path = file.file.get_path();
@@ -437,8 +438,8 @@ public class BatchImport : Object {
     
     // Does what ImportDecision.decide() said about the file of an outcome. Every file that is not imported is
     // reported here, after what the import made for it is undone; one that is imported goes on to its thumbnails.
-    private void apply(ImportDecision decision, ImportCase case_, ImportOutcome<ImportRequest, ImportAnalysis,
-        ImportWritten> outcome) {
+    private void apply(ImportDecision decision, ImportCase<ImportRequest> case_,
+        ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         ImportRequest request = outcome.item.source;
         ImportWritten? written = outcome.written;
         BatchImportJob job = request.job;
@@ -476,7 +477,7 @@ public class BatchImport : Object {
     }
     
     // The report of a file that is not imported, as decide() says it is named
-    private static BatchImportResult failure_of(ImportDecision decision, ImportCase case_,
+    private static BatchImportResult failure_of(ImportDecision decision, ImportCase<ImportRequest> case_,
         ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         BatchImportJob job = outcome.item.source.job;
         File file = case_.file;
@@ -761,7 +762,7 @@ public class BatchImport : Object {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
 #endif
-        ImportCase case_ = case_of(outcome);
+        ImportCase<ImportRequest> case_ = case_of(outcome);
         apply(ImportDecision.decide(case_, library, abort_result, untrash_duplicates, mark_duplicates_online),
             case_, outcome);
     }

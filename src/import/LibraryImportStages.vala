@@ -7,6 +7,34 @@
 // knows about it (ImportRequest), what is known from its bytes (ImportAnalysis), and what was written for it
 // (ImportWritten). What the library decides about the outcomes is in BatchImport.
 
+// The kind of a file of an import, by its name: a photo of a format that Shotwell reads, a video, or a file that is
+// refused by its name. of() decides it, once, when the listing makes the request of the file.
+public enum ImportFileKind {
+    PHOTO,
+    VIDEO,
+    // an image of a format that Shotwell does not read
+    UNSUPPORTED,
+    NOT_AN_IMAGE;
+    
+    // `format` is the format of a PHOTO by its name (PhotoFileFormat.get_by_file_extension()), else UNKNOWN
+    public static ImportFileKind of(File file, out PhotoFileFormat format) {
+        format = PhotoFileFormat.UNKNOWN;
+        if (VideoReader.is_supported_video_file(file))
+            return VIDEO;
+        
+        format = PhotoFileFormat.get_by_file_extension(file);
+        if (format != PhotoFileFormat.UNKNOWN)
+            return PHOTO;
+        
+        return Photo.is_file_image(file) ? UNSUPPORTED : NOT_AN_IMAGE;
+    }
+    
+    // what the walk of a folder gives to the import; a file given by itself is reported if it is refused
+    public bool is_imported() {
+        return this == PHOTO || this == VIDEO;
+    }
+}
+
 // A file of an import, with what the source of the import knows about it. The listing makes it, and nothing
 // changes it after that.
 public class ImportRequest : Object {
@@ -17,16 +45,29 @@ public class ImportRequest : Object {
     public File? associated { get; private set; }
     public BatchImportJob? associated_job { get; private set; }
     public bool copy_to_library { get; private set; }
-    public bool is_video { get; private set; }
+    // its kind and the format by its name (ImportFileKind.of())
+    public ImportFileKind kind { get; private set; }
+    public PhotoFileFormat format { get; private set; }
+    public bool is_video { get { return kind == ImportFileKind.VIDEO; } }
     
-    public ImportRequest(BatchImportJob job, File file, File? associated, BatchImportJob? associated_job,
-        bool copy_to_library) {
+    public ImportRequest(BatchImportJob job, File file, bool copy_to_library) {
         this.job = job;
         this.file = file;
-        this.associated = associated;
-        this.associated_job = associated_job;
         this.copy_to_library = copy_to_library;
-        is_video = VideoReader.is_supported_video_file(file);
+        PhotoFileFormat format;
+        kind = ImportFileKind.of(file, out format);
+        this.format = format;
+    }
+    
+    // A RAW file with the JPEG its camera made
+    public ImportRequest.paired(ImportRequest raw, ImportRequest jpeg) {
+        job = raw.job;
+        file = raw.file;
+        copy_to_library = raw.copy_to_library;
+        kind = raw.kind;
+        format = raw.format;
+        associated = jpeg.file;
+        associated_job = jpeg.job;
     }
     
     // The job downloads the file and its associated file (a camera): prepare() does it
@@ -63,12 +104,13 @@ public class ImportRequest : Object {
 
 // What the workers of an import know of a file from its bytes (ImportAnalysisKind, in ImportDecision.vala). Each
 // kind has the fields that are set for it: `result` for the two kinds that are refused, `refused_file` for
-// REFUSED, `photo` for PHOTO. Nothing changes it after analyze().
+// REFUSED, `photo` for PHOTO, `video` for VIDEO. Nothing changes it after analyze().
 public class ImportAnalysis {
     public ImportAnalysisKind kind;
     public ImportResult result = ImportResult.SUCCESS;
     public File? refused_file = null;
     public PhotoAnalysis? photo = null;
+    public VideoAnalysis? video = null;
     
     private ImportAnalysis(ImportAnalysisKind kind) {
         this.kind = kind;
@@ -94,13 +136,39 @@ public class ImportAnalysis {
         this.photo = photo;
     }
     
-    public ImportAnalysis.of_video() {
+    public ImportAnalysis.of_video(VideoAnalysis video) {
         this(ImportAnalysisKind.VIDEO);
+        this.video = video;
     }
     
     // The file is to be imported
     public bool is_kept() {
         return kind == ImportAnalysisKind.PHOTO || kind == ImportAnalysisKind.VIDEO;
+    }
+}
+
+// What is known of a video before it is written: its metadata, read once from the file, which picks the folder of
+// its copy and fills its row. GStreamer reads the rest (the preview frame, the duration) from a file, so that is
+// read from the written copy (VideoReader.prepare_for_import()), and so is the metadata of a download, whose
+// file is not on the disk before it is written (`read` is false).
+public class VideoAnalysis {
+    public bool read = false;
+    public VideoMetadata? metadata = null;
+    public Error? error = null;
+    
+    public static VideoAnalysis of(ImportRequest request) {
+        VideoAnalysis analysis = new VideoAnalysis();
+        if (request.job.downloads())
+            return analysis;
+        
+        analysis.read = true;
+        try {
+            analysis.metadata = new VideoReader(request.file).read_metadata();
+        } catch (Error err) {
+            analysis.error = err;
+        }
+        
+        return analysis;
     }
 }
 
@@ -168,18 +236,22 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         return !index.in_library(facts.hashes.xxh3);
     }
     
+    // The analyzer of the file's kind: a photo's from its bytes (PhotoAnalyzer, which takes the format that the
+    // bytes have), a video's (VideoAnalysis), or none for a file refused by its name
     public override ImportAnalysis analyze(ImportRequest request, FileFacts facts) throws Error {
         File file = request.file;
         
-        PhotoFileFormat format = PhotoFileFormat.get_by_file_extension(file);
-        if (!request.is_video) {
-            if (!Photo.is_file_image(file))
+        switch (request.kind) {
+            case ImportFileKind.NOT_AN_IMAGE:
                 return new ImportAnalysis.refused_by_name(ImportResult.NOT_AN_IMAGE);
-            if (!PhotoFileFormat.is_file_supported(file) || format == PhotoFileFormat.UNKNOWN) {
+            
+            case ImportFileKind.UNSUPPORTED:
                 warning("Skipping %s: unrecognized file extension", file.get_path());
                 
                 return new ImportAnalysis.refused_by_name(ImportResult.UNSUPPORTED_FORMAT);
-            }
+            
+            default:
+                break;
         }
         
 #if BENCHMARK
@@ -194,13 +266,12 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         if (index.is_duplicate(facts.hashes.xxh3, facts.sequence, file))
             return new ImportAnalysis.skipped();
         
-        // a video is made ready when it is written; a photo is analyzed from its bytes
         if (request.is_video)
-            return new ImportAnalysis.of_video();
+            return new ImportAnalysis.of_video(VideoAnalysis.of(request));
         
         // the JPEG that the camera made with a RAW file, read with it; if it could not be read it is copied from
         // the disk, and associated, as it always was
-        FileFacts? camera_jpeg = (format == PhotoFileFormat.RAW) ? facts.associated : null;
+        FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? facts.associated : null;
         
         PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id, camera_jpeg,
             default_raw_developer != RawDeveloper.SHOTWELL);
@@ -220,7 +291,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         ImportWritten written = new ImportWritten(new ImportMadeFiles(journal.add, LibraryMonitor.unblacklist_file));
         try {
             if (request.is_video)
-                write_video(request, facts, written);
+                write_video(request, facts, analysis.video, written);
             else
                 write_photo(request, facts, analysis.photo, written);
         } catch (Error err) {
@@ -334,22 +405,18 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         }
     }
     
-    private void write_video(ImportRequest request, FileFacts facts, ImportWritten written) throws Error {
+    private void write_video(ImportRequest request, FileFacts facts, VideoAnalysis video, ImportWritten written)
+        throws Error {
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
-        // it; GStreamer then reads what it needs of the copy (the preview frame, the duration) and the metadata
-        // again
-        VideoMetadata? metadata = null;
-        if (!request.job.downloads() && request.copies_file()) {
-            try {
-                metadata = new VideoReader(request.file).read_metadata();
-            } catch (Error err) {
-                // the folder is chosen by the modification time of the file, as duplicate() does
-            }
-        }
-        File final_file = write_file(request, facts, metadata, written);
+        // it (without metadata, by the modification time of the file); GStreamer then reads what it needs of the
+        // copy (the preview frame, the duration)
+        File final_file = write_file(request, facts, video.metadata, written);
         
         written.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());
+        written.video.metadata_read = video.read;
+        written.video.metadata = video.metadata;
+        written.video.metadata_error = video.error;
         // a video that cannot be made ready is refused, and what was written for it is undone with the others
         ImportResult ready = VideoReader.prepare_for_import(written.video);
         if (ready != ImportResult.SUCCESS) {

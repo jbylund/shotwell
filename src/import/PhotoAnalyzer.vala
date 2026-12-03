@@ -250,13 +250,22 @@ public class PhotoAnalyzer {
         if (camera_jpeg != null && format == PhotoFileFormat.RAW)
             add_camera_jpeg(analysis, camera_jpeg, shows_camera_jpeg);
         
+        // the thumbnails by the format that the bytes have, which is the row's (a file whose name says another
+        // format is imported as what it is)
         if (analysis.thumbnails.encoded == null && analysis.thumbnails.pixbufs == null) {
-            if (format == PhotoFileFormat.JFIF)
-                make_jpeg_thumbnails(analysis, facts, detected);
-            else if (format == PhotoFileFormat.RAW)
-                make_raw_thumbnails(analysis, facts);
-            else
-                make_thumbnails(analysis, new DecodedPictureReader(facts.path, format, detected.decoded), format);
+            switch (format) {
+                case PhotoFileFormat.JFIF:
+                    make_jpeg_thumbnails(analysis, facts, detected);
+                    break;
+                
+                case PhotoFileFormat.RAW:
+                    make_raw_thumbnails(analysis, facts);
+                    break;
+                
+                default:
+                    make_thumbnails(analysis, new DecodedPictureReader(facts.path, format, detected.decoded), format);
+                    break;
+            }
         }
         
         return analysis;

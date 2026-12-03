@@ -89,13 +89,6 @@ public class VideoReader {
         if (info.get_file_type() != FileType.REGULAR)
             return ImportResult.NOT_A_FILE;
 
-        if (!is_supported_video_file(file)) {
-            message("Not importing %s: file is marked as a video file but doesn't have a" +
-                "supported extension", file.get_path());
-
-            return ImportResult.UNSUPPORTED_FORMAT;
-        }
-
         var timestamp = coarsify_date_time(info.get_modification_date_time());
 
         // make sure params has a valid hash
@@ -123,7 +116,13 @@ public class VideoReader {
         }
 
         try {
-            VideoMetadata metadata = reader.read_metadata();
+            VideoMetadata metadata;
+            if (!params.metadata_read)
+                metadata = reader.read_metadata();
+            else if (params.metadata == null)
+                throw params.metadata_error;
+            else
+                metadata = params.metadata;
             MetadataDateTime? creation_date_time = metadata.get_creation_date_time();
 
             if (creation_date_time != null && creation_date_time.get_timestamp() != null)

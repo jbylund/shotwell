@@ -34,7 +34,7 @@ public enum ImportLibraryState {
 }
 
 // What decide() asks the library. The photos and the videos are opaque to it: it gives them back in the decision.
-public interface ImportLibraryView : Object {
+public interface ImportLibraryView<S> : Object {
     // The photo, or the video, that has `file`, and how; null if there is none
     public abstract Object? photo_of_file(File file, out ImportLibraryState state);
     public abstract Object? video_of_file(File file, out ImportLibraryState state);
@@ -42,8 +42,9 @@ public interface ImportLibraryView : Object {
     // Whether the library has a video, or a photo, with this file or these contents, and the id of the first
     public abstract bool is_duplicate_video(File file, ContentHashes hashes);
     public abstract int64 duplicate_video_id(File file, ContentHashes hashes);
-    public abstract bool is_duplicate_photo(File file, ContentHashes hashes);
-    public abstract int64 duplicate_photo_id(File file, ContentHashes hashes);
+    // by the source of the file (ImportCase.source), which knows its format
+    public abstract bool is_duplicate_photo(S source, ContentHashes hashes);
+    public abstract int64 duplicate_photo_id(S source, ContentHashes hashes);
 
     // An offline video, a photo in the trash, or an offline photo, by its master file or by its contents
     public abstract Object? offline_video_of_file(File file);
@@ -58,9 +59,10 @@ public interface ImportLibraryView : Object {
 }
 
 // What decide() knows about one outcome of the pipeline
-public class ImportCase {
-    // the file, and its place in the order of the files
+public class ImportCase<S> {
+    // the file, its source (what the source of the import knows about it), and its place in the order of the files
     public File? file = null;
+    public S source;
     public int64 sequence = -1;
     // how the report names the file otherwise: the source of its job, and its path (or the job's destination)
     public string source_identifier = "";
@@ -165,7 +167,7 @@ public class ImportDecision {
     //   5. a file refused for what is in it (or a video that could not be made ready), or one that the workers
     //      took for a duplicate that the library no longer has
     //   6. the file is imported
-    public static ImportDecision decide(ImportCase file, ImportLibraryView library, ImportResult abort_result,
+    public static ImportDecision decide<S>(ImportCase<S> file, ImportLibraryView<S> library, ImportResult abort_result,
         bool untrash_duplicates, bool mark_duplicates_online) {
         if (abort_result != ImportResult.SUCCESS && file.error == null)
             return failed(abort_result, ImportReportNaming.BY_SOURCE);
@@ -213,8 +215,8 @@ public class ImportDecision {
     }
 
     // Step 3: null if the library has nothing to say about the file
-    private static ImportDecision? ask_library(ImportCase file, ImportLibraryView library, bool untrash_duplicates,
-        bool mark_duplicates_online) {
+    private static ImportDecision? ask_library<S>(ImportCase<S> file, ImportLibraryView<S> library,
+        bool untrash_duplicates, bool mark_duplicates_online) {
         File path = file.file;
         ContentHashes hashes = file.hashes;
 
@@ -253,7 +255,7 @@ public class ImportDecision {
             return duplicate;
         }
 
-        if (!library.is_duplicate_photo(path, hashes))
+        if (!library.is_duplicate_photo(file.source, hashes))
             return null;
 
         // a photo with these contents: brought back if it is in the trash or offline. A photo in the trash whose
@@ -278,7 +280,7 @@ public class ImportDecision {
             return revive(revived, false, revival);
 
         ImportDecision duplicate = exists();
-        duplicate.duplicate_photo_id = library.duplicate_photo_id(path, hashes);
+        duplicate.duplicate_photo_id = library.duplicate_photo_id(file.source, hashes);
 
         return duplicate;
     }
