@@ -61,8 +61,10 @@ public class BatchImport : Object {
         new Gee.LinkedList<CompletedImportObject>();
     private Gee.List<CompletedImportObject> ready_sources = new Gee.LinkedList<CompletedImportObject>();
     
-    // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop
+    // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop, and the
+    // journal of the files it writes into the library (for a process that is killed before it registers them)
     private ImportPipeline<ImportAnalysis>? pipeline = null;
+    private ImportJournal? journal = null;
     private Cancellable pipeline_cancellable = new Cancellable();
     private ImportResult abort_result = ImportResult.SUCCESS;
 #if BENCHMARK
@@ -226,6 +228,9 @@ public class BatchImport : Object {
         completed = true;
         
         flush_ready_sources();
+        // what the import wrote is registered now, or was deleted
+        if (journal != null)
+            journal.remove();
         
         debug("Import complete after %f", manifest.timer.elapsed());
         
@@ -684,6 +689,11 @@ public class BatchImport : Object {
         }
         
         file_imports_to_perform = items.size;
+        
+        journal = new ImportJournal(import_roll.import_id);
+        ImportJournal import_journal = journal;
+        foreach (ImportRequest request in requests)
+            request.made.set_listener((file) => { import_journal.add(file); });
         
         // a failure that stops the import (a full disk) is reported for each of the files that are left,
         // as the stages above do; it is not the user's cancel

@@ -277,8 +277,8 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
             request.written.add(request.file);
         } else if (request.copies_file()) {
-            final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true);
-            request.made.add(final_file);
+            final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true,
+                (named) => { request.made.add(named); });
             request.written.add(final_file);
         }
         
@@ -298,9 +298,10 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                 request.written.add(request.associated);
             } else if (request.copies_file()) {
                 camera_file = (photo.camera_contents != null)
-                    ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true)
-                    : LibraryFiles.duplicate(request.associated, null, true, true);
-                request.made.add(camera_file);
+                    ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true,
+                        (named) => { request.made.add(named); })
+                    : LibraryFiles.duplicate(request.associated, null, true, true,
+                        (named) => { request.made.add(named); });
                 request.written.add(camera_file);
             }
             
@@ -317,8 +318,11 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             photo.raw_development = Photo.prepare_raw_development_for_import(final_file,
                 analysis.final_associated_file != null, default_raw_developer, photo.metadata, facts.contents);
             PreparedRawDevelopment? made_development = photo.raw_development;
-            if (made_development != null)
+            if (made_development != null) {
                 request.made.add_undo(() => { made_development.delete_if_unused(); });
+                if (made_development.row != null)
+                    request.made.note(File.new_for_path(made_development.row.filepath));
+            }
             
             // a pair whose photo shows a development of the RAW file has the thumbnails of that image
             PreparedRawDevelopment? development = photo.raw_development;
@@ -343,8 +347,8 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             } catch (Error err) {
                 // the folder is chosen by the modification time of the file, as duplicate() does
             }
-            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true);
-            request.made.add(final_file);
+            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true,
+                (named) => { request.made.add(named); });
             request.written.add(final_file);
         }
         

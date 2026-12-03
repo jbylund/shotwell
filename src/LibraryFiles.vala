@@ -6,6 +6,9 @@ namespace LibraryFiles {
 
 static bool use_fallback_copy_func = false;
 
+// Told of the name of a copy as soon as it is claimed, before the copy is written (the import's record and journal)
+public delegate void NamedFunc(File file);
+
 public void select_copy_function() {
     var import_dir = AppDirs.get_import_dir();
 
@@ -72,7 +75,7 @@ public string convert_basename(string basename) {
 //
 // This function is thread-safe.
 private File duplicate(File src, FileProgressCallback? progress_callback, bool blacklist,
-    bool keep_blacklisted = false) throws Error {
+    bool keep_blacklisted = false, NamedFunc? named = null) throws Error {
     DateTime? timestamp = null;
     try {
         timestamp = query_file_modified(src);
@@ -103,6 +106,8 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     if (dest == null)
         throw new FileError.FAILED("Unable to generate unique pathname for destination");
     
+    if (named != null)
+        named(dest);
     if (blacklist)
         LibraryMonitor.blacklist_file(dest, "LibraryFiles.duplicate");
     
@@ -170,7 +175,8 @@ public void write_claimed(File dest, Bytes contents, File? attributes_of) throws
 // in the collections of the library.
 //
 // This function is thread-safe.
-public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool blacklist) throws Error {
+public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool blacklist,
+    NamedFunc? named = null) throws Error {
     DateTime? timestamp = null;
     try {
         timestamp = query_file_modified(src);
@@ -183,6 +189,8 @@ public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool 
     if (dest == null)
         throw new FileError.FAILED("Unable to generate unique pathname for destination");
     
+    if (named != null)
+        named(dest);
     if (blacklist)
         LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_bytes");
     

@@ -97,6 +97,7 @@ executable(
         'import/LibraryImportStages.vala',
         'import/ImportDecision.vala',
         'import/ImportMadeFiles.vala',
+        'import/ImportJournal.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',

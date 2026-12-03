@@ -28,6 +28,8 @@ public class ImportMadeFiles {
     private Gee.ArrayList<Step> steps = new Gee.ArrayList<Step>();
     // gives up the claim of a name (takes it off the LibraryMonitor's blacklist)
     private FileFunc release_claim;
+    // told of every file that the record is given, on the thread that gives it (the import's journal)
+    private FileFunc? listener = null;
 
     // The classes that a thread is the first to use (see TypeRegistration)
     public static void register_types() {
@@ -38,14 +40,30 @@ public class ImportMadeFiles {
         this.release_claim = (owned) release_claim;
     }
 
-    // A file that the import wrote
+    // Before the record is given anything
+    public void set_listener(owned FileFunc listener) {
+        this.listener = (owned) listener;
+    }
+
+    // A file that the import wrote, or a name it claimed to write it under
     public void add(File file) {
         steps.add(new Step(file, false, null));
+        if (listener != null)
+            listener(file);
     }
 
     // A name that the import claimed (made the file empty, and blacklisted it until it is written)
     public void add_claimed(File file) {
         steps.add(new Step(file, true, null));
+        if (listener != null)
+            listener(file);
+    }
+
+    // A file that the import made that the record does not delete itself (a development, which its undo step
+    // deletes if no photo uses it): only the listener is told
+    public void note(File file) {
+        if (listener != null)
+            listener(file);
     }
 
     // Something else that the import made, and how to take it back
