@@ -117,9 +117,6 @@ public class ImportDecision {
     // a warning to log with the report
     public string? warning = null;
 
-    // FAILED (when the import was stopped), EXISTS and REVIVED: what the workers wrote for the file is deleted
-    public bool discard_written = false;
-
     // EXISTS: what the file duplicates: a photo or a video that has the file (its master is named), a file of this
     // import, or the id of a photo or a video
     public Object? duplicate_source = null;
@@ -147,15 +144,11 @@ public class ImportDecision {
     }
 
     private static ImportDecision exists() {
-        ImportDecision decision = new ImportDecision(ImportDecisionKind.EXISTS);
-        decision.discard_written = true;
-
-        return decision;
+        return new ImportDecision(ImportDecisionKind.EXISTS);
     }
 
     private static ImportDecision revive(Object source, bool is_video, ImportRevival revival) {
         ImportDecision decision = new ImportDecision(ImportDecisionKind.REVIVED);
-        decision.discard_written = true;
         decision.revived = source;
         decision.revived_is_video = is_video;
         decision.revival = revival;
@@ -174,12 +167,8 @@ public class ImportDecision {
     //   6. the file is imported
     public static ImportDecision decide(ImportCase file, ImportLibraryView library, ImportResult abort_result,
         bool untrash_duplicates, bool mark_duplicates_online) {
-        if (abort_result != ImportResult.SUCCESS && file.error == null) {
-            ImportDecision stopped = failed(abort_result, ImportReportNaming.BY_SOURCE);
-            stopped.discard_written = true;
-
-            return stopped;
-        }
+        if (abort_result != ImportResult.SUCCESS && file.error == null)
+            return failed(abort_result, ImportReportNaming.BY_SOURCE);
 
         if (file.error != null && file.hashes == null) {
             bool cancelled = file.error.matches(IOError.quark(), IOError.CANCELLED);

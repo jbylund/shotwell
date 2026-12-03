@@ -423,7 +423,7 @@ public class BatchImport : Object {
     }
     
     // Does what ImportDecision.decide() said about the file of an outcome. Every file that is not imported is
-    // reported here; one that is imported goes on to its thumbnails.
+    // reported here, after what the import made for it is undone; one that is imported goes on to its thumbnails.
     private void apply(ImportDecision decision, ImportOutcome<ImportAnalysis> outcome) {
         ImportRequest request = (ImportRequest) outcome.item.source_data;
         ImportAnalysis? analysis = outcome.analysis;
@@ -433,14 +433,13 @@ public class BatchImport : Object {
         if (decision.warning != null)
             warning("%s", decision.warning);
         
+        if (decision.kind != ImportDecisionKind.IMPORT)
+            request.made.undo();
+        
         switch (decision.kind) {
             case ImportDecisionKind.FAILED:
-                // the files that the import was stopped before (discard_written) are discarded first, as they were
-                if (decision.discard_written && analysis != null)
-                    discard_written(request, analysis);
                 report_outcome_failure(request, failure_of(decision, outcome));
-                
-                return;
+                break;
             
             case ImportDecisionKind.EXISTS:
                 if (decision.mark_online != null)
@@ -458,13 +457,8 @@ public class BatchImport : Object {
             case ImportDecisionKind.IMPORT:
                 report_progress(0);
                 import_ready(request, analysis);
-                
-                return;
+                break;
         }
-        
-        // the library has the file or its contents: what the workers wrote for it is not wanted
-        if (analysis != null)
-            discard_written(request, analysis);
     }
     
     // The report of a file that is not imported, as decide() says it is named
@@ -636,13 +630,8 @@ public class BatchImport : Object {
                 result_of(request.job, analysis.final_file, result), request.is_video ? null : photo_analysis.get_preview());
             completed.encoded = request.is_video ? null : photo_analysis.thumbnails;
             completed.regenerate_thumbnails = regenerate_thumbnails;
-            // what was copied (or downloaded) into the library for this photo, to be deleted if it is not imported
-            // after all
-            if (request.copy_to_library || request.in_memory) {
-                completed.copies.add(analysis.final_file);
-                if (analysis.final_associated_file != null)
-                    completed.copies.add(analysis.final_associated_file);
-            }
+            // what was made in the library for this photo, undone if it is not imported after all
+            completed.made = request.made;
             ready_thumbnails.add(completed);
         }
     }
@@ -651,7 +640,7 @@ public class BatchImport : Object {
     private void not_imported(ImportRequest request, ImportAnalysis analysis, ImportResult result) {
         debug("on_import_file_completed: %s", result.to_string());
         
-        discard_written(request, analysis);
+        request.made.undo();
         file_failed(result_of(request.job, analysis.final_file, result));
     }
     
@@ -708,8 +697,6 @@ public class BatchImport : Object {
         // at the priority of the completions of the thumbnail writer, so that neither starves the other
         pipeline.deliver((outcome) => {
             process_outcome(outcome);
-            // a download that was not written: its claimed files are not wanted
-            ((ImportRequest) outcome.item.source_data).discard_unwritten();
             flush_import_jobs();
         }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000);
     }
@@ -728,34 +715,6 @@ public class BatchImport : Object {
         if (result.result.is_nonuser_abort() && abort_result == ImportResult.SUCCESS) {
             abort_result = result.result;
             pipeline_cancellable.cancel();
-        }
-    }
-    
-    // What was written for a file that is not imported after all
-    private void discard_written(ImportRequest request, ImportAnalysis analysis) {
-        if (analysis.photo != null && analysis.photo.raw_development != null)
-            analysis.photo.raw_development.delete_if_unused();
-        
-        if (analysis.final_associated_file != null && request.is_copied()) {
-            try {
-                analysis.final_associated_file.delete(null);
-            } catch (Error err) {
-                // the import page of a camera deletes the download of a file that failed, and may have been first
-                if (!(err is IOError.NOT_FOUND))
-                    warning("Unable to delete copy of file that is not imported %s: %s",
-                        analysis.final_associated_file.get_path(), err.message);
-            }
-        }
-        
-        if (analysis.final_file != null && request.is_copied()) {
-            try {
-                analysis.final_file.delete(null);
-            } catch (Error err) {
-                // the import page of a camera deletes the download of a file that failed, and may have been first
-                if (!(err is IOError.NOT_FOUND))
-                    warning("Unable to delete copy of file that is not imported %s: %s",
-                        analysis.final_file.get_path(), err.message);
-            }
         }
     }
     
@@ -792,7 +751,7 @@ public class BatchImport : Object {
                 LibraryPhoto.import_failed(completed.source as LibraryPhoto);
             else if (completed.source is Video)
                 Video.import_failed(completed.source as Video);
-            completed.delete_copies();
+            completed.undo();
 
             file_failed(completed.batch_result);
         } else {
@@ -822,7 +781,7 @@ public class BatchImport : Object {
             LibraryPhoto.import_failed(completed.source as LibraryPhoto);
         else if (completed.source is Video)
             Video.import_failed(completed.source as Video);
-        completed.delete_copies();
+        completed.undo();
         
         // the photo was not imported: it is not a success
         completed.batch_result.result = ImportResult.USER_ABORT;

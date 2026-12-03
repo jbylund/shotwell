@@ -335,6 +335,7 @@ internal class LazyCopyJob : BatchImportJob {
             throw new FileError.FAILED("Unable to generate a file name");
 
         LibraryMonitor.blacklist_file(dest, "LazyCopyJob.download");
+        request.made.add_claimed(dest);
         File? assoc_dest = null;
         try {
             request.contents = read_contents(source, cancellable);
@@ -344,22 +345,13 @@ internal class LazyCopyJob : BatchImportJob {
                     associated.get_basename());
                 assoc_dest = File.new_for_path(associated_row.filepath);
                 LibraryMonitor.blacklist_file(assoc_dest, "LazyCopyJob.download");
+                request.made.add_claimed(assoc_dest);
                 request.associated_contents = read_contents(associated.source, cancellable);
                 request.associated_attributes_of = associated.source;
             }
         } catch (Error err) {
             request.contents = null;
             request.associated_contents = null;
-            foreach (File? claimed in new File?[] { dest, assoc_dest }) {
-                if (claimed != null) {
-                    try {
-                        claimed.delete(null);
-                    } catch (Error delete_err) {
-                        warning("benchmark: unable to delete %s: %s", claimed.get_path(), delete_err.message);
-                    }
-                    LibraryMonitor.unblacklist_file(claimed);
-                }
-            }
 
             throw err;
         }

@@ -184,6 +184,12 @@ import_decision_test = executable('import-decision-test',
 
 test('import-decision', import_decision_test)
 
+import_made_files_test = executable('import-made-files-test',
+  ['testImportMadeFiles.vala', 'ImportMadeFiles.vala'],
+  dependencies: [gee, gio])
+
+test('import-made-files', import_made_files_test)
+
 import_index_test = executable('import-index-test',
   ['testImportIndex.vala', 'ImportIndex.vala'],
   dependencies: [gee, gio, threads_lib_dep])

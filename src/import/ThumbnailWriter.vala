@@ -13,22 +13,14 @@ private class CompletedImportObject {
     // The thumbnails are not made from the image the photo shows; regenerate them once written
     public bool regenerate_thumbnails = false;
     
-    // The files that were copied into the library for the photo
-    public Gee.ArrayList<File> copies = new Gee.ArrayList<File>();
+    // What the import made in the library for the photo
+    public ImportMadeFiles? made = null;
     
-    // Deletes them, and the thumbnails that may have been written: the photo is not imported, and nothing else
-    // refers to them
-    public void delete_copies() {
+    // The photo is not imported: deletes the thumbnails that may have been written, and undoes what was made
+    public void undo() {
         ThumbnailCache.remove(source);
-        foreach (File copy in copies) {
-            try {
-                copy.delete(null);
-            } catch (Error err) {
-                warning("Unable to delete the copy of a file that was not imported %s: %s", copy.get_path(),
-                    err.message);
-            }
-        }
-        copies.clear();
+        if (made != null)
+            made.undo();
     }
     
     // The thumbnails as JPEG files, to be written as they are; then `thumbnails` is null

@@ -45,11 +45,13 @@ public void register_types_used_by_threads() {
         typeof(VideoReader),
         typeof(QuickTimeMetadataLoader),
         typeof(VideoImportParams),
-        typeof(AVIMetadataLoader)
+        typeof(AVIMetadataLoader),
+        typeof(ImportMadeFiles)
     };
     
     QuickTimeMetadataLoader.register_types();
     AVIMetadataLoader.register_types();
+    ImportMadeFiles.register_types();
     
     foreach (Type type in types)
         assert(type != Type.INVALID);

@@ -24,8 +24,9 @@ public class ImportRequest : Object {
     public Bytes? associated_contents = null;
     public File? attributes_of = null;
     public File? associated_attributes_of = null;
-    // the stages have written the bytes of a download into its files
-    public bool written = false;
+    
+    // what the import made in the library for the file, undone if it is not imported
+    public ImportMadeFiles made = new ImportMadeFiles((file) => { LibraryMonitor.unblacklist_file(file); });
     
     public ImportRequest(BatchImportJob job, File? file, File? associated, BatchImportJob? associated_job,
         bool copy_to_library) {
@@ -98,36 +99,15 @@ public class ImportRequest : Object {
             throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
     }
     
-    // For a download whose bytes were not written (the file failed, was a duplicate, or the import was
-    // cancelled): deletes the files it claimed and takes them off the blacklist
-    public void discard_unwritten() {
-        if (!in_memory || written)
-            return;
-        
-        foreach (File? claimed in new File?[] { file, associated }) {
-            if (claimed == null)
-                continue;
-            
-            try {
-                claimed.delete(null);
-            } catch (Error err) {
-                if (!(err is IOError.NOT_FOUND))
-                    warning("Unable to delete %s, which was not written: %s", claimed.get_path(), err.message);
-            }
-            LibraryMonitor.unblacklist_file(claimed);
-        }
-    }
-    
     // The path of the file, also while the job has not made it: where the job says it is
     public string get_path() {
         return (file != null) ? file.get_path()
             : File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path();
     }
     
-    // The import made the file in the library (a copy, or the bytes of a download), and deletes it if the file
-    // is not imported after all. Never copy a file that is in the library directory already.
-    public bool is_copied() {
-        return in_memory || (copy_to_library && !file.has_prefix(AppDirs.get_import_dir()));
+    // The file is copied into the library when it is written: never a file that is in the library directory already
+    public bool copies_file() {
+        return copy_to_library && !file.has_prefix(AppDirs.get_import_dir());
     }
 }
 
@@ -279,12 +259,15 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         
         PhotoAnalysis photo = analysis.photo;
         // the copy is made from the bytes that were read, not by reading the file again; the bytes of a download
-        // go into the file that the job claimed for them
+        // go into the file that the job claimed for them (which is in the record already). What is written goes
+        // into the record of the request.
         File final_file = request.file;
-        if (request.in_memory)
+        if (request.in_memory) {
             LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
-        else if (request.is_copied())
+        } else if (request.copies_file()) {
             final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true);
+            request.made.add(final_file);
+        }
         
         analysis.final_file = final_file;
         photo.row.master.filepath = final_file.get_path();
@@ -299,10 +282,11 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                     throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
                 LibraryFiles.write_claimed(request.associated, facts.associated.contents,
                     request.associated_attributes_of);
-            } else if (request.is_copied()) {
+            } else if (request.copies_file()) {
                 camera_file = (photo.camera_contents != null)
                     ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true)
                     : LibraryFiles.duplicate(request.associated, null, true);
+                request.made.add(camera_file);
             }
             
             analysis.final_associated_file = camera_file;
@@ -311,13 +295,15 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                 photo.camera_backing.timestamp = query_file_modified(camera_file);
             }
         }
-        request.written = true;
         
         // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
         // thread (the default developer decides what is made)
         if (photo.row.master.file_format == PhotoFileFormat.RAW) {
             photo.raw_development = Photo.prepare_raw_development_for_import(final_file,
                 analysis.final_associated_file != null, default_raw_developer, photo.metadata, facts.contents);
+            PreparedRawDevelopment? made_development = photo.raw_development;
+            if (made_development != null)
+                request.made.add_undo(() => { made_development.delete_if_unused(); });
             
             // a pair whose photo shows a development of the RAW file has the thumbnails of that image
             PreparedRawDevelopment? development = photo.raw_development;
@@ -334,8 +320,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         File final_file = request.file;
         if (request.in_memory) {
             LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
-            request.written = true;
-        } else if (request.is_copied()) {
+        } else if (request.copies_file()) {
             VideoMetadata? metadata = null;
             try {
                 metadata = new VideoReader(request.file).read_metadata();
@@ -343,24 +328,15 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                 // the folder is chosen by the modification time of the file, as duplicate() does
             }
             final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true);
+            request.made.add(final_file);
         }
         
         analysis.final_file = final_file;
         analysis.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());
+        // a video that cannot be made ready is refused, and what was written for it is undone with the others
         ImportResult ready = VideoReader.prepare_for_import(analysis.video);
-        if (ready == ImportResult.SUCCESS)
-            return;
-        
-        analysis.refuse_written(ready);
-        if (final_file != request.file) {
-            debug("Deleting failed imported copy %s", final_file.get_path());
-            try {
-                final_file.delete(null);
-            } catch (Error err) {
-                // don't let this file error cause a failure
-                warning("Unable to delete copy of imported file %s: %s", final_file.get_path(), err.message);
-            }
-        }
+        if (ready != ImportResult.SUCCESS)
+            analysis.refuse_written(ready);
     }
 }

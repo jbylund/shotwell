@@ -121,14 +121,11 @@ string describe(ImportDecision decision, FakeLibrary library) {
         case ImportDecisionKind.FAILED:
             string[] naming = { "BY_SOURCE", "FROM_ERROR", "BY_REFUSED_FILE" };
             text = "FAILED %s %s".printf(name_of(decision.result), naming[decision.naming]);
-            if (decision.discard_written)
-                text += " discard";
             if (decision.warning != null)
                 text += " warning";
             break;
 
         case ImportDecisionKind.EXISTS:
-            assert(decision.discard_written);
             if (decision.duplicate_source != null)
                 text = "EXISTS source=" + ((Source) decision.duplicate_source).name;
             else if (decision.duplicate_file != null)
@@ -142,7 +139,6 @@ string describe(ImportDecision decision, FakeLibrary library) {
             break;
 
         case ImportDecisionKind.REVIVED:
-            assert(decision.discard_written);
             string[] revival = { "AS_IT_IS", "MARK_ONLINE", "UNTRASH" };
             text = "REVIVED %s %s %s".printf(((Source) decision.revived).name,
                 decision.revived_is_video ? "video" : "photo", revival[decision.revival]);
@@ -195,7 +191,7 @@ void the_library_decides_in_its_order() {
     row("a video", "IMPORT +noted", (f, l, o) => { f.is_video = true; f.kind = ImportAnalysisKind.VIDEO; });
 
     // 1. the import was stopped
-    row("stopped: a file without an error", "FAILED DISK_FULL BY_SOURCE discard", (f, l, o) => {
+    row("stopped: a file without an error", "FAILED DISK_FULL BY_SOURCE", (f, l, o) => {
         o.abort_result = ImportResult.DISK_FULL;
         l.photo = p;
     });
