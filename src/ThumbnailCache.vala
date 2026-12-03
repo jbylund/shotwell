@@ -228,32 +228,13 @@ public class ThumbnailCache : Object {
         large._import_from_source(source, force);
     }
     
-    public static void import_thumbnails(ThumbnailSource source, Thumbnails thumbnails,
-        bool force = false) throws Error {
-        big._import_thumbnail(source, thumbnails.get(Size.BIG), force);
-        medium._import_thumbnail(source, thumbnails.get(Size.MEDIUM), force);
-        large._import_thumbnail(source, thumbnails.get(Size.LARGE), force);
-    }
-    
-    // The same for thumbnails that are JPEGs already (what ThumbnailMaker makes): the files are written as they
-    // are, in the order LARGE, BIG, MEDIUM of ALL_SIZES. The source must keep its thumbnails as JPEG files.
-    public static void import_encoded(ThumbnailSource source, EncodedThumbnail[] thumbnails,
-        bool force = false) throws Error {
-        assert(thumbnails.length == ALL_SIZES.length);
-        if (source.get_preferred_thumbnail_format() != PhotoFileFormat.JFIF)
-            throw new IOError.NOT_SUPPORTED("the thumbnails of %s are not JPEG files", source.to_string());
-        
-        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++)
-            get_cache_for(ALL_SIZES[ctr])._import_encoded(source, thumbnails[ctr], force);
-    }
-    
     // Told of the file of a thumbnail before it is written (the import's record and journal)
     public delegate void NamedFunc(File file);
     
     // The thumbnails of a photo or a video whose row is still to be made, but whose id is known: `thumbnail_name` is
     // what its get_representative_id() will give (Photo.thumbnail_name_for(), Video.thumbnail_name_for()). They are
-    // written where the cache keeps them, in the order of ALL_SIZES: JPEG files as they are (as import_encoded()
-    // writes them), or pixbufs in `format` (as import_thumbnails() writes them). `named` is told of each file
+    // written where the cache keeps them, in the order of ALL_SIZES: JPEG files as they are, or pixbufs in `format`.
+    // `named` is told of each file
     // before it is written, and a JPEG is written into the file itself, with no file of another name on the way, so
     // that what a killed process leaves is the file `named` was told of. Any thread.
     public static File[] write_encoded_for(string thumbnail_name, EncodedThumbnail[] thumbnails, NamedFunc named)
@@ -577,43 +558,6 @@ public class ThumbnailCache : Object {
         
         // See note in _import_with_pixbuf for reason why this is not maintained in in-memory
         // cache
-    }
-    
-    private void _import_thumbnail(ThumbnailSource source, Gdk.Pixbuf? scaled, bool force = false) 
-        throws Error {
-        assert(scaled != null);
-        assert(Dimensions.for_pixbuf(scaled).approx_scaled(size.get_scale()));
-        
-        // if not forcing the cache operation, check if file exists and is represented in the
-        // database before continuing
-        if (!force) {
-            if (_exists(source))
-                return;
-        } else {
-            // wipe previous from system and continue
-            _remove(source);
-        }
-        
-        save_thumbnail(get_source_cached_file(source), scaled, source);
-        
-        // do NOT store in the in-memory cache ... if a lot of photos are being imported at
-        // once, this will blow cache locality, especially when the user is viewing one portion
-        // of the collection while new photos are added far off the viewport
-    }
-    
-    private void _import_encoded(ThumbnailSource source, EncodedThumbnail thumbnail, bool force) throws Error {
-        assert(Dimensions(thumbnail.width, thumbnail.height).approx_scaled(size.get_scale()));
-        
-        if (!force) {
-            if (_exists(source))
-                return;
-        } else {
-            _remove(source);
-        }
-        
-        FileOutputStream os = get_source_cached_file(source).replace(null, false, FileCreateFlags.NONE);
-        os.write_all(thumbnail.jpeg.get_data(), null);
-        os.close();
     }
     
     private void _duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {

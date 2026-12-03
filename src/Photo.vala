@@ -847,29 +847,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         return row.developer;
     }
 
-    // Removes what an import made for the photo when it is not imported after all: the files of its
-    // developments (they are not the user's files, so they are deleted and not trashed) and their rows.
-    public void discard_developments_of_failed_import() {
-        lock (developments) {
-            foreach (BackingPhotoRow bpr in developments.values) {
-                try {
-                    if (bpr.filepath != null)
-                        File.new_for_path(bpr.filepath).delete();
-                } catch (Error err) {
-                    warning("Unable to delete the development of a photo that was not imported %s: %s",
-                        bpr.filepath, err.message);
-                }
-                
-                try {
-                    BackingPhotoTable.get_instance().remove(bpr.id);
-                } catch (DatabaseError err) {
-                    warning("Unable to remove the development of a photo that was not imported: %s", err.message);
-                }
-            }
-            developments.clear();
-        }
-    }
-    
     // Removes a development from the database, filesystem, etc.
     // Returns true if a development was removed, otherwise false.
     private bool delete_raw_development(RawDeveloper d) {
@@ -5246,16 +5223,6 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         photo = new LibraryPhoto.from_import(row, keywords, hierarchical_keywords);
         
         return ImportResult.SUCCESS;
-    }
-    
-    public static void import_failed(LibraryPhoto photo) {
-        photo.discard_developments_of_failed_import();
-        
-        try {
-            PhotoTable.get_instance().remove(photo.get_photo_id());
-        } catch (DatabaseError err) {
-            AppWindow.database_error(err);
-        }
     }
     
     protected override void notify_master_reimported(PhotoMetadata? metadata) {

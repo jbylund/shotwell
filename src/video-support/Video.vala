@@ -232,14 +232,6 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         return ImportResult.SUCCESS;
     }
 
-    public static void import_failed(Video video) {
-        try {
-            VideoTable.get_instance().remove(video.get_video_id());
-        } catch (DatabaseError err) {
-            AppWindow.database_error(err);
-        }
-    }
-
     public override BackingFileState[] get_backing_files_state() {
         BackingFileState[] backing = new BackingFileState[1];
         lock (backing_row) {

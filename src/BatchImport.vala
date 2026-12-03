@@ -161,16 +161,8 @@ public class BatchImport : Object {
         cancellable.cancel();
     }
     
-    public bool get_untrash_duplicates() {
-        return untrash_duplicates;
-    }
-    
     public void set_untrash_duplicates(bool untrash_duplicates) {
         this.untrash_duplicates = untrash_duplicates;
-    }
-    
-    public bool get_mark_duplicates_online() {
-        return mark_duplicates_online;
     }
     
     public void set_mark_duplicates_online(bool mark_duplicates_online) {

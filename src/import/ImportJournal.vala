@@ -106,8 +106,8 @@ public class ImportJournal {
     }
 
     // `written`, the temporary file that FileUtils.set_data() writes before it renames it to `written` (its name and
-    // six characters), and the files next to it named as its developments are (RawDeveloper.development_basename(),
-    // with or without a suffix that makes them unique) that `known` does not know
+    // six characters), and the files next to it named as its developments are (NAME_EXT_, then a suffix and ".jpg":
+    // RawDeveloper.create_backing_row_for_development()) that `known` does not know
     private static int delete_with_developments(File written, KnownFunc known) {
         int deleted = 0;
         string basename = written.get_basename();
