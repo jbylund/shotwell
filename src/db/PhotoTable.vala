@@ -224,6 +224,10 @@ public class PhotoTable : DatabaseTable {
         return PhotoID(ids.reserve());
     }
     
+    public bool has_row(PhotoID photo_id) {
+        return exists_by_id(photo_id.id);
+    }
+    
     public static PhotoTable get_instance() {
         if (instance == null)
             instance = new PhotoTable();

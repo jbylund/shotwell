@@ -355,18 +355,19 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             if (analysis.video != null) {
                 analysis.video_id = VideoTable.get_instance().reserve_id();
                 written = ThumbnailCache.write_pixbufs_for(Video.thumbnail_name_for(analysis.video_id),
-                    analysis.video.thumbnails, PhotoFileFormat.get_system_default_format());
+                    analysis.video.thumbnails, PhotoFileFormat.get_system_default_format(),
+                    (file) => { request.made.add(file); });
             } else {
                 analysis.photo_id = PhotoTable.get_instance().reserve_id();
                 string name = Photo.thumbnail_name_for(analysis.photo_id);
                 PhotoFileFormat format = analysis.photo.row.master.file_format;
                 written = (analysis.photo.thumbnails != null)
-                    ? ThumbnailCache.write_encoded_for(name, analysis.photo.thumbnails)
+                    ? ThumbnailCache.write_encoded_for(name, analysis.photo.thumbnails,
+                        (file) => { request.made.add(file); })
                     : ThumbnailCache.write_pixbufs_for(name, analysis.photo.pixbuf_thumbnails,
-                        format.can_write_image() ? format : PhotoFileFormat.get_system_default_format());
+                        format.can_write_image() ? format : PhotoFileFormat.get_system_default_format(),
+                        (file) => { request.made.add(file); });
             }
-            foreach (File file in written)
-                request.made.add(file);
         } catch (Error err) {
             warning("Not importing %s: unable to write its thumbnails: %s", request.file.get_path(), err.message);
             analysis.refuse_written(ImportResult.convert_error(err, ImportResult.FILE_ERROR));

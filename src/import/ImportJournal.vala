@@ -70,6 +70,7 @@ public class ImportJournal {
             return;
         }
 
+        File thumbnails = AppDirs.get_cache_subdir("thumbs");
         foreach (File journal in journals) {
             int deleted = 0;
             try {
@@ -82,6 +83,15 @@ public class ImportJournal {
                     File written = File.new_for_path(line);
                     if (known(written))
                         continue;
+
+                    // a thumbnail is written into its own file, and its folder can hold a very large number of
+                    // files: only the file itself, with no look at the folder
+                    if (written.has_prefix(thumbnails)) {
+                        if (try_delete(written))
+                            deleted++;
+
+                        continue;
+                    }
 
                     deleted += delete_with_developments(written, known);
                 }

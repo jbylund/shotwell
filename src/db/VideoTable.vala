@@ -120,6 +120,10 @@ public class VideoTable : DatabaseTable {
         return VideoID(ids.reserve());
     }
     
+    public bool has_row(VideoID video_id) {
+        return exists_by_id(video_id.id);
+    }
+    
     public static VideoTable get_instance() {
         if (instance == null)
             instance = new VideoTable();

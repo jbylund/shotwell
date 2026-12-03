@@ -10,6 +10,28 @@ enum ShotwellCommand {
 private Timer startup_timer = null;
 private bool was_already_running = false;
 
+// A thumbnail in the cache (named after the id of its photo, Photo.thumbnail_name_for(), or of its video,
+// Video.thumbnail_name_for()) whose photo or video has a row: an import writes the thumbnails under the id before
+// the row is made, and what a killed import left is known by this
+bool is_thumbnail_of_a_row(File file) {
+    if (!file.has_prefix(AppDirs.get_cache_subdir("thumbs")))
+        return false;
+    
+    string stem = file.get_basename();
+    int dot = stem.last_index_of_char('.');
+    if (dot > 0)
+        stem = stem.substring(0, dot);
+    
+    string photo_prefix = Photo.TYPENAME;
+    string video_prefix = Video.TYPENAME + "-";
+    if (stem.has_prefix(photo_prefix) && stem.length == photo_prefix.length + 16)
+        return PhotoTable.get_instance().has_row(PhotoID(int64.parse(stem.substring(photo_prefix.length), 16)));
+    if (stem.has_prefix(video_prefix) && stem.length == video_prefix.length + 16)
+        return VideoTable.get_instance().has_row(VideoID(int64.parse(stem.substring(video_prefix.length), 16)));
+    
+    return false;
+}
+
 void library_exec(string[] mounts) {
     was_already_running = Application.get_is_remote();
     
@@ -140,7 +162,8 @@ void library_exec(string[] mounts) {
         LibraryPhotoSourceCollection.State photo_state;
         VideoSourceCollection.State video_state;
         return LibraryPhoto.global.get_state_by_file(file, out photo_state) != null
-            || Video.global.get_state_by_file(file, out video_state) != null;
+            || Video.global.get_state_by_file(file, out video_state) != null
+            || is_thumbnail_of_a_row(file);
     });
     
     if (aggregate_monitor != null)
