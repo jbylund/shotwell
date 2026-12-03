@@ -15,7 +15,7 @@ class Item : Object {
     }
 }
 
-void hands_out_the_items_in_the_order_they_were_put() throws Error {
+void hands_out_the_items_in_the_order_they_were_put() {
     var queue = new BoundedQueue<Item>(10);
     for (int i = 0; i < 5; i++)
         queue.put(new Item(0, i));
@@ -29,18 +29,14 @@ void hands_out_the_items_in_the_order_they_were_put() throws Error {
     assert(queue.size == 0);
 }
 
-void put_blocks_while_the_queue_is_full() throws Error {
+void put_blocks_while_the_queue_is_full() {
     var queue = new BoundedQueue<Item>(2);
     queue.put(new Item(0, 1));
     queue.put(new Item(0, 2));
 
     int64 put_at_us = 0;
     var thread = new Thread<bool>("producer", () => {
-        try {
-            queue.put(new Item(0, 3));
-        } catch (Error err) {
-            return false;
-        }
+        queue.put(new Item(0, 3));
         put_at_us = get_monotonic_time();
 
         return true;
@@ -59,18 +55,14 @@ void put_blocks_while_the_queue_is_full() throws Error {
     assert(queue.size == 2);
 }
 
-void take_blocks_while_the_queue_is_empty() throws Error {
+void take_blocks_while_the_queue_is_empty() {
     var queue = new BoundedQueue<Item>(2);
 
     int64 taken_at_us = 0;
     int taken_value = -1;
     var thread = new Thread<bool>("consumer", () => {
-        try {
-            Item? item = queue.take();
-            taken_value = item.value;
-        } catch (Error err) {
-            return false;
-        }
+        Item? item = queue.take();
+        taken_value = item.value;
         taken_at_us = get_monotonic_time();
 
         return true;
@@ -86,7 +78,7 @@ void take_blocks_while_the_queue_is_empty() throws Error {
     assert(taken_value == 42);
 }
 
-void a_closed_queue_hands_out_what_is_left_then_null() throws Error {
+void a_closed_queue_hands_out_what_is_left_then_null() {
     var queue = new BoundedQueue<Item>(10);
     queue.put(new Item(0, 1));
     queue.put(new Item(0, 2));
@@ -98,16 +90,12 @@ void a_closed_queue_hands_out_what_is_left_then_null() throws Error {
     assert(queue.take() == null);
 }
 
-void close_wakes_a_consumer_that_waits() throws Error {
+void close_wakes_a_consumer_that_waits() {
     var queue = new BoundedQueue<Item>(10);
 
     bool got_null = false;
     var thread = new Thread<bool>("consumer", () => {
-        try {
-            got_null = (queue.take() == null);
-        } catch (Error err) {
-            return false;
-        }
+        got_null = (queue.take() == null);
 
         return true;
     });
@@ -118,82 +106,20 @@ void close_wakes_a_consumer_that_waits() throws Error {
     assert(got_null);
 }
 
-void put_after_close_throws() throws Error {
-    var queue = new BoundedQueue<Item>(10);
-    queue.close();
-
-    try {
+// A put after close() is a mistake of the producer: the process stops
+void put_after_close_stops_the_process() {
+    if (Test.subprocess()) {
+        var queue = new BoundedQueue<Item>(10);
+        queue.close();
         queue.put(new Item(0, 1));
-        assert_not_reached();
-    } catch (IOError err) {
-        assert(err is IOError.CLOSED);
+
+        return;
     }
+    Test.trap_subprocess(null, 0, TestSubprocessFlags.DEFAULT);
+    Test.trap_assert_failed();
 }
 
-void abort_wakes_a_producer_and_a_consumer_with_the_error() throws Error {
-    var full = new BoundedQueue<Item>(1);
-    full.put(new Item(0, 1));
-    var empty = new BoundedQueue<Item>(1);
-
-    string? producer_message = null;
-    string? consumer_message = null;
-    var producer = new Thread<bool>("producer", () => {
-        try {
-            full.put(new Item(0, 2));
-        } catch (Error err) {
-            producer_message = err.message;
-            return err.matches(IOError.quark(), IOError.CANCELLED);
-        }
-
-        return false;
-    });
-    var consumer = new Thread<bool>("consumer", () => {
-        try {
-            empty.take();
-        } catch (Error err) {
-            consumer_message = err.message;
-            return err.matches(IOError.quark(), IOError.CANCELLED);
-        }
-
-        return false;
-    });
-
-    Thread.usleep(200 * 1000);
-    full.abort(new IOError.CANCELLED("stop"));
-    empty.abort(new IOError.CANCELLED("stop"));
-
-    assert(producer.join());
-    assert(consumer.join());
-    assert(producer_message == "stop");
-    assert(consumer_message == "stop");
-}
-
-void after_abort_everything_throws_and_the_items_are_dropped() throws Error {
-    var queue = new BoundedQueue<Item>(10);
-    queue.put(new Item(0, 1));
-    queue.abort(new IOError.FAILED("first"));
-    // the first error is the one that is kept
-    queue.abort(new IOError.CANCELLED("second"));
-    assert(queue.size == 0);
-
-    try {
-        queue.take();
-        assert_not_reached();
-    } catch (Error err) {
-        assert(err.matches(IOError.quark(), IOError.FAILED));
-        assert(err.message == "first");
-    }
-
-    try {
-        queue.put(new Item(0, 2));
-        assert_not_reached();
-    } catch (Error err) {
-        assert(err.matches(IOError.quark(), IOError.FAILED));
-    }
-}
-
-void many_producers_and_consumers_lose_nothing_and_keep_each_producers_order() throws Error {
-
+void many_producers_and_consumers_lose_nothing_and_keep_each_producers_order() {
     var queue = new BoundedQueue<Item>(8);
     var mutex = Mutex();
     var seen = new int[PRODUCERS];
@@ -207,24 +133,20 @@ void many_producers_and_consumers_lose_nothing_and_keep_each_producers_order() t
             for (int p = 0; p < PRODUCERS; p++)
                 last[p] = -1;
 
-            try {
-                for (;;) {
-                    Item? item = queue.take();
-                    if (item == null)
-                        break;
+            for (;;) {
+                Item? item = queue.take();
+                if (item == null)
+                    break;
 
-                    // one consumer sees the items of one producer in the order they were put
-                    if (item.value <= last[item.producer])
-                        in_order = false;
-                    last[item.producer] = item.value;
+                // one consumer sees the items of one producer in the order they were put
+                if (item.value <= last[item.producer])
+                    in_order = false;
+                last[item.producer] = item.value;
 
-                    mutex.lock();
-                    seen[item.producer]++;
-                    count++;
-                    mutex.unlock();
-                }
-            } catch (Error err) {
-                return false;
+                mutex.lock();
+                seen[item.producer]++;
+                count++;
+                mutex.unlock();
             }
 
             return true;
@@ -235,12 +157,8 @@ void many_producers_and_consumers_lose_nothing_and_keep_each_producers_order() t
     for (int p = 0; p < PRODUCERS; p++) {
         int id = p;
         producers[p] = new Thread<bool>("producer", () => {
-            try {
-                for (int i = 0; i < PER_PRODUCER; i++)
-                    queue.put(new Item(id, i));
-            } catch (Error err) {
-                return false;
-            }
+            for (int i = 0; i < PER_PRODUCER; i++)
+                queue.put(new Item(id, i));
 
             return true;
         });
@@ -260,15 +178,13 @@ void many_producers_and_consumers_lose_nothing_and_keep_each_producers_order() t
 
 int main(string[] args) {
     Test.init(ref args);
-    Test.add_func("/fifo", () => { try { hands_out_the_items_in_the_order_they_were_put(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/put-blocks-when-full", () => { try { put_blocks_while_the_queue_is_full(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/take-blocks-when-empty", () => { try { take_blocks_while_the_queue_is_empty(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/close-drains-then-null", () => { try { a_closed_queue_hands_out_what_is_left_then_null(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/close-wakes-a-consumer", () => { try { close_wakes_a_consumer_that_waits(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/put-after-close", () => { try { put_after_close_throws(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/abort-wakes-waiters", () => { try { abort_wakes_a_producer_and_a_consumer_with_the_error(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/after-abort", () => { try { after_abort_everything_throws_and_the_items_are_dropped(); } catch (Error e) { assert_not_reached(); } });
-    Test.add_func("/many-threads", () => { try { many_producers_and_consumers_lose_nothing_and_keep_each_producers_order(); } catch (Error e) { assert_not_reached(); } });
+    Test.add_func("/fifo", hands_out_the_items_in_the_order_they_were_put);
+    Test.add_func("/put-blocks-when-full", put_blocks_while_the_queue_is_full);
+    Test.add_func("/take-blocks-when-empty", take_blocks_while_the_queue_is_empty);
+    Test.add_func("/close-drains-then-null", a_closed_queue_hands_out_what_is_left_then_null);
+    Test.add_func("/close-wakes-a-consumer", close_wakes_a_consumer_that_waits);
+    Test.add_func("/put-after-close", put_after_close_stops_the_process);
+    Test.add_func("/many-threads", many_producers_and_consumers_lose_nothing_and_keep_each_producers_order);
 
     return Test.run();
 }

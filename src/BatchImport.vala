@@ -161,9 +161,9 @@ public class BatchImport : Object {
         this.mark_duplicates_online = mark_duplicates_online;
     }
     
+    // False for a failure that stops the import (one that is not the user's), which is signalled as fatal_error
+    // each time it is reported
     private bool report_failure(BatchImportResult import_result) {
-        bool proceed = true;
-        
         manifest.add_result(import_result);
         
         if (import_result.result != ImportResult.SUCCESS) {
@@ -183,13 +183,12 @@ public class BatchImport : Object {
             }
         }
         
-        // fire this signal only once, and only on non-user aborts
-        if (import_result.result.is_nonuser_abort() && proceed) {
-            fatal_error(import_result.result, import_result.errmsg);
-            proceed = false;
-        }
-        
-        return proceed;
+        if (!import_result.result.is_nonuser_abort())
+            return true;
+
+        fatal_error(import_result.result, import_result.errmsg);
+
+        return false;
     }
     
     private void report_progress(uint64 increment_of_progress) {

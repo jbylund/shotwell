@@ -267,18 +267,9 @@ public class ImportPipeline<A> : Object {
 
         int64 deadline = get_monotonic_time() + deliver_tick_us;
         for (;;) {
-            ImportOutcome<A>? outcome;
             bool timed_out;
-            try {
-                // a deadline that has passed: take what is there, do not wait
-                outcome = results.take_until(0, out timed_out);
-            } catch (Error err) {
-                warning("Unable to take the outcomes of the import: %s", err.message);
-                end_delivery();
-
-                return Source.REMOVE;
-            }
-
+            // a deadline that has passed: take what is there, do not wait
+            ImportOutcome<A>? outcome = results.take_until(0, out timed_out);
             if (timed_out)
                 return Source.REMOVE;
 
@@ -307,13 +298,8 @@ public class ImportPipeline<A> : Object {
     }
 
     // The next outcome in the order of the files, waiting for it; null when every file has been given.
-    public ImportOutcome<A>? take_outcome() throws Error {
+    public ImportOutcome<A>? take_outcome() {
         return results.take();
-    }
-    
-    // The same, but gives up at `deadline_us` (monotonic time): then timed_out is true and the result null.
-    public ImportOutcome<A>? take_outcome_until(int64 deadline_us, out bool timed_out) throws Error {
-        return results.take_until(deadline_us, out timed_out);
     }
     
     // Waits for the threads to end. They end by themselves once every outcome has been taken, or when the
@@ -336,84 +322,70 @@ public class ImportPipeline<A> : Object {
     
     private bool dispatch_loop(Gee.List<ImportItem> items) {
         int64 count = 0;
-        try {
-            foreach (ImportItem item in items) {
-                item.sequence = count++;
-                results.wait_for_room(item.sequence, window);
-                
-                if (item.prepare != null) {
-                    try {
-                        cancellable.set_error_if_cancelled();
-                        item.budget = budget;
-                        item.path = item.prepare(item, cancellable);
-                    } catch (Error err) {
-                        item.release_contents();
-                        results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
-                        
-                        continue;
-                    }
+        foreach (ImportItem item in items) {
+            item.sequence = count++;
+            results.wait_for_room(item.sequence, window);
+            
+            if (item.prepare != null) {
+                try {
+                    cancellable.set_error_if_cancelled();
+                    item.budget = budget;
+                    item.path = item.prepare(item, cancellable);
+                } catch (Error err) {
+                    item.release_contents();
+                    results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
+                    
+                    continue;
                 }
-                
-                read_queue.put(item);
             }
             
-            read_queue.close();
-            results.close(count);
-        } catch (Error err) {
-            return false;
+            read_queue.put(item);
         }
+        
+        read_queue.close();
+        results.close(count);
         
         return true;
     }
     
     private bool read_loop() {
-        try {
-            for (;;) {
-                ImportItem? item = read_queue.take();
-                if (item == null)
-                    break;
-                
-                FileFacts facts;
-                try {
-                    if (item.contents != null) {
-                        // a download: the bytes are here, and held in the budget already
-                        facts = BufferedFileReader.from_memory(item.sequence, item.path, item.contents, with_md5,
-                            item.hold, item.associated_path, item.associated_contents);
-                        item.contents = null;
-                        item.associated_contents = null;
-                        item.hold = null;
-                    } else {
-                        int64 extra = (item.associated_path != null)
-                            ? BufferedFileReader.size_of(item.associated_path) : 0;
-                        facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable,
-                            extra);
-                    }
-                    if (facts.associated == null && item.associated_path != null && stages.wants_associated(facts)) {
-                        try {
-                            BufferedFileReader.read_associated(facts, item.associated_path, cancellable);
-                        } catch (Error err) {
-                            facts.release();
-                            
-                            throw err;
-                        }
-                    }
-                } catch (Error err) {
-                    results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
-                    
-                    continue;
+        for (;;) {
+            ImportItem? item = read_queue.take();
+            if (item == null)
+                break;
+            
+            FileFacts facts;
+            try {
+                if (item.contents != null) {
+                    // a download: the bytes are here, and held in the budget already
+                    facts = BufferedFileReader.from_memory(item.sequence, item.path, item.contents, with_md5,
+                        item.hold, item.associated_path, item.associated_contents);
+                    item.contents = null;
+                    item.associated_contents = null;
+                    item.hold = null;
+                } else {
+                    int64 extra = (item.associated_path != null)
+                        ? BufferedFileReader.size_of(item.associated_path) : 0;
+                    facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable,
+                        extra);
                 }
-                
-                facts.source_data = item.source_data;
-                try {
-                    work_queue.put(new LoadedFile(item, facts));
-                } catch (Error err) {
-                    facts.release();
-                    
-                    throw err;
+                if (facts.associated == null && item.associated_path != null && stages.wants_associated(facts)) {
+                    try {
+                        BufferedFileReader.read_associated(facts, item.associated_path, cancellable);
+                    } catch (Error err) {
+                        facts.release();
+                        
+                        throw err;
+                    }
                 }
+            } catch (Error err) {
+                results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
+                
+                continue;
             }
-        } catch (Error err) {
-            // a queue or the results were aborted: nobody is taking the outcomes any more
+            
+            facts.source_data = item.source_data;
+            work_queue.put(new LoadedFile(item, facts));
         }
         
         // the last reader ends the work of the workers
@@ -424,28 +396,24 @@ public class ImportPipeline<A> : Object {
     }
     
     private bool work_loop() {
-        try {
-            for (;;) {
-                LoadedFile? loaded = work_queue.take();
-                if (loaded == null)
-                    break;
-                
-                ImportOutcome<A> outcome;
-                try {
-                    cancellable.set_error_if_cancelled();
-                    A analysis = stages.analyze(loaded.facts);
-                    stages.write(loaded.facts, analysis);
-                    outcome = new ImportOutcome<A>(loaded.item, loaded.facts, analysis, null);
-                } catch (Error err) {
-                    outcome = new ImportOutcome<A>(loaded.item, loaded.facts, null, err);
-                }
-                
-                // what the budget holds is the bytes of the file: they are not needed after this
-                loaded.facts.release();
-                results.put(loaded.item.sequence, outcome);
+        for (;;) {
+            LoadedFile? loaded = work_queue.take();
+            if (loaded == null)
+                break;
+            
+            ImportOutcome<A> outcome;
+            try {
+                cancellable.set_error_if_cancelled();
+                A analysis = stages.analyze(loaded.facts);
+                stages.write(loaded.facts, analysis);
+                outcome = new ImportOutcome<A>(loaded.item, loaded.facts, analysis, null);
+            } catch (Error err) {
+                outcome = new ImportOutcome<A>(loaded.item, loaded.facts, null, err);
             }
-        } catch (Error err) {
-            // the results were aborted
+            
+            // what the budget holds is the bytes of the file: they are not needed after this
+            loaded.facts.release();
+            results.put(loaded.item.sequence, outcome);
         }
         
         return true;
