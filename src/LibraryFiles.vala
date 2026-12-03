@@ -6,9 +6,6 @@ namespace LibraryFiles {
 
 static bool use_fallback_copy_func = false;
 
-// Told of the name of a copy as soon as it is claimed, before the copy is written (the import's record and journal)
-public delegate void NamedFunc(File file);
-
 public void select_copy_function() {
     var import_dir = AppDirs.get_import_dir();
 
@@ -25,10 +22,12 @@ public void select_copy_function() {
 
 // This method uses global::generate_unique_file_at in order to "claim" a file in the filesystem.
 // Thus, when the method returns success a file may exist already, and should be overwritten.
+// `named` is told of the name before the file is made under it (the import's record and journal: a process killed
+// after the file is made has the name in its journal).
 //
 // This function is thread safe.
-public File? generate_unique_file(string basename, MediaMetadata? metadata, DateTime ts, out bool collision)
-    throws Error {
+public File? generate_unique_file(string basename, MediaMetadata? metadata, DateTime ts, out bool collision,
+    ClaimFunc? named = null) throws Error {
     // use exposure timestamp over the supplied one (which probably comes from the file's
     // modified time, or is simply time()), unless it's zero, in which case use current time
     
@@ -55,7 +54,7 @@ public File? generate_unique_file(string basename, MediaMetadata? metadata, Date
     // Optionally convert to lower-case.
     string newbasename = convert_basename(basename);
     
-    return global::generate_unique_file(dir, newbasename, out collision);
+    return global::generate_unique_file(dir, newbasename, out collision, null, named);
 }
 
 // Create the basename for files in the library.
@@ -75,7 +74,7 @@ public string convert_basename(string basename) {
 //
 // This function is thread-safe.
 private File duplicate(File src, FileProgressCallback? progress_callback, bool blacklist,
-    bool keep_blacklisted = false, NamedFunc? named = null) throws Error {
+    bool keep_blacklisted = false, ClaimFunc? named = null) throws Error {
     DateTime? timestamp = null;
     try {
         timestamp = query_file_modified(src);
@@ -102,12 +101,10 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     }
     
     bool collision;
-    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision);
+    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision, named);
     if (dest == null)
         throw new FileError.FAILED("Unable to generate unique pathname for destination");
     
-    if (named != null)
-        named(dest);
     if (blacklist)
         LibraryMonitor.blacklist_file(dest, "LibraryFiles.duplicate");
     
@@ -143,20 +140,20 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
 }
 
 // Writes the bytes of a download (BatchImportJob.download()) into the library: under `basename` in the folder that
-// `metadata` and `time` pick, as generate_unique_file() takes them (the name is claimed, then `named` is told of it,
+// `metadata` and `time` pick, as generate_unique_file() takes them (`named` is told of the name, then it is claimed,
 // then the bytes are written), with the attributes of `attributes_of` if there is one (a camera's file has none of
 // its own). The file is blacklisted from the LibraryMonitor and stays so, for the caller to take off. On a failure
 // the file is deleted and taken off the blacklist.
 //
 // This function is thread-safe.
 public File write_download(string basename, MediaMetadata? metadata, DateTime? time, Bytes contents,
-    File? attributes_of, NamedFunc? named = null) throws Error {
+    File? attributes_of, ClaimFunc? named = null) throws Error {
     bool collision;
-    File? dest = generate_unique_file(basename, metadata, time, out collision);
+    File? dest = generate_unique_file(basename, metadata, time, out collision, named);
     if (dest == null)
         throw new FileError.FAILED("Unable to generate a unique name for %s".printf(basename));
     
-    write_download_into(dest, contents, attributes_of, named);
+    write_download_into(dest, contents, attributes_of);
     
     return dest;
 }
@@ -166,17 +163,15 @@ public File write_download(string basename, MediaMetadata? metadata, DateTime? t
 //
 // This function is thread-safe.
 public File write_download_next_to(File master, string basename, Bytes contents, File? attributes_of,
-    NamedFunc? named = null) throws Error {
+    ClaimFunc? named = null) throws Error {
     File dest = File.new_for_path(RawDeveloper.CAMERA.create_backing_row_for_development(master.get_path(),
-        basename).filepath);
-    write_download_into(dest, contents, attributes_of, named);
+        basename, named).filepath);
+    write_download_into(dest, contents, attributes_of);
     
     return dest;
 }
 
-private void write_download_into(File dest, Bytes contents, File? attributes_of, NamedFunc? named) throws Error {
-    if (named != null)
-        named(dest);
+private void write_download_into(File dest, Bytes contents, File? attributes_of) throws Error {
     LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_download");
     try {
 #if BENCHMARK
@@ -216,7 +211,7 @@ private void write_download_into(File dest, Bytes contents, File? attributes_of,
 //
 // This function is thread-safe.
 public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool blacklist,
-    NamedFunc? named = null) throws Error {
+    ClaimFunc? named = null) throws Error {
     DateTime? timestamp = null;
     try {
         timestamp = query_file_modified(src);
@@ -225,12 +220,10 @@ public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool 
     }
     
     bool collision;
-    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision);
+    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision, named);
     if (dest == null)
         throw new FileError.FAILED("Unable to generate unique pathname for destination");
     
-    if (named != null)
-        named(dest);
     if (blacklist)
         LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_bytes");
     

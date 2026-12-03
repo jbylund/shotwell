@@ -33,10 +33,37 @@ public bool claim_file(File file) throws Error {
 // already claimed but which may not yet exist in the file system.
 //
 // This function is thread-safe.
-public File? generate_unique_file(File dir, string basename, out bool collision, Gee.Collection<string>? used = null) throws Error {
+// Told of a name that is free, before the file is made under it (the import's journal: a process that is killed
+// after the file is made has the name in its journal)
+public delegate void ClaimFunc(File file);
+
+// The claims that tell of their names, made one at a time, so that a name that one of them was told is free is not
+// claimed by another in between
+private Mutex told_claims_mutex;
+
+// With `before_claim`, a name that exists already is passed over, and a name that is free is told to it before the
+// file is made. A name that another process makes in between is not claimed, though `before_claim` was told of it.
+private bool claim_telling(File file, ClaimFunc? before_claim) throws Error {
+    if (before_claim == null)
+        return claim_file(file);
+
+    told_claims_mutex.lock();
+    try {
+        if (file.query_exists(null))
+            return false;
+        before_claim(file);
+
+        return claim_file(file);
+    } finally {
+        told_claims_mutex.unlock();
+    }
+}
+
+public File? generate_unique_file(File dir, string basename, out bool collision, Gee.Collection<string>? used = null,
+    ClaimFunc? before_claim = null) throws Error {
     // create the file to atomically "claim" it
     File file = dir.get_child(basename);
-    if (claim_file(file)) {
+    if (claim_telling(file, before_claim)) {
         collision = false;
         
         return file;
@@ -55,7 +82,7 @@ public File? generate_unique_file(File dir, string basename, out bool collision,
             continue;
         }
         file = dir.get_child(new_name);
-        if (claim_file(file))
+        if (claim_telling(file, before_claim))
             return file;
     }
     
