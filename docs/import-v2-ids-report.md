@@ -2,7 +2,7 @@
 
 The round of `docs/import-v2-ids-goal.md`, on `joe/import-v2-ids` (from `ca76ad1f`, fork PR #74). Baseline build `ids-base` from `ca76ad1f`: `meson test` 23 of 23. The head: 24 of 24 (the new test is `row-id-counter`).
 
-All four items are done, and every check of the goal passes on the head build `ids-i7` (`ab5238dd`). Three fixes were needed on the way:
+All four items are done, and the checks of the goal pass on the head build `ids-i7` (`ab5238dd`), but for one decision of the owner's that is open: item 3 changes which camera file gets which numbered name when names collide (see item 3). Three fixes were needed on the way:
 
 - two for a kill in the middle of an import (item 2);
 - one for a LibraryMonitor race from before this round, which made `cam2-import.sh` differ and which item 2 made show more often.
@@ -253,7 +253,7 @@ What is simpler, beyond the line count:
 
 1. **The main thread at P8 is 44 µs per file higher (7%) in wall time**, in `flush_ready_sources()` and `display_imported_timer()`. Its time on the CPU is the same, by the profile (see "Speed"). The owner accepted it (2026-12-03). That it waits for a CPU is not proven: there is no per-thread CPU counter.
 2. **The numbering of camera files whose names collide** follows the order the workers finish, not the order of the files (item 3). This is the owner's decision, and it is not decided yet.
-4. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
-5. **One kill failure on `ids-i4c` was not captured** (1 problem in the first 3 runs). It came before `crash-check.sh` listed the files, and it was most likely the same empty claimed file. It has not appeared again: 0 of 30 on `ids-i5`, 0 of 13 in its other cases, and 0 of 14 on `ids-i7`.
-6. **The non-JPEG thumbnails** (a format other than JPEG for `write_pixbufs_for()`) still go through GIO's `replace()`. A kill during that write can leave a temporary file in the thumbnail folder. In these runs, every thumbnail is a JPEG.
-7. **The other in-process writers of the library** that claim a name without telling the journal (a RAW development's claim in `RawSupport` and the v1 `prepare()` paths) can still, in theory, take a name between the import's check that it is free and the claim. In that case the import's journal names a file that is not its own. The development's names follow a different pattern from the files the import copies, so I don't expect them to collide.
+3. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
+4. **One kill failure on `ids-i4c` was not captured** (1 problem in the first 3 runs). It came before `crash-check.sh` listed the files, and it was most likely the same empty claimed file. It has not appeared again: 0 of 30 on `ids-i5`, 0 of 13 in its other cases, and 0 of 14 on `ids-i7`.
+5. **The non-JPEG thumbnails** (a format other than JPEG for `write_pixbufs_for()`) still go through GIO's `replace()`. A kill during that write can leave a temporary file in the thumbnail folder. In these runs, every thumbnail is a JPEG.
+6. **The other in-process writers of the library** that claim a name without telling the journal (a RAW development's claim in `RawSupport` and the v1 `prepare()` paths) can still, in theory, take a name between the import's check that it is free and the claim. In that case the import's journal names a file that is not its own. The development's names follow a different pattern from the files the import copies, so I don't expect them to collide.
