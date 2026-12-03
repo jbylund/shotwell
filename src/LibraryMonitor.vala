@@ -335,9 +335,23 @@ public class LibraryMonitor : DirectoryMonitor {
         Gee.ArrayList<Monitorable> all_candidates = new Gee.ArrayList<Monitorable>();
         Gee.ArrayList<File> adopted = new Gee.ArrayList<File>(file_equal);
         foreach (File file in unknown_files) {
+            // a file that an import is writing (blacklisted), or that an import registered after the walk found it,
+            // is not another photo's file: it is not matched with the photos
+            if (is_blacklisted(file)) {
+                adopted.add(file);
+                
+                continue;
+            }
+            
             FileInfo? info = get_file_info(file);
             if (info == null)
                 continue;
+            
+            if (is_known_now(file, info)) {
+                adopted.add(file);
+                
+                continue;
+            }
             
             // clear before using (reused as accumulator)
             all_candidates.clear();
@@ -388,6 +402,17 @@ public class LibraryMonitor : DirectoryMonitor {
             mdbg("%d checksum jobs initiated to verify unknown photo files".printf(checksums_total));
             auto_update_progress(checksums_completed, checksums_total);
         }
+    }
+    
+    // Whether a monitor knows the file now (a photo or a video has it, or it is a file that one of them keeps)
+    private bool is_known_now(File file, FileInfo info) {
+        foreach (MediaMonitor monitor in monitors) {
+            Monitorable? representation;
+            if (monitor.notify_file_discovered(file, info, out representation) != MediaMonitor.DiscoveredFile.UNKNOWN)
+                return true;
+        }
+        
+        return false;
     }
     
     private void report_checksum_job_completed() {
