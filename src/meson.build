@@ -112,6 +112,7 @@ executable(
         'db/Db.vala',
         'db/DatabaseTable.vala',
         'db/PhotoTable.vala',
+        'db/RowIdCounter.vala',
         'db/EventTable.vala',
         'db/FaceLocationTable.vala',
         'db/FaceTable.vala',

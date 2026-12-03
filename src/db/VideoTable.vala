@@ -57,6 +57,8 @@ public class VideoRow {
 }
 
 public class VideoTable : DatabaseTable {
+    // the ids of the rows (see RowIdCounter)
+    private RowIdCounter ids;
     private static VideoTable instance = null;
     
     private VideoTable() {
@@ -104,7 +106,18 @@ public class VideoTable : DatabaseTable {
         ensure_index("CREATE INDEX IF NOT EXISTS VideoTableXxh3 ON VideoTable(xxh3)");
         ensure_index("CREATE INDEX IF NOT EXISTS VideoTableLegacyFilesize ON VideoTable(filesize) WHERE xxh3 IS NULL");
 
+        // the ids of the rows are handed out by a counter (RowIdCounter): the largest id there is, to start from
+        Sqlite.Statement max_stmt;
+        res2 = db.prepare_v2("SELECT MAX(id) FROM VideoTable", -1, out max_stmt);
+        assert(res2 == Sqlite.OK);
+        ids = new RowIdCounter((max_stmt.step() == Sqlite.ROW) ? max_stmt.column_int64(0) : 0);
+
         set_table_name("VideoTable");
+    }
+    
+    // The id of a row that is still to be inserted (add() with it). Any thread.
+    public VideoID reserve_id() {
+        return VideoID(ids.reserve());
     }
     
     public static VideoTable get_instance() {
@@ -115,13 +128,15 @@ public class VideoTable : DatabaseTable {
     }
        
     // VideoRow.video_id, event_id, time_created are ignored on input. All fields are set on exit
-    // with values stored in the database.
-    public VideoID add(VideoRow video_row) throws DatabaseError {
+    // with values stored in the database. The row gets the id `reserved` (from reserve_id()), or the next of the
+    // counter.
+    public VideoID add(VideoRow video_row, VideoID reserved = VideoID()) throws DatabaseError {
+        int64 id = reserved.is_invalid() ? ids.reserve() : reserved.id;
         Sqlite.Statement stmt;
         int res = db.prepare_v2(
             "INSERT INTO VideoTable (filename, width, height, clip_duration, is_interpretable, "
-            + "filesize, timestamp, exposure_time, import_id, event_id, md5, time_created, title, comment, xxh3) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + "filesize, timestamp, exposure_time, import_id, event_id, md5, time_created, title, comment, xxh3, id) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -161,6 +176,8 @@ public class VideoTable : DatabaseTable {
         assert(res == Sqlite.OK);
         res = stmt.bind_text(15, video_row.xxh3);
         assert(res == Sqlite.OK);
+        res = stmt.bind_int64(16, id);
+        assert(res == Sqlite.OK);
         
         res = stmt.step();
         if (res != Sqlite.DONE) {
@@ -171,7 +188,7 @@ public class VideoTable : DatabaseTable {
         }
         
         // fill in ignored fields with database values
-        video_row.video_id = VideoID(db.last_insert_rowid());
+        video_row.video_id = VideoID(id);
         video_row.event_id = EventID();
         video_row.time_created = time_created;
         video_row.flags = 0;

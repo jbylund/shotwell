@@ -111,6 +111,8 @@ public class PhotoRow {
 }
 
 public class PhotoTable : DatabaseTable {
+    // the ids of the rows (see RowIdCounter)
+    private RowIdCounter ids;
     private static PhotoTable instance = null;
     
     private PhotoTable() {
@@ -208,7 +210,18 @@ public class PhotoTable : DatabaseTable {
         // the photos that have no XXH3 yet, by size: empty in a library that has been converted
         ensure_index("CREATE INDEX IF NOT EXISTS PhotoTableLegacyFilesize ON PhotoTable(filesize) WHERE xxh3 IS NULL");
 
+        // the ids of the rows are handed out by a counter (RowIdCounter): the largest id there is, to start from
+        Sqlite.Statement max_stmt;
+        res = db.prepare_v2("SELECT MAX(id) FROM PhotoTable", -1, out max_stmt);
+        assert(res == Sqlite.OK);
+        ids = new RowIdCounter((max_stmt.step() == Sqlite.ROW) ? max_stmt.column_int64(0) : 0);
+
         set_table_name("PhotoTable");
+    }
+    
+    // The id of a row that is still to be inserted (add() with it). Any thread.
+    public PhotoID reserve_id() {
+        return PhotoID(ids.reserve());
     }
     
     public static PhotoTable get_instance() {
@@ -220,14 +233,16 @@ public class PhotoTable : DatabaseTable {
     
     // PhotoRow.photo_id, event_id, master.orientation, flags, and time_created are ignored on input.
     // All fields are set on exit with values stored in the database.  editable_id field is ignored.
-    public PhotoID add(PhotoRow photo_row) {
+    // The row gets the id `reserved` (from reserve_id()), or the next of the counter.
+    public PhotoID add(PhotoRow photo_row, PhotoID reserved = PhotoID()) {
+        int64 id = reserved.is_invalid() ? ids.reserve() : reserved.id;
         Sqlite.Statement stmt;
         int res = db.prepare_v2(
             "INSERT INTO PhotoTable (filename, width, height, filesize, timestamp, exposure_time, "
             + "orientation, original_orientation, import_id, event_id, md5, thumbnail_md5, "
             + "exif_md5, time_created, file_format, title, rating, editable_id, developer, has_gps, gps_lat, gps_lon, comment, "
-            + "xxh3, thumbnail_xxh3) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + "xxh3, thumbnail_xxh3, id) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -291,6 +306,8 @@ public class PhotoTable : DatabaseTable {
         assert(res == Sqlite.OK);
         res = stmt.bind_text(25, photo_row.thumbnail_xxh3);
         assert(res == Sqlite.OK);
+        res = stmt.bind_int64(26, id);
+        assert(res == Sqlite.OK);
         
         res = stmt.step();
         if (res != Sqlite.DONE) {
@@ -301,7 +318,7 @@ public class PhotoTable : DatabaseTable {
         }
         
         // fill in ignored fields with database values
-        photo_row.photo_id = PhotoID(db.last_insert_rowid());
+        photo_row.photo_id = PhotoID(id);
         photo_row.orientation = photo_row.master.original_orientation;
         photo_row.event_id = EventID();
         photo_row.time_created = time_created;
@@ -615,8 +632,8 @@ public class PhotoTable : DatabaseTable {
             + "transformations, md5, thumbnail_md5, exif_md5, time_created, flags, rating, "
             + "file_format, title, has_gps, gps_lat, gps_lon, editable_id, developer, "
             + "develop_shotwell_id, develop_camera_id, develop_embedded_id, comment, "
-            + "xxh3, thumbnail_xxh3) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + "xxh3, thumbnail_xxh3, id) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             -1, out stmt);
         assert(res == Sqlite.OK);
         
@@ -684,6 +701,9 @@ public class PhotoTable : DatabaseTable {
         assert(res == Sqlite.OK);
         res = stmt.bind_text(30, original.thumbnail_xxh3);
         assert(res == Sqlite.OK);
+        int64 id = ids.reserve();
+        res = stmt.bind_int64(31, id);
+        assert(res == Sqlite.OK);
         
         res = stmt.step();
         if (res != Sqlite.DONE) {
@@ -693,7 +713,7 @@ public class PhotoTable : DatabaseTable {
             return PhotoID();
         }
         
-        return PhotoID(db.last_insert_rowid());
+        return PhotoID(id);
     }
     
     public bool set_title(PhotoID photo_id, string? new_title) {
