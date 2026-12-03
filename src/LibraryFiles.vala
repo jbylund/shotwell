@@ -67,8 +67,12 @@ public string convert_basename(string basename) {
 }
 
 
+// With `keep_blacklisted`, a copy that is written stays blacklisted from the LibraryMonitor, for the caller to take
+// off (the import: when the photo is in the collections of the library).
+//
 // This function is thread-safe.
-private File duplicate(File src, FileProgressCallback? progress_callback, bool blacklist) throws Error {
+private File duplicate(File src, FileProgressCallback? progress_callback, bool blacklist,
+    bool keep_blacklisted = false) throws Error {
     DateTime? timestamp = null;
     try {
         timestamp = query_file_modified(src);
@@ -111,7 +115,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
         } else {
             src.copy(dest, FileCopyFlags.ALL_METADATA | FileCopyFlags.OVERWRITE, null, progress_callback);
         }
-        if (blacklist)
+        if (blacklist && !keep_blacklisted)
             LibraryMonitor.unblacklist_file(dest);
     } catch (Error err) {
         message("There was a problem copying %s: %s", src.get_path(), err.message);
@@ -134,30 +138,26 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
 }
 
 // Writes the bytes of a download (BatchImportJob.download()) into `dest`, the file in the library that the job
-// claimed and blacklisted for them, and takes it off the blacklist. `attributes_of` is a file whose attributes
+// claimed and blacklisted for them; it stays blacklisted, for the caller to take off. `attributes_of` is a file whose attributes
 // `dest` is given, as File.copy() gives them with ALL_METADATA, or null for none (a camera: the file is as a
 // download makes it). On a failure `dest` is left for the caller to delete.
 //
 // This function is thread-safe.
 public void write_claimed(File dest, Bytes contents, File? attributes_of) throws Error {
-    try {
 #if BENCHMARK
-        var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
+    var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
 #endif
-        FileUtils.set_data(dest.get_path(), contents.get_data());
-        if (attributes_of != null) {
-            try {
-                FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
-                    FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-                dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-            } catch (Error err) {
-                if (!(err is IOError.NOT_SUPPORTED))
-                    warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
-                        dest.get_path(), err.message);
-            }
+    FileUtils.set_data(dest.get_path(), contents.get_data());
+    if (attributes_of != null) {
+        try {
+            FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
+                FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+            dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+        } catch (Error err) {
+            if (!(err is IOError.NOT_SUPPORTED))
+                warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
+                    dest.get_path(), err.message);
         }
-    } finally {
-        LibraryMonitor.unblacklist_file(dest);
     }
 }
 
@@ -165,7 +165,9 @@ public void write_claimed(File dest, Bytes contents, File? attributes_of) throws
 // same choice of the folder (by the creation time in the metadata, else by the modification time of `src`) and
 // of the name, and the same attributes of `src` given to the copy (the ones File.copy() carries with
 // ALL_METADATA, which `src` is asked for here, without reading it). `contents` are the bytes of `src`, and the
-// metadata is what the caller has read from them already; null if there is none.
+// metadata is what the caller has read from them already; null if there is none. With `blacklist` the copy is
+// blacklisted from the LibraryMonitor, and stays so when it is written: the import takes it off when the photo is
+// in the collections of the library.
 //
 // This function is thread-safe.
 public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool blacklist) throws Error {
@@ -211,8 +213,7 @@ public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool 
         throw err;
     }
     
-    if (blacklist)
-        LibraryMonitor.unblacklist_file(dest);
+    // the copy stays blacklisted, for the caller (the import) to take off when the photo is in the collections
     
     // Make file writable by getting current Unix mode and or it with 600 (user read/write)
     try {

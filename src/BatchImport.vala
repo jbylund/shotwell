@@ -433,8 +433,10 @@ public class BatchImport : Object {
         if (decision.warning != null)
             warning("%s", decision.warning);
         
-        if (decision.kind != ImportDecisionKind.IMPORT)
+        if (decision.kind != ImportDecisionKind.IMPORT) {
             request.made.undo();
+            request.release_written();
+        }
         
         switch (decision.kind) {
             case ImportDecisionKind.FAILED:
@@ -631,7 +633,7 @@ public class BatchImport : Object {
             completed.encoded = request.is_video ? null : photo_analysis.thumbnails;
             completed.regenerate_thumbnails = regenerate_thumbnails;
             // what was made in the library for this photo, undone if it is not imported after all
-            completed.made = request.made;
+            completed.request = request;
             ready_thumbnails.add(completed);
         }
     }
@@ -641,6 +643,7 @@ public class BatchImport : Object {
         debug("on_import_file_completed: %s", result.to_string());
         
         request.made.undo();
+        request.release_written();
         file_failed(result_of(request.job, analysis.final_file, result));
     }
     
@@ -828,6 +831,11 @@ public class BatchImport : Object {
         
         LibraryPhoto.global.import_many(photos);
         Video.global.import_many(videos);
+        // the collections have the photos and the videos now: the LibraryMonitor knows their files
+        foreach (CompletedImportObject completed in ready_sources) {
+            if (completed.request != null)
+                completed.request.release_written();
+        }
         
         // allow the BatchImportJob to perform final work on the MediaSource
         foreach (MediaSource media in completion_list.keys) {

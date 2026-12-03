@@ -27,6 +27,17 @@ public class ImportRequest : Object {
     
     // what the import made in the library for the file, undone if it is not imported
     public ImportMadeFiles made = new ImportMadeFiles((file) => { LibraryMonitor.unblacklist_file(file); });
+    // The files that the import wrote into the library for it, blacklisted from the LibraryMonitor until the photo
+    // is in the collections of the library: the monitor looks for a file there, and the photo is added only when
+    // BatchImport hands it over, after its thumbnails
+    public Gee.ArrayList<File> written = new Gee.ArrayList<File>();
+    
+    // Takes the files that were written off the blacklist
+    public void release_written() {
+        foreach (File file in written)
+            LibraryMonitor.unblacklist_file(file);
+        written.clear();
+    }
     
     public ImportRequest(BatchImportJob job, File? file, File? associated, BatchImportJob? associated_job,
         bool copy_to_library) {
@@ -264,9 +275,11 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         File final_file = request.file;
         if (request.in_memory) {
             LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
+            request.written.add(request.file);
         } else if (request.copies_file()) {
             final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true);
             request.made.add(final_file);
+            request.written.add(final_file);
         }
         
         analysis.final_file = final_file;
@@ -282,11 +295,13 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                     throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
                 LibraryFiles.write_claimed(request.associated, facts.associated.contents,
                     request.associated_attributes_of);
+                request.written.add(request.associated);
             } else if (request.copies_file()) {
                 camera_file = (photo.camera_contents != null)
                     ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true)
-                    : LibraryFiles.duplicate(request.associated, null, true);
+                    : LibraryFiles.duplicate(request.associated, null, true, true);
                 request.made.add(camera_file);
+                request.written.add(camera_file);
             }
             
             analysis.final_associated_file = camera_file;
@@ -320,6 +335,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         File final_file = request.file;
         if (request.in_memory) {
             LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
+            request.written.add(request.file);
         } else if (request.copies_file()) {
             VideoMetadata? metadata = null;
             try {
@@ -329,6 +345,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             }
             final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true);
             request.made.add(final_file);
+            request.written.add(final_file);
         }
         
         analysis.final_file = final_file;

@@ -13,14 +13,17 @@ private class CompletedImportObject {
     // The thumbnails are not made from the image the photo shows; regenerate them once written
     public bool regenerate_thumbnails = false;
     
-    // What the import made in the library for the photo
-    public ImportMadeFiles? made = null;
+    // The request of the photo: what the import made for it, and the files it wrote into the library
+    public ImportRequest? request = null;
     
-    // The photo is not imported: deletes the thumbnails that may have been written, and undoes what was made
+    // The photo is not imported: deletes the thumbnails that may have been written, undoes what was made, and
+    // takes the files that were written off the blacklist
     public void undo() {
         ThumbnailCache.remove(source);
-        if (made != null)
-            made.undo();
+        if (request != null) {
+            request.made.undo();
+            request.release_written();
+        }
     }
     
     // The thumbnails as JPEG files, to be written as they are; then `thumbnails` is null
