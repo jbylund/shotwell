@@ -131,23 +131,76 @@ public class ImportRequest : Object {
     }
 }
 
-// What the workers of an import made of a file
-public class ImportAnalysis {
-    // not SUCCESS: the file is not imported, for this reason
-    public ImportResult result = ImportResult.SUCCESS;
-    // the reason was found before the file was looked into (what it is called, the test variables): the report
-    // names the job, as it always did; any other reason names the file
-    public bool refused_by_name = false;
+// What the workers of an import found a file to be
+public enum ImportAnalysisKind {
+    // not imported for a reason found before the file was looked into (what it is called, the test variables):
+    // the report names the job, as it always did
+    REFUSED_BY_NAME,
+    // not imported for a reason found in the file, or because a video that was written could not be made
+    // ready: the report names refused_file
+    REFUSED,
     // the contents are a duplicate as far as the workers know: nothing was made
-    public bool skipped = false;
-    // a photo, or a video, and the file that was written for it
+    SKIPPED,
+    // to be imported: `photo`, and the files written for it
+    PHOTO,
+    // to be imported: the files written for it, and `video` once it has been written
+    VIDEO
+}
+
+// What the workers of an import made of a file. Each kind has the fields that are set for it: `result` for the
+// two kinds that are refused, `refused_file` for REFUSED, `photo` for PHOTO, `video` for VIDEO, and the files
+// written for a photo or a video (a video that is refused after it was written keeps them).
+public class ImportAnalysis {
+    public ImportAnalysisKind kind;
+    public ImportResult result = ImportResult.SUCCESS;
+    public File? refused_file = null;
     public PhotoAnalysis? photo = null;
     public VideoImportParams? video = null;
     public File? final_file = null;
     // the copy of the camera JPEG of a pair
     public File? final_associated_file = null;
-    // the reason the file could not be written or made ready, found after it was checked against the library
-    public ImportResult write_result = ImportResult.SUCCESS;
+    
+    private ImportAnalysis(ImportAnalysisKind kind) {
+        this.kind = kind;
+    }
+    
+    public ImportAnalysis.refused_by_name(ImportResult result) {
+        this(ImportAnalysisKind.REFUSED_BY_NAME);
+        this.result = result;
+    }
+    
+    public ImportAnalysis.refused(ImportResult result, File refused_file) {
+        this(ImportAnalysisKind.REFUSED);
+        this.result = result;
+        this.refused_file = refused_file;
+    }
+    
+    public ImportAnalysis.skipped() {
+        this(ImportAnalysisKind.SKIPPED);
+    }
+    
+    public ImportAnalysis.of_photo(PhotoAnalysis photo) {
+        this(ImportAnalysisKind.PHOTO);
+        this.photo = photo;
+    }
+    
+    public ImportAnalysis.of_video() {
+        this(ImportAnalysisKind.VIDEO);
+    }
+    
+    // A video that was written and could not be made ready: refused, and the report names its copy
+    public void refuse_written(ImportResult result) {
+        assert(kind == ImportAnalysisKind.VIDEO && final_file != null);
+        
+        kind = ImportAnalysisKind.REFUSED;
+        this.result = result;
+        refused_file = final_file;
+    }
+    
+    // The file is to be imported
+    public bool is_kept() {
+        return kind == ImportAnalysisKind.PHOTO || kind == ImportAnalysisKind.VIDEO;
+    }
 }
 
 // The part of an import that is done by the pipeline's workers (ImportStages): the analysis of a file from
@@ -188,52 +241,34 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
     
     public override ImportAnalysis analyze(FileFacts facts) throws Error {
         ImportRequest request = (ImportRequest) facts.source_data;
-        ImportAnalysis analysis = new ImportAnalysis();
         File file = request.file;
         
         PhotoFileFormat format = PhotoFileFormat.get_by_file_extension(file);
         if (!request.is_video) {
-            if (!Photo.is_file_image(file)) {
-                analysis.result = ImportResult.NOT_AN_IMAGE;
-                analysis.refused_by_name = true;
-                
-                return analysis;
-            }
+            if (!Photo.is_file_image(file))
+                return new ImportAnalysis.refused_by_name(ImportResult.NOT_AN_IMAGE);
             if (!PhotoFileFormat.is_file_supported(file) || format == PhotoFileFormat.UNKNOWN) {
                 warning("Skipping %s: unrecognized file extension", file.get_path());
-                analysis.result = ImportResult.UNSUPPORTED_FORMAT;
-                analysis.refused_by_name = true;
                 
-                return analysis;
+                return new ImportAnalysis.refused_by_name(ImportResult.UNSUPPORTED_FORMAT);
             }
         }
         
 #if BENCHMARK
         // the test variables count the files, in the order of the files
         int64 count = facts.sequence + 1;
-        if (fail_every > 0 && count % fail_every == 0) {
-            analysis.result = ImportResult.FILE_ERROR;
-            analysis.refused_by_name = true;
-            
-            return analysis;
-        }
-        if (skip_every > 0 && count % skip_every == 0) {
-            analysis.result = ImportResult.NOT_A_FILE;
-            analysis.refused_by_name = true;
-            
-            return analysis;
-        }
+        if (fail_every > 0 && count % fail_every == 0)
+            return new ImportAnalysis.refused_by_name(ImportResult.FILE_ERROR);
+        if (skip_every > 0 && count % skip_every == 0)
+            return new ImportAnalysis.refused_by_name(ImportResult.NOT_A_FILE);
 #endif
         
-        if (index.is_duplicate(facts.hashes.xxh3, facts.sequence)) {
-            analysis.skipped = true;
-            
-            return analysis;
-        }
+        if (index.is_duplicate(facts.hashes.xxh3, facts.sequence))
+            return new ImportAnalysis.skipped();
         
         // a video is made ready when it is written; a photo is analyzed from its bytes
         if (request.is_video)
-            return analysis;
+            return new ImportAnalysis.of_video();
         
         // the JPEG that the camera made with a RAW file, read with it; if it could not be read it is copied from
         // the disk, and associated, as it always was
@@ -241,19 +276,14 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         
         PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id, camera_jpeg,
             default_raw_developer != RawDeveloper.SHOTWELL);
-        if (photo.result != ImportResult.SUCCESS) {
-            analysis.result = photo.result;
-            
-            return analysis;
-        }
+        if (photo.result != ImportResult.SUCCESS)
+            return new ImportAnalysis.refused(photo.result, file);
         
-        analysis.photo = photo;
-        
-        return analysis;
+        return new ImportAnalysis.of_photo(photo);
     }
     
     public override void write(FileFacts facts, ImportAnalysis analysis) throws Error {
-        if (analysis.skipped || analysis.result != ImportResult.SUCCESS)
+        if (!analysis.is_kept())
             return;
         
         ImportRequest request = (ImportRequest) facts.source_data;
@@ -334,8 +364,12 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         analysis.final_file = final_file;
         analysis.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());
-        analysis.write_result = VideoReader.prepare_for_import(analysis.video);
-        if (analysis.write_result != ImportResult.SUCCESS && final_file != request.file) {
+        ImportResult ready = VideoReader.prepare_for_import(analysis.video);
+        if (ready == ImportResult.SUCCESS)
+            return;
+        
+        analysis.refuse_written(ready);
+        if (final_file != request.file) {
             debug("Deleting failed imported copy %s", final_file.get_path());
             try {
                 final_file.delete(null);

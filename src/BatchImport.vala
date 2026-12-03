@@ -696,9 +696,15 @@ public class BatchImport : Object {
             return;
         }
         
-        // in the order the library has always decided: a file that could not be read, or has a name that is
-        // refused, is a failure; then what the library has to say about the contents (a duplicate is reported as
-        // one, whatever else is wrong with it); then what is wrong with the file
+        // In the order the library has always decided:
+        //   1. the import was stopped by a failure: every file left is a failure of it
+        //   2. a file that could not be read (or made), and a file refused by its name, is a failure
+        //   3. what the library has to say about the contents: a duplicate is reported as one, whatever else is
+        //      wrong with it, and a file in the trash or offline is brought back
+        //   4. the analysis or the write failed
+        //   5. a file refused for what is in it (or a video that could not be made ready), or one that the
+        //      workers took for a duplicate that the library no longer has
+        //   6. the file is imported
         if (outcome.error != null && outcome.facts == null) {
             ImportResult result = outcome.error.matches(IOError.quark(), IOError.CANCELLED)
                 ? ImportResult.USER_ABORT : ImportResult.FILE_ERROR;
@@ -711,7 +717,7 @@ public class BatchImport : Object {
             return;
         }
         
-        if (analysis != null && analysis.refused_by_name) {
+        if (analysis != null && analysis.kind == ImportAnalysisKind.REFUSED_BY_NAME) {
             report_outcome_failure(request, new BatchImportResult(job, file, job.get_source_identifier(), path,
                 null, analysis.result));
             
@@ -734,28 +740,26 @@ public class BatchImport : Object {
             return;
         }
         
-        if (analysis.result != ImportResult.SUCCESS) {
-            report_outcome_failure(request, new BatchImportResult(job, file, path, path, null, analysis.result));
+        switch (analysis.kind) {
+            case ImportAnalysisKind.REFUSED:
+                string refused_path = analysis.refused_file.get_path();
+                report_outcome_failure(request, new BatchImportResult(job, analysis.refused_file, refused_path,
+                    refused_path, null, analysis.result));
+                
+                return;
             
-            return;
-        }
-        
-        if (analysis.skipped) {
-            // the contents were known when the file was looked at, and are not any more (the photo has been
-            // removed since): nothing was made for the file
-            warning("Not importing %s: its contents were in the library when it was read, and are not now",
-                path);
-            report_outcome_failure(request, new BatchImportResult(job, file, job.get_source_identifier(), path,
-                null, ImportResult.FILE_ERROR));
+            case ImportAnalysisKind.SKIPPED:
+                // the contents were known when the file was looked at, and are not any more (the photo has been
+                // removed since): nothing was made for the file
+                warning("Not importing %s: its contents were in the library when it was read, and are not now",
+                    path);
+                report_outcome_failure(request, new BatchImportResult(job, file, job.get_source_identifier(), path,
+                    null, ImportResult.FILE_ERROR));
+                
+                return;
             
-            return;
-        }
-        
-        if (request.is_video && analysis.write_result != ImportResult.SUCCESS) {
-            report_outcome_failure(request, new BatchImportResult(job, analysis.final_file,
-                analysis.final_file.get_path(), analysis.final_file.get_path(), null, analysis.write_result));
-            
-            return;
+            default:
+                break;
         }
         
         report_progress(0);
