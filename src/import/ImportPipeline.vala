@@ -29,16 +29,17 @@
 //
 // One file of a folder import that is copied into the library, from its item to its row:
 //
-//   1. The listing makes an ImportRequest for it; BatchImport gives the pipeline a plain ImportItem with its path.
+//   1. The listing makes an ImportRequest for it, which nothing changes after that; BatchImport gives the pipeline a
+//      plain ImportItem with its path and the request (ImportItem.source).
 //   2. A reader reads and hashes it into a FileFacts.
 //   3. A worker analyzes it (LibraryImportStages.analyze(): an ImportAnalysis of one of five kinds) and, if it is a
 //      photo or a video to import, writes its copy into the library, the copy of the camera JPEG of a pair, the
 //      development of a RAW file, and its thumbnails, under the id its row is to have (PhotoTable.reserve_id(): the
-//      thumbnails are named after it). Each goes into the request's record of what the import made
-//      (ImportMadeFiles) and into the import's journal (ImportJournal).
+//      thumbnails are named after it). write() returns the record of it (ImportWritten), whose ImportMadeFiles has
+//      each file, and gives each to the import's journal (ImportJournal). A write that fails undoes what it made.
 //   4. On the main context, ImportDecision.decide() says what the library makes of it, from the outcome and from
 //      what the library has (a duplicate, a photo in the trash or offline, a failure, or a file to import), and
-//      BatchImport.apply() does it: a file to import gets its row, with the id its thumbnails were written under.
+//      BatchImport.apply() does it: a file to import gets its row, with the files and the id of the record.
 //   5. For any other decision, and if the row cannot be made, the committer undoes the record: it deletes what the
 //      import made for the file, and nothing else.
 //
@@ -55,13 +56,14 @@
 // Makes a file that does not exist yet, on the thread that gives the files their order (a camera gives its
 // files one at a time, in order): returns its path, or throws. It may set what else the item has (its
 // associated_path). See ImportItem.lazy().
-public delegate string ImportPrepareFunc(ImportItem item, Cancellable cancellable) throws Error;
+public delegate string ImportPrepareFunc<S>(ImportItem<S> item, Cancellable cancellable) throws Error;
 
-// One file of an import, as the source of the import gives it.
-public class ImportItem {
+// One file of an import, as the source of the import gives it, with what the source knows about it (`source`, of
+// the type S of the source), which the stages get with the file and the committer with its outcome.
+public class ImportItem<S> {
     public string path;
     // for a file that is made when its turn comes; null for a file that is there
-    public ImportPrepareFunc? prepare = null;
+    public ImportPrepareFunc<S>? prepare = null;
     // the place of the file in the enumeration; the pipeline sets it, and the outcomes come back in this order
     public int64 sequence = -1;
     // a file that goes with it and is read with it (the JPEG of a RAW+JPEG pair): FileFacts.associated
@@ -73,8 +75,7 @@ public class ImportItem {
     public BudgetHold? hold = null;
     // the budget of the pipeline, while the item is prepared
     internal ByteBudget? budget = null;
-    // whatever the source wants to get back with the outcome (the job a file came from, for one)
-    public Object? source_data;
+    public S source;
     
     // For prepare: holds `bytes` in the budget of the pipeline for the contents it is about to make, and waits
     // for room. False if the cancellable was cancelled first. The hold goes with the contents to the facts.
@@ -99,33 +100,35 @@ public class ImportItem {
         hold = null;
     }
     
-    public ImportItem(string path, Object? source_data = null) {
+    public ImportItem(string path, S source) {
         this.path = path;
-        this.source_data = source_data;
+        this.source = source;
     }
     
     // A file that is made by `prepare` when the files before it have been given: the files are prepared one at
     // a time, in order, and the pipeline reads, analyzes and writes the ones prepared while it prepares the next.
     // If prepare throws, the file has an outcome with that error, in its place.
-    public ImportItem.lazy(owned ImportPrepareFunc prepare, Object? source_data = null) {
+    public ImportItem.lazy(owned ImportPrepareFunc<S> prepare, S source) {
         this.path = "";
         this.prepare = (owned) prepare;
-        this.source_data = source_data;
+        this.source = source;
     }
 }
 
-// What became of one file: what was made from it, or why nothing was. The bytes of the file are not here any
-// more: they were let go of as soon as the file was analyzed and written.
-public class ImportOutcome<A> {
-    public ImportItem item;
+// What became of one file: its analysis and the record of what was written for it, or why nothing was. The bytes
+// of the file are not here any more: they were let go of as soon as the file was analyzed and written.
+public class ImportOutcome<S, A, W> {
+    public ImportItem<S> item;
     public FileFacts? facts;
     public A? analysis;
+    public W? written;
     public Error? error;
     
-    public ImportOutcome(ImportItem item, FileFacts? facts, A? analysis, Error? error) {
+    public ImportOutcome(ImportItem<S> item, FileFacts? facts, A? analysis, W? written, Error? error) {
         this.item = item;
         this.facts = facts;
         this.analysis = analysis;
+        this.written = written;
         this.error = error;
     }
     
@@ -135,32 +138,34 @@ public class ImportOutcome<A> {
 }
 
 // Takes one outcome on the main context of ImportPipeline.deliver().
-public delegate void ImportOutcomeFunc<A>(ImportOutcome<A> outcome);
+public delegate void ImportOutcomeFunc<S, A, W>(ImportOutcome<S, A, W> outcome);
 
-// What a kind of import does with a file whose bytes are in memory. analyze() and write() are called from the
-// worker threads, many at a time, and must not share anything that is not safe to share.
-public abstract class ImportStages<A> : Object {
+// What a kind of import does with a file whose bytes are in memory: S is what its source knows about a file
+// (ImportItem.source), A what the import knows from the bytes, W the record of what it wrote. analyze() and
+// write() are called from the worker threads, many at a time, and must not share anything that is not safe to
+// share.
+public abstract class ImportStages<S, A, W> : Object {
     // Makes everything that is known from the file: a pure function of the facts. Throws for a file that
     // cannot be imported.
-    public abstract A analyze(FileFacts facts) throws Error;
+    public abstract A analyze(S source, FileFacts facts) throws Error;
     
     // Whether the file that goes with this one (ImportItem.associated_path) is to be read too: asked by a reader
     // when it has read and hashed the file. Called from the reader threads.
-    public virtual bool wants_associated(FileFacts facts) {
+    public virtual bool wants_associated(S source, FileFacts facts) {
         return true;
     }
     
-    // Writes what the import writes for the file, with its bytes still in memory (the copy into the
-    // library, the thumbnails, the developed image of a RAW file).
-    public virtual void write(FileFacts facts, A analysis) throws Error {
-    }
+    // Writes what the import writes for the file, with its bytes still in memory (the copy into the library, the
+    // thumbnails, the developed image of a RAW file), and returns the record of it. A write that throws leaves
+    // nothing behind: the outcome has only the error.
+    public abstract W? write(S source, FileFacts facts, A analysis) throws Error;
 }
 
-private class LoadedFile {
-    public ImportItem item;
+private class LoadedFile<S> {
+    public ImportItem<S> item;
     public FileFacts facts;
     
-    public LoadedFile(ImportItem item, FileFacts facts) {
+    public LoadedFile(ImportItem<S> item, FileFacts facts) {
         this.item = item;
         this.facts = facts;
     }
@@ -169,16 +174,16 @@ private class LoadedFile {
 // The stages of the import (the threads at the top of this file), without knowing what is imported. A file that
 // fails is an outcome with an error, not a gap, so the committer sees it in its place. The outcomes are taken on a
 // main context (deliver()) or by a thread that may wait (take_outcome(), for tests and the headless driver).
-public class ImportPipeline<A> : Object {
-    private ImportStages<A> stages;
+public class ImportPipeline<S, A, W> : Object {
+    private ImportStages<S, A, W> stages;
     private int read_thread_count;
     private int work_thread_count;
     private ByteBudget budget;
     private bool with_md5;
     
-    private BoundedQueue<ImportItem> read_queue;
-    private BoundedQueue<LoadedFile> work_queue;
-    private ReorderBuffer<ImportOutcome<A>> results;
+    private BoundedQueue<ImportItem<S>> read_queue;
+    private BoundedQueue<LoadedFile<S>> work_queue;
+    private ReorderBuffer<ImportOutcome<S, A, W>> results;
     // the most files that are out at a time, from the dispatcher to the outcomes not yet taken
     private int64 window;
     private Cancellable cancellable;
@@ -190,14 +195,14 @@ public class ImportPipeline<A> : Object {
     private bool started = false;
 
     // deliver(): the outcomes go to `deliver_func` on `deliver_context`
-    private ImportOutcomeFunc<A>? deliver_func = null;
+    private ImportOutcomeFunc<S, A, W>? deliver_func = null;
     private MainContext? deliver_context = null;
     private int deliver_priority;
     private int64 deliver_tick_us;
     private int deliver_scheduled = 0;
     private bool delivered_all = false;
     
-    public ImportPipeline(ImportStages<A> stages, int read_threads, int work_threads, int64 budget_bytes,
+    public ImportPipeline(ImportStages<S, A, W> stages, int read_threads, int work_threads, int64 budget_bytes,
         bool with_md5 = false) {
         assert(read_threads >= 1 && work_threads >= 1);
         
@@ -209,19 +214,19 @@ public class ImportPipeline<A> : Object {
     }
     
     // Starts the stages and returns. Take the outcomes with take_outcome() until it gives null.
-    public void start(Gee.List<ImportItem> items, Cancellable? cancellable = null) {
+    public void start(Gee.List<ImportItem<S>> items, Cancellable? cancellable = null) {
         assert(!started);
         started = true;
         this.cancellable = (cancellable != null) ? cancellable : new Cancellable();
         
         // created here and not in a field initializer: the type of A is not known before
-        read_queue = new BoundedQueue<ImportItem>(read_thread_count * 2);
-        work_queue = new BoundedQueue<LoadedFile>(work_thread_count * 2);
+        read_queue = new BoundedQueue<ImportItem<S>>(read_thread_count * 2);
+        work_queue = new BoundedQueue<LoadedFile<S>>(work_thread_count * 2);
         // The dispatcher hands out a file only while it is less than `window` after the next outcome to be
         // taken. The window is not in the reorder buffer: its put() would wait in a worker, and the readers
         // finish files out of order, so the next file could be behind the workers that wait for it.
         window = 4 * (read_thread_count + work_thread_count) + 16;
-        results = new ReorderBuffer<ImportOutcome<A>>();
+        results = new ReorderBuffer<ImportOutcome<S, A, W>>();
         
         readers_running = read_thread_count;
         readers = new Thread<bool>[read_thread_count];
@@ -231,7 +236,7 @@ public class ImportPipeline<A> : Object {
         for (int ctr = 0; ctr < read_thread_count; ctr++)
             readers[ctr] = new Thread<bool>("import-read", read_loop);
         
-        Gee.List<ImportItem> to_do = items;
+        Gee.List<ImportItem<S>> to_do = items;
         dispatcher = new Thread<bool>("import-dispatch", () => { return dispatch_loop(to_do); });
     }
     
@@ -240,7 +245,7 @@ public class ImportPipeline<A> : Object {
     // once, after start(), instead of taking the outcomes with take_outcome(). The outcomes that wait for
     // the context are at most the window (get_outcome_window()): the dispatcher waits while it is full. After
     // the last outcome the threads are joined.
-    public void deliver(owned ImportOutcomeFunc<A> func, MainContext? context = null,
+    public void deliver(owned ImportOutcomeFunc<S, A, W> func, MainContext? context = null,
         int priority = Priority.DEFAULT, int64 tick_us = 10000) {
         assert(started && deliver_func == null);
 
@@ -280,7 +285,7 @@ public class ImportPipeline<A> : Object {
         for (;;) {
             bool timed_out;
             // a deadline that has passed: take what is there, do not wait
-            ImportOutcome<A>? outcome = results.take_until(0, out timed_out);
+            ImportOutcome<S, A, W>? outcome = results.take_until(0, out timed_out);
             if (timed_out)
                 return Source.REMOVE;
 
@@ -309,7 +314,7 @@ public class ImportPipeline<A> : Object {
     }
 
     // The next outcome in the order of the files, waiting for it; null when every file has been given.
-    public ImportOutcome<A>? take_outcome() {
+    public ImportOutcome<S, A, W>? take_outcome() {
         return results.take();
     }
     
@@ -331,9 +336,9 @@ public class ImportPipeline<A> : Object {
         return budget.get_held();
     }
     
-    private bool dispatch_loop(Gee.List<ImportItem> items) {
+    private bool dispatch_loop(Gee.List<ImportItem<S>> items) {
         int64 count = 0;
-        foreach (ImportItem item in items) {
+        foreach (ImportItem<S> item in items) {
             item.sequence = count++;
             results.wait_for_room(item.sequence, window);
             
@@ -344,7 +349,7 @@ public class ImportPipeline<A> : Object {
                     item.path = item.prepare(item, cancellable);
                 } catch (Error err) {
                     item.release_contents();
-                    results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
+                    results.put(item.sequence, new ImportOutcome<S, A, W>(item, null, null, null, err));
                     
                     continue;
                 }
@@ -361,7 +366,7 @@ public class ImportPipeline<A> : Object {
     
     private bool read_loop() {
         for (;;) {
-            ImportItem? item = read_queue.take();
+            ImportItem<S>? item = read_queue.take();
             if (item == null)
                 break;
             
@@ -380,7 +385,7 @@ public class ImportPipeline<A> : Object {
                     facts = BufferedFileReader.read(item.sequence, item.path, with_md5, budget, cancellable,
                         extra);
                 }
-                if (facts.associated == null && item.associated_path != null && stages.wants_associated(facts)) {
+                if (facts.associated == null && item.associated_path != null && stages.wants_associated(item.source, facts)) {
                     try {
                         BufferedFileReader.read_associated(facts, item.associated_path, cancellable);
                     } catch (Error err) {
@@ -390,13 +395,12 @@ public class ImportPipeline<A> : Object {
                     }
                 }
             } catch (Error err) {
-                results.put(item.sequence, new ImportOutcome<A>(item, null, null, err));
+                results.put(item.sequence, new ImportOutcome<S, A, W>(item, null, null, null, err));
                 
                 continue;
             }
             
-            facts.source_data = item.source_data;
-            work_queue.put(new LoadedFile(item, facts));
+            work_queue.put(new LoadedFile<S>(item, facts));
         }
         
         // the last reader ends the work of the workers
@@ -408,18 +412,18 @@ public class ImportPipeline<A> : Object {
     
     private bool work_loop() {
         for (;;) {
-            LoadedFile? loaded = work_queue.take();
+            LoadedFile<S>? loaded = work_queue.take();
             if (loaded == null)
                 break;
             
-            ImportOutcome<A> outcome;
+            ImportOutcome<S, A, W> outcome;
             try {
                 cancellable.set_error_if_cancelled();
-                A analysis = stages.analyze(loaded.facts);
-                stages.write(loaded.facts, analysis);
-                outcome = new ImportOutcome<A>(loaded.item, loaded.facts, analysis, null);
+                A analysis = stages.analyze(loaded.item.source, loaded.facts);
+                W? written = stages.write(loaded.item.source, loaded.facts, analysis);
+                outcome = new ImportOutcome<S, A, W>(loaded.item, loaded.facts, analysis, written, null);
             } catch (Error err) {
-                outcome = new ImportOutcome<A>(loaded.item, loaded.facts, null, err);
+                outcome = new ImportOutcome<S, A, W>(loaded.item, loaded.facts, null, null, err);
             }
             
             // what the budget holds is the bytes of the file: they are not needed after this

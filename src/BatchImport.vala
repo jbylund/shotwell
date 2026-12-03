@@ -11,17 +11,17 @@ private class CompletedImportObject {
     public BatchImportResult batch_result;
     // the picture that the `imported` signal reports for it
     public Gdk.Pixbuf? user_preview;
-    // the request, whose written files are taken off the LibraryMonitor's blacklist when the photo is in the
+    // what was written for it, whose files are taken off the LibraryMonitor's blacklist when the photo is in the
     // collections of the library
-    public ImportRequest request;
+    public ImportMadeFiles made;
     
     public CompletedImportObject(MediaSource source, BatchImportJob original_job, BatchImportResult batch_result,
-        Gdk.Pixbuf? user_preview, ImportRequest request) {
+        Gdk.Pixbuf? user_preview, ImportMadeFiles made) {
         this.source = source;
         this.original_job = original_job;
         this.batch_result = batch_result;
         this.user_preview = user_preview;
-        this.request = request;
+        this.made = made;
     }
 }
 
@@ -80,7 +80,7 @@ public class BatchImport : Object {
     
     // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop, and the
     // journal of the files it writes into the library (for a process that is killed before it registers them)
-    private ImportPipeline<ImportAnalysis>? pipeline = null;
+    private ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>? pipeline = null;
     private ImportJournal? journal = null;
     private Cancellable pipeline_cancellable = new Cancellable();
     private ImportResult abort_result = ImportResult.SUCCESS;
@@ -328,10 +328,9 @@ public class BatchImport : Object {
     // What the library has, for ImportDecision.decide(): its collections and tables, and the contents of the files of
     // this import seen so far
     private class Library : Object, ImportLibraryView {
-#if !NO_DUPE_DETECTION
-        // by XXH3: every file of the import has one, even when the library has none yet
-        private Gee.HashMap<string, File> seen = new Gee.HashMap<string, File>();
-#endif
+        // the index of the workers, which knows the first file of each contents in this import
+        public ImportIndex? index = null;
+        
         
         public Object? photo_of_file(File file, out ImportLibraryState state) {
             LibraryPhotoSourceCollection.State photo_state;
@@ -394,27 +393,27 @@ public class BatchImport : Object {
             return LibraryPhoto.global.get_offline_by_hashes(hashes);
         }
         
-        public File? earlier_in_import(File file, ContentHashes hashes) {
-#if !NO_DUPE_DETECTION
-            string? xxh3 = hashes.xxh3;
-            if (xxh3 == null)
-                return null;
-            if (seen.has_key(xxh3))
-                return seen.get(xxh3);
-            
-            seen.set(xxh3, file);
-#endif
-            return null;
+        public File? earlier_in_import(ContentHashes hashes, int64 sequence) {
+            return index.earlier_in_import(hashes.xxh3, sequence);
         }
     }
     
+    // The file that the reports of an outcome name: its source, but for a download that was written, its copy in
+    // the library (the source is a path on the camera)
+    private static File reported_file(ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        ImportRequest request = outcome.item.source;
+        
+        return (request.job.downloads() && outcome.written != null) ? outcome.written.final_file : request.file;
+    }
+    
     // What decide() needs to know about an outcome
-    private static ImportCase case_of(ImportOutcome<ImportAnalysis> outcome) {
-        ImportRequest request = (ImportRequest) outcome.item.source_data;
+    private static ImportCase case_of(ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        ImportRequest request = outcome.item.source;
         ImportCase file = new ImportCase();
-        file.file = request.file;
+        file.file = reported_file(outcome);
+        file.sequence = outcome.item.sequence;
         file.source_identifier = request.job.get_source_identifier();
-        file.path = request.file.get_path();
+        file.path = file.file.get_path();
         file.is_video = request.is_video;
         file.hashes = (outcome.facts != null) ? outcome.facts.hashes : null;
         file.error = outcome.error;
@@ -425,29 +424,35 @@ public class BatchImport : Object {
             file.analysis_result = analysis.result;
             file.refused_file = analysis.refused_file;
         }
+        // written, and then refused
+        ImportWritten? written = outcome.written;
+        if (written != null && written.refused != ImportResult.SUCCESS) {
+            file.kind = ImportAnalysisKind.REFUSED;
+            file.analysis_result = written.refused;
+            file.refused_file = written.final_file;
+        }
         
         return file;
     }
     
     // Does what ImportDecision.decide() said about the file of an outcome. Every file that is not imported is
     // reported here, after what the import made for it is undone; one that is imported goes on to its thumbnails.
-    private void apply(ImportDecision decision, ImportOutcome<ImportAnalysis> outcome) {
-        ImportRequest request = (ImportRequest) outcome.item.source_data;
-        ImportAnalysis? analysis = outcome.analysis;
+    private void apply(ImportDecision decision, ImportCase case_, ImportOutcome<ImportRequest, ImportAnalysis,
+        ImportWritten> outcome) {
+        ImportRequest request = outcome.item.source;
+        ImportWritten? written = outcome.written;
         BatchImportJob job = request.job;
-        File? file = request.file;
+        File file = case_.file;
         
         if (decision.warning != null)
             warning("%s", decision.warning);
         
-        if (decision.kind != ImportDecisionKind.IMPORT) {
-            request.made.undo();
-            request.release_written();
-        }
+        if (decision.kind != ImportDecisionKind.IMPORT && written != null)
+            written.made.undo();
         
         switch (decision.kind) {
             case ImportDecisionKind.FAILED:
-                report_outcome_failure(request, failure_of(decision, outcome));
+                report_outcome_failure(failure_of(decision, case_, outcome));
                 break;
             
             case ImportDecisionKind.EXISTS:
@@ -465,24 +470,24 @@ public class BatchImport : Object {
             
             case ImportDecisionKind.IMPORT:
                 report_progress(0);
-                import_ready(request, analysis);
+                import_ready(request, outcome.analysis, written);
                 break;
         }
     }
     
     // The report of a file that is not imported, as decide() says it is named
-    private static BatchImportResult failure_of(ImportDecision decision, ImportOutcome<ImportAnalysis> outcome) {
-        ImportRequest request = (ImportRequest) outcome.item.source_data;
-        BatchImportJob job = request.job;
-        File file = request.file;
-        string path = file.get_path();
+    private static BatchImportResult failure_of(ImportDecision decision, ImportCase case_,
+        ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        BatchImportJob job = outcome.item.source.job;
+        File file = case_.file;
+        string path = case_.path;
         
         switch (decision.naming) {
             case ImportReportNaming.FROM_ERROR:
                 return new BatchImportResult.from_error(job, file, path, path, outcome.error, ImportResult.FILE_ERROR);
             
             case ImportReportNaming.BY_REFUSED_FILE:
-                return result_of(job, outcome.analysis.refused_file, decision.result);
+                return result_of(job, case_.refused_file, decision.result);
             
             default:
                 return new BatchImportResult(job, file, job.get_source_identifier(), path, null, decision.result);
@@ -554,17 +559,17 @@ public class BatchImport : Object {
     
     // Puts a file that has been copied and prepared into the library: its row, its tombstone, the RAW developer
     // and the association of its RAW+JPEG pair. What is left to do for it is its thumbnails.
-    private void import_ready(ImportRequest request, ImportAnalysis analysis) {
+    private void import_ready(ImportRequest request, ImportAnalysis analysis, ImportWritten written) {
         // the user cancelled the import: a file whose outcome comes after that is not imported (no row is made for
         // it), as the writer of the thumbnails did not import a photo whose job it had not run yet
         if (cancellable.is_cancelled()) {
-            not_imported(request, analysis, ImportResult.USER_ABORT);
+            not_imported(request, written, ImportResult.USER_ABORT);
             
             return;
         }
         
         PhotoAnalysis? photo_analysis = analysis.photo;
-        Tombstone? tombstone = Tombstone.global.locate(analysis.final_file);
+        Tombstone? tombstone = Tombstone.global.locate(written.final_file);
         if (tombstone != null)
             Tombstone.global.resurrect(tombstone);
     
@@ -573,12 +578,16 @@ public class BatchImport : Object {
         ImportResult result;
         bool regenerate_thumbnails = false;
         if (request.is_video) {
-            result = Video.import_create(analysis.video, out source, analysis.video_id);
+            result = Video.import_create(written.video, out source, written.video_id);
         } else {
-            result = LibraryPhoto.import_create(photo_analysis.row, photo_analysis.keywords,
-                photo_analysis.hierarchical_keywords, out source, analysis.photo_id);
+            // the row is the analysis's, with the file that was written
+            PhotoRow row = photo_analysis.row;
+            row.master.filepath = written.final_file.get_path();
+            row.master.timestamp = written.final_timestamp;
+            result = LibraryPhoto.import_create(row, photo_analysis.keywords,
+                photo_analysis.hierarchical_keywords, out source, written.photo_id);
             if (result != ImportResult.SUCCESS) {
-                not_imported(request, analysis, result);
+                not_imported(request, written, result);
                 
                 return;
             }
@@ -589,12 +598,14 @@ public class BatchImport : Object {
             LibraryPhoto library_photo = source as LibraryPhoto;
             library_photo.block_thumbnail_generation = true;
             
-            if (analysis.final_associated_file != null) {
+            if (written.final_associated_file != null) {
                 // Associate RAW+JPEG in database. A JPEG that the worker has read is added as it is; any other is
                 // read from its file
                 PreparedRawDevelopment? prepared_camera = null;
                 BackingPhotoRow bpr = photo_analysis.camera_backing;
                 if (bpr != null) {
+                    bpr.filepath = written.final_associated_file.get_path();
+                    bpr.timestamp = written.associated_timestamp;
                     prepared_camera = new PreparedRawDevelopment();
                     prepared_camera.developer = RawDeveloper.CAMERA;
                     prepared_camera.row = bpr;
@@ -602,7 +613,7 @@ public class BatchImport : Object {
                 } else {
                     bpr = new BackingPhotoRow();
                     bpr.file_format = PhotoFileFormat.JFIF;
-                    bpr.filepath = analysis.final_associated_file.get_path();
+                    bpr.filepath = written.final_associated_file.get_path();
                 }
                 debug("Associating %s with sibling %s", photo.get_file().get_path(), bpr.filepath);
                 try {
@@ -620,33 +631,33 @@ public class BatchImport : Object {
                     d = RawDeveloper.EMBEDDED;
                 
                 photo.set_default_raw_developer(d);
-                photo.set_raw_developer(d, false, false, photo_analysis.raw_development);
+                photo.set_raw_developer(d, false, false, written.raw_development);
             }
             
             // set_raw_developer() made a different development than the import worker
-            if (photo_analysis.raw_development != null)
-                photo_analysis.raw_development.delete_if_unused();
+            if (written.raw_development != null)
+                written.raw_development.delete_if_unused();
             
             // The import worker made the thumbnails of a RAW+JPEG pair from the image it
             // expected the photo to show. If the photo shows anything else, they are
             // regenerated from what it shows once they have been written, as attaching the
             // camera JPEG with a notification did before
-            if (analysis.final_associated_file != null) {
-                BackingPhotoRow? thumbnails_backing = photo_analysis.thumbnails_backing;
+            if (written.final_associated_file != null) {
+                BackingPhotoRow? thumbnails_backing = written.thumbnails.backing;
                 regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(
-                    photo_analysis.thumbnails_developer, thumbnails_backing);
+                    written.thumbnails.developer, thumbnails_backing);
             }
             library_photo.block_thumbnail_generation = false;
         }
         
         if (result != ImportResult.SUCCESS) {
-            not_imported(request, analysis, result);
+            not_imported(request, written, result);
             
             return;
         }
         
         // the thumbnails are written already, under the id of the row (LibraryImportStages.write_thumbnails())
-        BatchImportResult imported = result_of(request.job, analysis.final_file, result);
+        BatchImportResult imported = result_of(request.job, written.final_file, result);
         manifest.imported.add(source);
         manifest.add_result(imported);
         if (regenerate_thumbnails) {
@@ -654,18 +665,17 @@ public class BatchImport : Object {
             ((LibraryPhoto) source).notify_altered(new Alteration("image", "developer"));
         }
         
-        Gdk.Pixbuf? preview = request.is_video ? analysis.video.thumbnails.get(ThumbnailCache.Size.LARGEST)
-            : photo_analysis.get_preview();
-        display_imported_queue.add(new CompletedImportObject(source, request.job, imported, preview, request));
+        Gdk.Pixbuf? preview = request.is_video ? written.video.thumbnails.get(ThumbnailCache.Size.LARGEST)
+            : written.thumbnails.get_preview();
+        display_imported_queue.add(new CompletedImportObject(source, request.job, imported, preview, written.made));
     }
     
     // The library refused a file that was copied and made ready: what was made for it is not wanted
-    private void not_imported(ImportRequest request, ImportAnalysis analysis, ImportResult result) {
+    private void not_imported(ImportRequest request, ImportWritten written, ImportResult result) {
         debug("on_import_file_completed: %s", result.to_string());
         
-        request.made.undo();
-        request.release_written();
-        file_failed(result_of(request.job, analysis.final_file, result));
+        written.made.undo();
+        file_failed(result_of(request.job, written.final_file, result));
     }
     
     //
@@ -690,15 +700,15 @@ public class BatchImport : Object {
     private void start_import(Gee.List<ImportRequest> requests) {
         // a file that is there is given as it is; a download is made when its turn comes, in the order of the
         // files, on the thread that hands them out (a camera gives one at a time)
-        Gee.ArrayList<ImportItem> items = new Gee.ArrayList<ImportItem>();
+        var items = new Gee.ArrayList<ImportItem<ImportRequest>>();
         foreach (ImportRequest request in requests) {
             if (request.needs_prepare()) {
-                items.add(new ImportItem.lazy(request.prepare, request));
+                items.add(new ImportItem<ImportRequest>.lazy(request.prepare, request));
 #if BENCHMARK
                 ordered_prepare_count++;
 #endif
             } else {
-                ImportItem item = new ImportItem(request.file.get_path(), request);
+                ImportItem<ImportRequest> item = new ImportItem<ImportRequest>(request.file.get_path(), request);
                 item.associated_path = (request.associated != null) ? request.associated.get_path() : null;
                 items.add(item);
             }
@@ -707,18 +717,19 @@ public class BatchImport : Object {
         file_imports_to_perform = items.size;
         
         journal = new ImportJournal(import_roll.import_id);
-        ImportJournal import_journal = journal;
-        foreach (ImportRequest request in requests)
-            request.made.set_listener((file) => { import_journal.add(file); });
         
         // a failure that stops the import (a full disk) is reported for each of the files that are left,
         // as the stages above do; it is not the user's cancel
         cancellable.cancelled.connect(() => { pipeline_cancellable.cancel(); });
         
+#if NO_DUPE_DETECTION
+        library.index = new ImportIndex(new Gee.HashSet<string>(), false);
+#else
+        library.index = new ImportIndex(get_known_hashes());
+#endif
         LibraryImportStages stages = new LibraryImportStages(import_roll.import_id,
-            Config.Facade.get_instance().get_default_raw_developer(),
-            new ImportIndex(get_known_hashes()));
-        pipeline = new ImportPipeline<ImportAnalysis>(stages,
+            Config.Facade.get_instance().get_default_raw_developer(), library.index, journal);
+        pipeline = new ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>(stages,
             (int) tuned("SHOTWELL_HASH_THREADS", READ_THREADS, 64),
             (int) tuned("SHOTWELL_IMPORT_WORKERS", get_work_threads(), 64),
             tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any());
@@ -737,7 +748,7 @@ public class BatchImport : Object {
         return known;
     }
     
-    private void report_outcome_failure(ImportRequest request, BatchImportResult result) {
+    private void report_outcome_failure(BatchImportResult result) {
         file_failed(result);
         
         if (result.result.is_nonuser_abort() && abort_result == ImportResult.SUCCESS) {
@@ -746,12 +757,13 @@ public class BatchImport : Object {
         }
     }
     
-    private void process_outcome(ImportOutcome<ImportAnalysis> outcome) {
+    private void process_outcome(ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
 #endif
-        apply(ImportDecision.decide(case_of(outcome), library, abort_result, untrash_duplicates,
-            mark_duplicates_online), outcome);
+        ImportCase case_ = case_of(outcome);
+        apply(ImportDecision.decide(case_, library, abort_result, untrash_duplicates, mark_duplicates_online),
+            case_, outcome);
     }
     
     //
@@ -793,7 +805,7 @@ public class BatchImport : Object {
         Video.global.import_many(videos);
         // the collections have the photos and the videos now: the LibraryMonitor knows their files
         foreach (CompletedImportObject completed in ready_sources)
-            completed.request.release_written();
+            completed.made.release();
         
         // allow the BatchImportJob to perform final work on the MediaSource
         foreach (MediaSource media in completion_list.keys) {

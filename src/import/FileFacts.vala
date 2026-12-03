@@ -22,8 +22,6 @@ public class FileFacts {
     // the whole file; null once released
     public Bytes? contents;
     public BudgetHold? hold;
-    // what the source of the file gave with it (ImportItem.source_data); the stages know what it is
-    public Object? source_data = null;
     // the file that goes with it, read with it (the JPEG of a RAW+JPEG pair); its bytes are in `hold` too
     public FileFacts? associated = null;
     

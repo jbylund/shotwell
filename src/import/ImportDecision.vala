@@ -53,15 +53,15 @@ public interface ImportLibraryView : Object {
     public abstract Object? offline_photo_of_file(File file);
     public abstract Object? offline_photo_of_hashes(ContentHashes hashes);
 
-    // The file of this import that came earlier with these contents. If there is none, `file` is noted as the one
-    // with them: the one thing that decide() changes.
-    public abstract File? earlier_in_import(File file, ContentHashes hashes);
+    // The file of this import that came before the file at `sequence` with these contents (ImportIndex), or null
+    public abstract File? earlier_in_import(ContentHashes hashes, int64 sequence);
 }
 
 // What decide() knows about one outcome of the pipeline
 public class ImportCase {
-    // the file; null for one that its job could not make
+    // the file, and its place in the order of the files
     public File? file = null;
+    public int64 sequence = -1;
     // how the report names the file otherwise: the source of its job, and its path (or the job's destination)
     public string source_identifier = "";
     public string path = "";
@@ -245,7 +245,7 @@ public class ImportDecision {
         }
 
         // an earlier file of this import, which the library does not know yet
-        File? earlier = library.earlier_in_import(path, hashes);
+        File? earlier = library.earlier_in_import(hashes, file.sequence);
         if (earlier != null) {
             ImportDecision duplicate = exists();
             duplicate.duplicate_file = earlier;

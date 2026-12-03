@@ -5,14 +5,15 @@ string temp_dir;
 
 // the analysis is the size of the file and the first byte; files whose name starts with "bad" fail to
 // analyze, and the ones that "unwritable" fail to write
-class FakeStages : ImportStages<string> {
+// the source and the record are not used: null
+class FakeStages : ImportStages<Object?, string, Object?> {
     public int analyzed = 0;
     public int written = 0;
     public int delay_us = 0;
     public int analyze_calls_at_once = 0;
     public int max_at_once = 0;
 
-    public override string analyze(FileFacts facts) throws Error {
+    public override string analyze(Object? source, FileFacts facts) throws Error {
         int now = AtomicInt.add(ref analyze_calls_at_once, 1) + 1;
         int seen;
         while (now > (seen = AtomicInt.get(ref max_at_once)))
@@ -30,17 +31,19 @@ class FakeStages : ImportStages<string> {
         return "%s:%s".printf(facts.size.to_string(), facts.hashes.xxh3);
     }
 
-    public override void write(FileFacts facts, string analysis) throws Error {
+    public override Object? write(Object? source, FileFacts facts, string analysis) throws Error {
         AtomicInt.add(ref written, 1);
         if (Path.get_basename(facts.path).has_prefix("unwritable"))
             throw new IOError.NO_SPACE("no room for %s", facts.path);
 
         assert(facts.contents != null);
+
+        return null;
     }
 }
 
-Gee.ArrayList<ImportItem> make_files(int count, int bad_every, int unwritable_every) throws Error {
-    var items = new Gee.ArrayList<ImportItem>();
+Gee.ArrayList<ImportItem<Object?>> make_files(int count, int bad_every, int unwritable_every) throws Error {
+    var items = new Gee.ArrayList<ImportItem<Object?>>();
     for (int i = 0; i < count; i++) {
         string prefix = (bad_every > 0 && i % bad_every == bad_every - 1) ? "bad" :
             ((unwritable_every > 0 && i % unwritable_every == unwritable_every - 1) ? "unwritable" : "ok");
@@ -49,21 +52,21 @@ Gee.ArrayList<ImportItem> make_files(int count, int bad_every, int unwritable_ev
         for (int j = 0; j < content.length; j++)
             content[j] = (uint8) ((i + j * 7) % 253);
         FileUtils.set_data(path, content);
-        items.add(new ImportItem(path));
+        items.add(new ImportItem<Object?>(path, null));
     }
 
     return items;
 }
 
 // every outcome, in the order of the files
-Gee.ArrayList<ImportOutcome<string>> run(Gee.ArrayList<ImportItem> items, FakeStages stages, int readers,
+Gee.ArrayList<ImportOutcome<Object?, string, Object?>> run(Gee.ArrayList<ImportItem<Object?>> items, FakeStages stages, int readers,
     int workers, int64 budget, Cancellable? cancellable = null, int cancel_after = -1) throws Error {
-    ImportPipeline<string> pipeline = new ImportPipeline<string>(stages, readers, workers, budget);
+    ImportPipeline<Object?, string, Object?> pipeline = new ImportPipeline<Object?, string, Object?>(stages, readers, workers, budget);
     pipeline.start(items, cancellable);
 
-    var outcomes = new Gee.ArrayList<ImportOutcome<string>>();
+    var outcomes = new Gee.ArrayList<ImportOutcome<Object?, string, Object?>>();
     for (;;) {
-        ImportOutcome<string>? outcome = pipeline.take_outcome();
+        ImportOutcome<Object?, string, Object?>? outcome = pipeline.take_outcome();
         if (outcome == null)
             break;
         outcomes.add(outcome);
@@ -82,10 +85,10 @@ void lazy_files_are_made_in_order_one_at_a_time() throws Error {
     var made = new Gee.ArrayList<int>();
     int at_once = 0;
     int max_at_once = 0;
-    var items = new Gee.ArrayList<ImportItem>();
+    var items = new Gee.ArrayList<ImportItem<Object?>>();
     for (int i = 0; i < 60; i++) {
         int number = i;
-        items.add(new ImportItem.lazy((item, cancellable) => {
+        items.add(new ImportItem<Object?>.lazy((item, cancellable) => {
             int now = AtomicInt.add(ref at_once, 1) + 1;
             if (now > max_at_once)
                 max_at_once = now;
@@ -100,7 +103,7 @@ void lazy_files_are_made_in_order_one_at_a_time() throws Error {
             FileUtils.set_data(path, "file number %d".data);
 
             return path;
-        }));
+        }, null));
     }
 
     var outcomes = run(items, new FakeStages(), 3, 5, 1 << 20);
@@ -178,7 +181,7 @@ void a_failure_is_an_outcome_in_its_place() throws Error {
 
 void a_file_that_is_not_there_is_a_failure() throws Error {
     var items = make_files(5, 0, 0);
-    items.insert(2, new ImportItem(Path.build_filename(temp_dir, "missing")));
+    items.insert(2, new ImportItem<Object?>(Path.build_filename(temp_dir, "missing"), null));
     var outcomes = run(items, new FakeStages(), 2, 2, 1 << 20);
 
     assert(outcomes.size == 6);
@@ -217,17 +220,17 @@ void cancelling_leaves_an_outcome_for_every_file_and_holds_nothing() throws Erro
 }
 
 void an_empty_import_ends() throws Error {
-    var outcomes = run(new Gee.ArrayList<ImportItem>(), new FakeStages(), 2, 2, 1000);
+    var outcomes = run(new Gee.ArrayList<ImportItem<Object?>>(), new FakeStages(), 2, 2, 1000);
     assert(outcomes.size == 0);
 }
 
 // A first file that takes long to read, and many small ones after it: the readers finish them out of order. The
 // small files must not fill the room of the outcomes so that the first one cannot get to a worker.
 void a_slow_first_file_does_not_stop_the_others() throws Error {
-    var items = new Gee.ArrayList<ImportItem>();
+    var items = new Gee.ArrayList<ImportItem<Object?>>();
     string big = Path.build_filename(temp_dir, "ok-big");
     FileUtils.set_data(big, new uint8[96 * 1024 * 1024]);
-    items.add(new ImportItem(big));
+    items.add(new ImportItem<Object?>(big, null));
     items.add_all(make_files(400, 0, 0));
 
     var outcomes = run(items, new FakeStages(), 3, 1, 1024 * 1024 * 1024);
@@ -242,17 +245,17 @@ class PairStages : FakeStages {
     public bool want = true;
     public int with_associated = 0;
     
-    public override bool wants_associated(FileFacts facts) {
+    public override bool wants_associated(Object? source, FileFacts facts) {
         return want;
     }
     
-    public override string analyze(FileFacts facts) throws Error {
+    public override string analyze(Object? source, FileFacts facts) throws Error {
         if (facts.associated != null) {
             assert(facts.associated.contents != null && facts.associated.size == 7);
             AtomicInt.add(ref with_associated, 1);
         }
         
-        return base.analyze(facts);
+        return base.analyze(source, facts);
     }
 }
 
@@ -281,16 +284,16 @@ void an_associated_file_is_read_with_its_file() throws Error {
 
 // deliver(): every outcome on the thread of the main context, in the order of the files, and the outcomes that
 // wait for a slow main context are at most the window (and the files the workers hold)
-Gee.ArrayList<ImportOutcome<string>> run_delivered(Gee.ArrayList<ImportItem> items, FakeStages stages,
+Gee.ArrayList<ImportOutcome<Object?, string, Object?>> run_delivered(Gee.ArrayList<ImportItem<Object?>> items, FakeStages stages,
     int readers, int workers, int consumer_delay_us, out int64 most_waiting, out int64 window) {
     MainContext context = new MainContext();
     MainLoop loop = new MainLoop(context);
-    ImportPipeline<string> pipeline = new ImportPipeline<string>(stages, readers, workers, 1 << 20);
+    ImportPipeline<Object?, string, Object?> pipeline = new ImportPipeline<Object?, string, Object?>(stages, readers, workers, 1 << 20);
     pipeline.start(items);
     window = pipeline.get_outcome_window();
 
     unowned Thread<void*> main_thread = Thread.self<void*>();
-    var outcomes = new Gee.ArrayList<ImportOutcome<string>>();
+    var outcomes = new Gee.ArrayList<ImportOutcome<Object?, string, Object?>>();
     int64 most = 0;
     pipeline.deliver((outcome) => {
         assert(Thread.self<void*>() == main_thread);

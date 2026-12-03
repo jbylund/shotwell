@@ -153,8 +153,7 @@ public class ImportList {
         foreach (Gee.Map.Entry<int, int> pair in pairs.entries) {
             ImportRequest jpeg = requests.get(pair.value);
             ImportRequest raw = requests.get(pair.key);
-            raw.associated = jpeg.file;
-            raw.associated_job = jpeg.job;
+            requests.set(pair.key, new ImportRequest(raw.job, raw.file, jpeg.file, jpeg.job, raw.copy_to_library));
             is_paired_jpeg[pair.value] = true;
         }
         

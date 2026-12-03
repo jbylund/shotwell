@@ -3,33 +3,21 @@
  */
 
 // The part of the import of files into the library that is done by the workers of the pipeline, before and
-// without the main thread: how a file is analyzed and written (LibraryImportStages), and what has to be
-// known about it (ImportRequest) and made of it (ImportAnalysis). What the library decides about the outcomes is in
-// BatchImport.
+// without the main thread: how a file is analyzed and written (LibraryImportStages), what the source of the import
+// knows about it (ImportRequest), what is known from its bytes (ImportAnalysis), and what was written for it
+// (ImportWritten). What the library decides about the outcomes is in BatchImport.
 
-// A file of an import, with what the source of the import knows about it
+// A file of an import, with what the source of the import knows about it. The listing makes it, and nothing
+// changes it after that.
 public class ImportRequest : Object {
-    public BatchImportJob job;
-    // the file, or for a download the path the job has it under
-    public File file;
-    public File? associated;
-    public BatchImportJob? associated_job;
-    public bool copy_to_library;
-    public bool is_video = false;
-    
-    // what the import made in the library for the file, undone if it is not imported
-    public ImportMadeFiles made = new ImportMadeFiles();
-    // The files that the import wrote into the library for it, blacklisted from the LibraryMonitor until the photo
-    // is in the collections of the library: the monitor looks for a file there, and the photo is added only when
-    // BatchImport hands it over, after its thumbnails
-    public Gee.ArrayList<File> written = new Gee.ArrayList<File>();
-    
-    // Takes the files that were written off the blacklist
-    public void release_written() {
-        foreach (File file in written)
-            LibraryMonitor.unblacklist_file(file);
-        written.clear();
-    }
+    public BatchImportJob job { get; private set; }
+    // the file, or for a download the path the job has it under (the path on the camera)
+    public File file { get; private set; }
+    // the JPEG that the camera made with a RAW file, and its job
+    public File? associated { get; private set; }
+    public BatchImportJob? associated_job { get; private set; }
+    public bool copy_to_library { get; private set; }
+    public bool is_video { get; private set; }
     
     public ImportRequest(BatchImportJob job, File file, File? associated, BatchImportJob? associated_job,
         bool copy_to_library) {
@@ -49,9 +37,8 @@ public class ImportRequest : Object {
     // Downloads the bytes of the file, and of its associated file, into the item, held in the budget of the
     // pipeline: called by the pipeline on the thread that orders the files, for one file at a time, in the order
     // of the files (a camera cannot give two at once). The readers take the bytes from the item, and the stages
-    // write them. Until then `file` and `associated` are where the job has them (the path on the camera), and
-    // name them in a report. Returns the path of the file, and gives the item the path of the associated file.
-    public string prepare(ImportItem item, Cancellable cancellable) throws Error {
+    // write them. Returns the path of the file, and gives the item the path of the associated file.
+    public string prepare(ImportItem<ImportRequest> item, Cancellable cancellable) throws Error {
         uint64 size = job.get_download_size() + ((associated_job != null) ? associated_job.get_download_size() : 0);
         if (size > 0 && !item.reserve((int64) size, cancellable))
             throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
@@ -74,21 +61,14 @@ public class ImportRequest : Object {
     }
 }
 
-// What the workers of an import made of a file (ImportAnalysisKind, in ImportDecision.vala). Each kind has the fields that are set for it: `result` for the
-// two kinds that are refused, `refused_file` for REFUSED, `photo` for PHOTO, `video` for VIDEO, and the files
-// written for a photo or a video (a video that is refused after it was written keeps them).
+// What the workers of an import know of a file from its bytes (ImportAnalysisKind, in ImportDecision.vala). Each
+// kind has the fields that are set for it: `result` for the two kinds that are refused, `refused_file` for
+// REFUSED, `photo` for PHOTO. Nothing changes it after analyze().
 public class ImportAnalysis {
     public ImportAnalysisKind kind;
     public ImportResult result = ImportResult.SUCCESS;
     public File? refused_file = null;
     public PhotoAnalysis? photo = null;
-    public VideoImportParams? video = null;
-    public File? final_file = null;
-    // the copy of the camera JPEG of a pair
-    public File? final_associated_file = null;
-    // the id the row of the photo or the video is to have: the thumbnails are written under it (write())
-    public PhotoID photo_id = PhotoID();
-    public VideoID video_id = VideoID();
     
     private ImportAnalysis(ImportAnalysisKind kind) {
         this.kind = kind;
@@ -118,38 +98,56 @@ public class ImportAnalysis {
         this(ImportAnalysisKind.VIDEO);
     }
     
-    // A photo or a video that was written and then could not be imported (a video that could not be made ready,
-    // thumbnails that could not be written): refused, and the report names what was written for it
-    public void refuse_written(ImportResult result) {
-        assert(is_kept() && final_file != null);
-        
-        kind = ImportAnalysisKind.REFUSED;
-        this.result = result;
-        refused_file = final_file;
-    }
-    
     // The file is to be imported
     public bool is_kept() {
         return kind == ImportAnalysisKind.PHOTO || kind == ImportAnalysisKind.VIDEO;
     }
 }
 
+// What the workers wrote for a photo or a video (LibraryImportStages.write()): its file in the library, the copy of
+// the camera JPEG of a pair and the modification times of both, the development of a RAW file, the thumbnails
+// and the id they are written under, the video made ready, and the record of it all, which is undone if the
+// file is not imported. A file that was written and then could not be imported (a video that cannot be made
+// ready, thumbnails that cannot be written) is `refused`, and its report names `final_file`.
+public class ImportWritten {
+    public ImportMadeFiles made;
+    public File final_file;
+    public DateTime? final_timestamp = null;
+    public File? final_associated_file = null;
+    public DateTime? associated_timestamp = null;
+    public PreparedRawDevelopment? raw_development = null;
+    // the thumbnails that were written for a photo
+    public PhotoThumbnails? thumbnails = null;
+    public VideoImportParams? video = null;
+    // the id the row of the photo or the video is to have: the thumbnails are written under it
+    public PhotoID photo_id = PhotoID();
+    public VideoID video_id = VideoID();
+    public ImportResult refused = ImportResult.SUCCESS;
+    
+    public ImportWritten(owned ImportMadeFiles made) {
+        this.made = (owned) made;
+    }
+}
+
 // The part of an import that is done by the pipeline's workers (ImportStages): the analysis of a file from
 // its bytes and its copy into the library.
-public class LibraryImportStages : ImportStages<ImportAnalysis> {
+public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, ImportWritten> {
     private ImportID import_id;
     private RawDeveloper default_raw_developer;
     private ImportIndex index;
+    private ImportJournal journal;
 #if BENCHMARK
     // for the equivalence matrix: every n-th file fails, or is skipped
     private int fail_every = 0;
     private int skip_every = 0;
 #endif
     
-    public LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index) {
+    public LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index,
+        ImportJournal journal) {
         this.import_id = import_id;
         this.default_raw_developer = default_raw_developer;
         this.index = index;
+        this.journal = journal;
 #if BENCHMARK
         fail_every = get_test_variable("SHOTWELL_FAIL_EVERY");
         skip_every = get_test_variable("SHOTWELL_SKIP_EVERY");
@@ -166,12 +164,11 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
     
     // The JPEG of a pair whose RAW file the library has is not read: the RAW file is a duplicate, and nothing is
     // made of either
-    public override bool wants_associated(FileFacts facts) {
+    public override bool wants_associated(ImportRequest request, FileFacts facts) {
         return !index.in_library(facts.hashes.xxh3);
     }
     
-    public override ImportAnalysis analyze(FileFacts facts) throws Error {
-        ImportRequest request = (ImportRequest) facts.source_data;
+    public override ImportAnalysis analyze(ImportRequest request, FileFacts facts) throws Error {
         File file = request.file;
         
         PhotoFileFormat format = PhotoFileFormat.get_by_file_extension(file);
@@ -194,7 +191,7 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
             return new ImportAnalysis.refused_by_name(ImportResult.NOT_A_FILE);
 #endif
         
-        if (index.is_duplicate(facts.hashes.xxh3, facts.sequence))
+        if (index.is_duplicate(facts.hashes.xxh3, facts.sequence, file))
             return new ImportAnalysis.skipped();
         
         // a video is made ready when it is written; a photo is analyzed from its bytes
@@ -213,149 +210,154 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         return new ImportAnalysis.of_photo(photo);
     }
     
-    public override void write(FileFacts facts, ImportAnalysis analysis) throws Error {
+    // Writes a photo or a video to import, and returns the record of it; null for any other file. A write that
+    // fails undoes what it made, and throws.
+    public override ImportWritten write(ImportRequest request, FileFacts facts, ImportAnalysis analysis)
+        throws Error {
         if (!analysis.is_kept())
-            return;
+            return null;
         
-        ImportRequest request = (ImportRequest) facts.source_data;
-        if (request.is_video) {
-            write_video(facts, request, analysis);
+        ImportWritten written = new ImportWritten(new ImportMadeFiles(journal.add, LibraryMonitor.unblacklist_file));
+        try {
+            if (request.is_video)
+                write_video(request, facts, written);
+            else
+                write_photo(request, facts, analysis.photo, written);
+        } catch (Error err) {
+            written.made.undo();
             
-            return;
+            throw err;
         }
         
-        PhotoAnalysis photo = analysis.photo;
-        // the copy is made from the bytes that were read, not by reading the file again, and so are a download's
-        // files, named as the job's prepare() would have named them. What is written goes into the record of the
-        // request before the file is made under its name.
+        return written;
+    }
+    
+    // The file in the library: the copy is made from the bytes that were read, not by reading the file again, and
+    // so is a download, named from what its job gives (BatchImportJob.get_download_metadata() and
+    // get_download_time()). What is written goes into the record before the file is made under its name, and the
+    // writer leaves it blacklisted. A file that is not copied is imported where it is.
+    private File write_file(ImportRequest request, FileFacts facts, MediaMetadata? metadata, ImportWritten written)
+        throws Error {
         File final_file = request.file;
         if (request.job.downloads()) {
             final_file = LibraryFiles.write_download(request.job.get_basename(),
                 request.job.get_download_metadata(), request.job.get_download_time(), facts.contents,
-                request.job.get_download_attributes(), (named) => { request.made.add(named); });
-            request.written.add(final_file);
-            request.file = final_file;
+                request.job.get_download_attributes(), written.made.add);
+            written.made.hold(final_file);
+            // the reports name a download by its copy (BatchImport.reported_file())
+            index.rename(facts.hashes.xxh3, facts.sequence, final_file);
         } else if (request.copies_file()) {
-            final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true,
-                (named) => { request.made.add(named); });
-            request.written.add(final_file);
+            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true, written.made.add);
+            written.made.hold(final_file);
         }
         
-        analysis.final_file = final_file;
-        photo.row.master.filepath = final_file.get_path();
-        // the row has the modification time of the file in the library, whatever the copy gave it
-        photo.row.master.timestamp = query_file_modified(final_file);
+        written.final_file = final_file;
         
-        // the camera JPEG of a pair, the same way, and its row
+        return final_file;
+    }
+    
+    private void write_photo(ImportRequest request, FileFacts facts, PhotoAnalysis photo, ImportWritten written)
+        throws Error {
+        File final_file = write_file(request, facts, photo.metadata, written);
+        // the row has the modification time of the file in the library, whatever the copy gave it
+        written.final_timestamp = query_file_modified(final_file);
+        
+        // the camera JPEG of a pair, the same way
         if (request.associated != null) {
             File camera_file = request.associated;
             if (request.job.downloads()) {
                 if (facts.associated == null)
                     throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
                 camera_file = LibraryFiles.write_download_next_to(final_file, request.associated_job.get_basename(),
-                    facts.associated.contents, request.associated_job.get_download_attributes(), (named) => { request.made.add(named); });
-                request.written.add(camera_file);
-                request.associated = camera_file;
+                    facts.associated.contents, request.associated_job.get_download_attributes(), written.made.add);
+                written.made.hold(camera_file);
             } else if (request.copies_file()) {
                 camera_file = (photo.camera_contents != null)
                     ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true,
-                        (named) => { request.made.add(named); })
-                    : LibraryFiles.duplicate(request.associated, null, true, true,
-                        (named) => { request.made.add(named); });
-                request.written.add(camera_file);
+                        written.made.add)
+                    : LibraryFiles.duplicate(request.associated, null, true, true, written.made.add);
+                written.made.hold(camera_file);
             }
             
-            analysis.final_associated_file = camera_file;
-            if (photo.camera_backing != null) {
-                photo.camera_backing.filepath = camera_file.get_path();
-                photo.camera_backing.timestamp = query_file_modified(camera_file);
-            }
+            written.final_associated_file = camera_file;
+            if (photo.camera_backing != null)
+                written.associated_timestamp = query_file_modified(camera_file);
         }
         
         // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
         // thread (the default developer decides what is made)
+        written.thumbnails = photo.thumbnails;
         if (photo.row.master.file_format == PhotoFileFormat.RAW) {
-            photo.raw_development = Photo.prepare_raw_development_for_import(final_file,
-                analysis.final_associated_file != null, default_raw_developer, photo.metadata, facts.contents);
-            PreparedRawDevelopment? made_development = photo.raw_development;
-            if (made_development != null) {
-                request.made.add_undo(() => { made_development.delete_if_unused(); });
-                if (made_development.row != null)
-                    request.made.note(File.new_for_path(made_development.row.filepath));
+            PreparedRawDevelopment? development = Photo.prepare_raw_development_for_import(final_file,
+                written.final_associated_file != null, default_raw_developer, photo.metadata, facts.contents);
+            written.raw_development = development;
+            if (development != null) {
+                written.made.add_undo(() => { development.delete_if_unused(); });
+                if (development.row != null)
+                    written.made.note(File.new_for_path(development.row.filepath));
             }
             
             // a pair whose photo shows a development of the RAW file has the thumbnails of that image
-            PreparedRawDevelopment? development = photo.raw_development;
-            if (analysis.final_associated_file != null && photo.camera_backing == null && development != null
+            if (written.final_associated_file != null && photo.camera_backing == null && development != null
                 && development.row != null && development.readable)
-                PhotoAnalyzer.make_development_thumbnails(photo, development.row, development.developer);
+                written.thumbnails = PhotoAnalyzer.make_development_thumbnails(photo.thumbnails,
+                    final_file.get_path(), development.row, development.developer);
         }
         
-        write_thumbnails(request, analysis);
+        write_thumbnails(request, photo.row.master.file_format, written);
     }
     
     // The row of the photo or the video gets its id now, and its thumbnails are written under it, as the thumbnail
-    // cache keeps them (Photo.get_preferred_thumbnail_format(), Video.get_preferred_thumbnail_format()), and go into
-    // the record. A photo whose thumbnails cannot be written is not imported, with the result of the error.
-    private void write_thumbnails(ImportRequest request, ImportAnalysis analysis) {
+    // cache keeps them (Photo.get_preferred_thumbnail_format() from the photo's `format`,
+    // Video.get_preferred_thumbnail_format()), and go into the record. A photo whose thumbnails cannot be written is
+    // not imported, with the result of the error.
+    private void write_thumbnails(ImportRequest request, PhotoFileFormat format, ImportWritten written) {
         try {
-            File[] written;
-            if (analysis.video != null) {
-                analysis.video_id = VideoTable.get_instance().reserve_id();
-                written = ThumbnailCache.write_pixbufs_for(Video.thumbnail_name_for(analysis.video_id),
-                    analysis.video.thumbnails, PhotoFileFormat.get_system_default_format(),
-                    (file) => { request.made.add(file); });
+            if (written.video != null) {
+                written.video_id = VideoTable.get_instance().reserve_id();
+                ThumbnailCache.write_pixbufs_for(Video.thumbnail_name_for(written.video_id),
+                    written.video.thumbnails, PhotoFileFormat.get_system_default_format(), written.made.add);
             } else {
-                analysis.photo_id = PhotoTable.get_instance().reserve_id();
-                string name = Photo.thumbnail_name_for(analysis.photo_id);
-                PhotoFileFormat format = analysis.photo.row.master.file_format;
-                written = (analysis.photo.thumbnails != null)
-                    ? ThumbnailCache.write_encoded_for(name, analysis.photo.thumbnails,
-                        (file) => { request.made.add(file); })
-                    : ThumbnailCache.write_pixbufs_for(name, analysis.photo.pixbuf_thumbnails,
+                written.photo_id = PhotoTable.get_instance().reserve_id();
+                string name = Photo.thumbnail_name_for(written.photo_id);
+                PhotoThumbnails thumbnails = written.thumbnails;
+                if (thumbnails.encoded != null)
+                    ThumbnailCache.write_encoded_for(name, thumbnails.encoded, written.made.add);
+                else
+                    ThumbnailCache.write_pixbufs_for(name, thumbnails.pixbufs,
                         format.can_write_image() ? format : PhotoFileFormat.get_system_default_format(),
-                        (file) => { request.made.add(file); });
+                        written.made.add);
             }
         } catch (Error err) {
             warning("Not importing %s: unable to write its thumbnails: %s", request.file.get_path(), err.message);
-            analysis.refuse_written(ImportResult.convert_error(err, ImportResult.FILE_ERROR));
+            written.refused = ImportResult.convert_error(err, ImportResult.FILE_ERROR);
         }
     }
     
-    private void write_video(FileFacts facts, ImportRequest request, ImportAnalysis analysis) throws Error {
-        // the copy is made from the bytes that were read, in the folder that the metadata of the video gives, as
-        // LibraryFiles.duplicate() chooses it; GStreamer then reads what it needs of the copy (the preview frame,
-        // the duration) and the metadata again
-        File final_file = request.file;
-        if (request.job.downloads()) {
-            final_file = LibraryFiles.write_download(request.job.get_basename(),
-                request.job.get_download_metadata(), request.job.get_download_time(), facts.contents,
-                request.job.get_download_attributes(), (named) => { request.made.add(named); });
-            request.written.add(final_file);
-            request.file = final_file;
-        } else if (request.copies_file()) {
-            VideoMetadata? metadata = null;
+    private void write_video(ImportRequest request, FileFacts facts, ImportWritten written) throws Error {
+        // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
+        // it; GStreamer then reads what it needs of the copy (the preview frame, the duration) and the metadata
+        // again
+        VideoMetadata? metadata = null;
+        if (!request.job.downloads() && request.copies_file()) {
             try {
                 metadata = new VideoReader(request.file).read_metadata();
             } catch (Error err) {
                 // the folder is chosen by the modification time of the file, as duplicate() does
             }
-            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true,
-                (named) => { request.made.add(named); });
-            request.written.add(final_file);
         }
+        File final_file = write_file(request, facts, metadata, written);
         
-        analysis.final_file = final_file;
-        analysis.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
+        written.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());
         // a video that cannot be made ready is refused, and what was written for it is undone with the others
-        ImportResult ready = VideoReader.prepare_for_import(analysis.video);
+        ImportResult ready = VideoReader.prepare_for_import(written.video);
         if (ready != ImportResult.SUCCESS) {
-            analysis.refuse_written(ready);
+            written.refused = ready;
             
             return;
         }
         
-        write_thumbnails(request, analysis);
+        write_thumbnails(request, PhotoFileFormat.UNKNOWN, written);
     }
 }

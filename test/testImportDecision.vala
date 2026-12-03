@@ -29,7 +29,7 @@ class FakeLibrary : Object, ImportLibraryView {
     public Source? offline_photo_by_hashes = null;
     public File? earlier = null;
 
-    // what decide() did with it
+    // what decide() asked: an earlier file of the import, and there was none
     public bool noted = false;
     public bool by_hashes = false;
 
@@ -86,7 +86,7 @@ class FakeLibrary : Object, ImportLibraryView {
         return offline_photo_by_hashes;
     }
 
-    public File? earlier_in_import(File file, ContentHashes hashes) {
+    public File? earlier_in_import(ContentHashes hashes, int64 sequence) {
         if (earlier == null)
             noted = true;
         return earlier;

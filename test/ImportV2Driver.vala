@@ -57,14 +57,15 @@ void size_rule(int width, int height, out int[] widths, out int[] heights) {
     }
 }
 
-class DriverStages : ImportStages<JpegAnalysis> {
-    public override JpegAnalysis analyze(FileFacts facts) throws Error {
+// the source and the record are not used: null
+class DriverStages : ImportStages<Object?, JpegAnalysis, Object?> {
+    public override JpegAnalysis analyze(Object? source, FileFacts facts) throws Error {
         return JpegAnalyzer.analyze(facts.contents, size_rule);
     }
 
-    public override void write(FileFacts facts, JpegAnalysis analysis) throws Error {
+    public override Object? write(Object? source, FileFacts facts, JpegAnalysis analysis) throws Error {
         if (!opt_write)
-            return;
+            return null;
 
         int[] sizes = { 512, 360, 128 };
         for (int k = 0; k < analysis.thumbnails.length; k++) {
@@ -74,6 +75,8 @@ class DriverStages : ImportStages<JpegAnalysis> {
 
         if (opt_copy)
             FileUtils.set_data("%s/library/%02x/IMG_%08lld.JPG".printf(out_dir, (int) (facts.sequence & 0xff), facts.sequence), facts.contents.get_data());
+
+        return null;
     }
 }
 
@@ -97,13 +100,13 @@ int main(string[] args) {
     }
     out_dir = args[ai + 1];
 
-    var items = new Gee.ArrayList<ImportItem>();
+    var items = new Gee.ArrayList<ImportItem<Object?>>();
     try {
         string list;
         FileUtils.get_contents(args[ai], out list);
         foreach (string line in list.split("\n"))
             if (line.length > 0)
-                items.add(new ImportItem(line));
+                items.add(new ImportItem<Object?>(line, null));
     } catch (Error err) {
         stderr.printf("%s\n", err.message);
         return 1;
@@ -131,7 +134,7 @@ int main(string[] args) {
             "import_id,event_id,xxh3,thumbnail_xxh3,time_created,file_format,flags,rating) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", -1, out insert);
     }
 
-    ImportPipeline<JpegAnalysis> pipeline = new ImportPipeline<JpegAnalysis>(new DriverStages(), readers, workers, (int64) budget_mb << 20);
+    ImportPipeline<Object?, JpegAnalysis, Object?> pipeline = new ImportPipeline<Object?, JpegAnalysis, Object?>(new DriverStages(), readers, workers, (int64) budget_mb << 20);
     int64 t0 = get_monotonic_time();
     pipeline.start(items);
 
@@ -139,7 +142,7 @@ int main(string[] args) {
     int64 bytes = 0;
     try {
         for (;;) {
-            ImportOutcome<JpegAnalysis>? outcome = pipeline.take_outcome();
+            ImportOutcome<Object?, JpegAnalysis, Object?>? outcome = pipeline.take_outcome();
             if (outcome == null)
                 break;
 

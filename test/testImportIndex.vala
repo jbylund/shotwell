@@ -56,10 +56,43 @@ void many_threads_agree_on_the_winner() {
     assert(index.is_duplicate("same", 1000));
 }
 
+// the committer is told the name of the first file of the contents, for a later file only
+void the_first_file_is_named_for_a_later_one() {
+    ImportIndex index = new ImportIndex(new Gee.HashSet<string>());
+    File first = File.new_for_path("/a/first.jpg");
+    assert(!index.is_duplicate("x", 4, first));
+    assert(index.is_duplicate("x", 7, File.new_for_path("/a/later.jpg")));
+    assert(index.earlier_in_import("x", 7).equal(first));
+    assert(index.earlier_in_import("x", 4) == null);
+    assert(index.earlier_in_import("x", 2) == null);
+    assert(index.earlier_in_import("y", 7) == null);
+    assert(index.earlier_in_import(null, 7) == null);
+    
+    // a rename is of the first file only
+    File copy = File.new_for_path("/library/first.jpg");
+    index.rename("x", 7, File.new_for_path("/library/later.jpg"));
+    index.rename("x", 4, copy);
+    assert(index.earlier_in_import("x", 7).equal(copy));
+}
+
+// a build without the detection of duplicates: nothing is one
+void without_detection_nothing_is_a_duplicate() {
+    var contents = new Gee.HashSet<string>();
+    contents.add("aaa");
+    ImportIndex index = new ImportIndex(contents, false);
+    assert(!index.in_library("aaa"));
+    assert(!index.is_duplicate("aaa", 0));
+    assert(!index.is_duplicate("x", 3, File.new_for_path("/a/first.jpg")));
+    assert(!index.is_duplicate("x", 5));
+    assert(index.earlier_in_import("x", 5) == null);
+}
+
 void main(string[] args) {
     Test.init(ref args);
     Test.add_func("/import-index/library", library_contents_are_duplicates);
     Test.add_func("/import-index/order", the_first_file_of_the_import_is_not_a_duplicate_in_any_order);
     Test.add_func("/import-index/threads", many_threads_agree_on_the_winner);
+    Test.add_func("/import-index/earlier", the_first_file_is_named_for_a_later_one);
+    Test.add_func("/import-index/no-detection", without_detection_nothing_is_a_duplicate);
     Test.run();
 }
