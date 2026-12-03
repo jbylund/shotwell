@@ -172,7 +172,23 @@ With 10 runs the difference is clear: **the main thread does 44 µs more per fil
 | `main_display_imported_timer` (13 calls) | 258.5 | 283.8 |
 | `main_thumbnail_writer_completed` | 0.5 | 0 (gone) |
 
-Where in those two the time goes is not measured. The likely difference: when a photo joins the collections and the views, its thumbnails now exist on disk already, where in the baseline they were still to be written. The goal makes an added main-thread cost at P8 the owner's decision; it is not decided.
+**Profile.** P8 with perf on the main thread (`PERF_TEST=1`, `shotwell-bench:p8dbg`), 2 runs each, interleaved. perf could not name most frames: the return addresses carry arm64 pointer-authentication bits. A scratch script masked them off and named them with `addr2line` from the process's memory maps.
+
+- The main thread is on the CPU as much in one build as in the other. Main-thread samples: `ids-base` 2,082 and 2,188, `ids-i7` 2,049 and 2,176. Inclusive samples of the main loop (`g_main_context_iteration`): 761 and 775, against 774 and 757.
+- No function of the import, the collections or the views takes more than a few samples more. The largest differences are GTK's drawing (`gsk_render_node_draw_full`, 30 samples fewer in `ids-i7`) and `event_generate_event` (11 more). At this rate one sample is about 0.7 µs per file, so 44 µs per file would be about 66 samples.
+- The wakeups of other threads from the main thread are the same: 227 against 232 samples, nearly all of them GTK's drawing (`gdk_parallel_task_run`).
+
+From the 10 runs:
+
+| Median of 10 | `ids-base` | `ids-i7` |
+|---|---|---|
+| CPU of the process (user + system), s | 18.25 | 18.31 |
+| Wall time of the import, s | 1.86 | 1.84 |
+| `main_thread_busy_fraction` | 1.061 | 1.141 |
+
+**What it shows:** the main thread does not do more work, the process uses the same CPU, and the import takes the same time. What is longer is the wall time inside the main thread's callbacks (`main_thread_callbacks_s` is wall time, perf counts time on the CPU). This fits the main thread waiting for a CPU more often: the workers now write the thumbnails during the import, on a machine at load 8. It is not proven, because there is no per-thread CPU counter in the results.
+
+The goal makes an added main-thread cost at P8 the owner's decision; it is not decided.
 
 The other cases on `ids-i7`, 3 runs each, load 8:
 
@@ -226,7 +242,7 @@ What is simpler, beyond the line count:
 
 ## Not done or not checked
 
-1. **The main thread at P8 is 44 µs per file higher (7%)**, in `flush_ready_sources()` and `display_imported_timer()` (see "Speed"). This is the owner's decision. Why those two take longer is not measured (no profile).
+1. **The main thread at P8 is 44 µs per file higher (7%) in wall time**, in `flush_ready_sources()` and `display_imported_timer()`. Its time on the CPU is the same, by the profile (see "Speed"). This is the owner's decision. That it waits for a CPU is not proven: there is no per-thread CPU counter.
 2. **The start-up of the 1,000,000-photo snapshot** was run again on `ids-i7`, 3 runs per build, interleaved. All 6 were `ok`, with 1 file imported and 0 failures. `import_start_s`: `ids-base` 10.91, 11.11 and 10.44; `ids-i7` 10.48, 10.14 and 12.31. That is within the spread. The rows of the library after the start were not compared one by one.
 3. **The `collide` set** was not run on its own in this round.
 4. **The monitor fix (`ab5238dd`) is outside the import** and applies to upstream too. It is a candidate for a change of its own, like #72. It was checked only with `cam2-import.sh`, the matrix and the crash check. It was not checked with auto-import on (the #72 repro), or with files moved while Shotwell was closed, which is the case the matching is for.
