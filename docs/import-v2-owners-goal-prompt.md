@@ -17,20 +17,21 @@ Then the items:
 
 1. Delete what nothing uses.
 2. The source of a file does not change after the listing; a download is a value; `write()` returns what it wrote; one record of written files.
-3. One way for a camera to give its files (delete the v1 lazy path), and one pairing function.
+3. One way for a camera to give its files (delete the v1 lazy path), one pairing function, and a failed file classified by `convert_error()` (a failed camera download is `CAMERA_ERROR`).
 4. The kind of a file is decided once, with one dispatch to an analyzer, a video analyzer included.
-5. The main thread reads no file for a RAW+JPEG pair, and the developer is chosen once. Keep `regenerate_thumbnails`.
-6. One library writer.
+5. The development of a RAW file gets its own unit outside `LibraryPhoto`, used by the import's worker and by `set_raw_developer()`: the developer chosen once by a tested pure function, and no file read on the main thread for a pair. Keep `regenerate_thumbnails`. Find out why two `SHOTWELL` developments of one file differ.
+6. One library writer: copies, downloads and camera JPEGs go through one flow, which adds `0600` to every file.
 7. and 8. Stretch: thumbnails by one path, and `BatchImport` only the commit and the reports.
 
-Change no results. Against the baseline build `own-base`, `equiv-matrix.sh` must say SAME for every default case, the per-file results included, at `THUMBNAIL_TOLERANCE=8`. `collide` must be SAME, the invariants and `crash-check.sh` must hold, and `cam2-import.sh` must give 0 differences with the order alternated. Nothing may get slower: P8 is measured first, with 10 runs. One item per commit.
+The principle, decided by the owner: where two paths do one job, they go through the same code. Code that has to be mirrored to be used from a worker is in the wrong place.
+
+Change no results, except the owner's decided ones (the modes of downloads, `CAMERA_ERROR`). Against the baseline build `own-base`, `equiv-matrix.sh` must say SAME for every default case, the per-file results included, at `THUMBNAIL_TOLERANCE=8`. `collide` must be SAME, the invariants and `crash-check.sh` must hold, and `cam2-import.sh` must give 0 differences with the order alternated. Nothing may get slower: P8 is measured first, with 10 runs. One item per commit.
 
 A normal push of `joe/import-v2-owners` to the fork `origin` is allowed. No force-push, and no pull request, issue or comment until the owner says so. Ask, do not decide:
 
 - the pairing rule for an ambiguous name;
-- the modes of files in the library;
-- any other change to the names of files in the library;
-- any change to what the import reports for a file, beyond the order of successes;
+- any other change to the modes or the names of files in the library;
+- any other change to what the import reports for a file, beyond the order of successes;
 - removing `regenerate_thumbnails`;
 - anything that adds time to the main thread at P8.
 

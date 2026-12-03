@@ -9,7 +9,9 @@ For the engineer (or agent) who does the next round of work on the v2 import. Re
 
 ## The goal, in one paragraph
 
-The pure layer of the import is clean. What rides on top of it is not. The facts of one file live in a request that the listing, the dispatcher, the camera job, the workers and the main thread all write. The kind of a file is decided in about 13 places. A RAW+JPEG pair is spread across 5 files, with its developer chosen 3 times. The old camera path is still wired in, and a camera's RAW+JPEG pairs are made twice, by two rules (B1 of the audit, probably a bug). This round gives each of those jobs one owner, so that the life of one file reads in one direction: a source that does not change, an analysis that does not change, a record of what was written, and a decision. **What an import gives does not change, and nothing gets slower**, at P8 above all. Structure is the measure. Fewer lines are expected as a side effect, and they are reported, not gated.
+The pure layer of the import is clean. What rides on top of it is not. The facts of one file live in a request that the listing, the dispatcher, the camera job, the workers and the main thread all write. The kind of a file is decided in about 13 places. A RAW+JPEG pair is spread across 5 files, with its developer chosen 3 times. The old camera path is still wired in, and a camera's RAW+JPEG pairs are made twice, by two rules (B1 of the audit, probably a bug). This round gives each of those jobs one owner, so that the life of one file reads in one direction: a source that does not change, an analysis that does not change, a record of what was written, and a decision. **What an import gives does not change, and nothing gets slower**, at P8 above all, except where the owner decided a change below. Structure is the measure. Fewer lines are expected as a side effect, and they are reported, not gated.
+
+**The principle (the owner's, 2026-12-03):** where two paths do one job, they go through the same code, not two pieces of code that give the same result. Where code has to be copied or mirrored to be used from a worker, the code is in the wrong place: move it to where both can call it.
 
 ## Where it starts
 
@@ -102,6 +104,8 @@ Change:
 
 The rule for an ambiguous name is the owner's decision (below). Until the owner decides, keep each source's present rule: a folder pairs by name order, as the old import did, and a camera refuses an ambiguous name. Either way, a file is paired by one rule only.
 
+**A failed file is classified in one place (B3; the owner's decision, 2026-12-03).** `ImportDecision.decide()` classifies a file that could not be read or made by itself (`ImportDecision.vala:173-181`). Have it use `ImportResult.convert_error()`, the function every other path uses, so that a failed camera download is reported as `CAMERA_ERROR`, in the manifest's `camera_failed` list. Add the row to `import-decision-test`. The matrix cannot show it, because the lazy stand-in's errors are not `GPhotoError`. Say in the report what the old import gave for a failed camera download, read from the code.
+
 Done when:
 
 - grep: none of the v1 names above. `pair_up()` and `pair_lazy_jobs()` call the one function, or are gone.
@@ -124,35 +128,49 @@ Done when:
 - Rule 5 of `import-v2-goal.md` holds, by the same grep.
 - The matrix (H1 included) says SAME, `synth-video` and the failure cases included.
 
-### 5. The main thread reads no file, and the developer is chosen once (finding 4)
+### 5. The development of a RAW file has its own owner (finding 4)
 
-This reopens item 6 of the structure round in a narrower form. That item was stopped because the thumbnail fallback (`regenerate_thumbnails`) covers what only the main thread finds out. This item does not remove the fallback. It removes the two reads of files on the main thread, and the choices of the developer that only repeat the first one.
+The choice of a RAW file's developer and the making of its development live in `Photo.vala`: in `LibraryPhoto`'s instance methods (`set_raw_developer()`, `add_backing_photo_for_development()`, `read_developed_backing_photo()`), and in a static mirror of them for the import's worker (`prepare_raw_development_for_import()`, `Photo.vala:1140-1181`). The import has to mirror them because they are tied to a photo object. That is why the developer is chosen 3 times, and why the main thread reads files for a pair. By the principle above, the code is in the wrong place.
+
+This reopens item 6 of the structure round in another form. That item was stopped because the thumbnail fallback (`regenerate_thumbnails`) covers what only the main thread finds out. This item does not remove the fallback.
 
 Change:
 
-- **The camera JPEG.** The worker always makes the backing row of the camera JPEG of a pair from the bytes it read (PA:168-191), whatever the developer. `import_ready()` never makes a bare row to fill from the file.
-- **The developer.** The worker chooses it once, from the default read at the start of the import (`Config`, passed in once) and from what the pair has. The analysis carries the choice, with a prepared development for it. The main thread applies that choice. `set_raw_developer()` on the import's path then always has a prepared development, so it does not read the RAW file.
-- Keep `regenerate_thumbnails` for what only the main thread finds out (the orientation after the backing is attached, and a camera JPEG that the worker could not read). Count how often it runs, by the benchmark counter, in `raw600`, `rawjpeg600` and `s1-n99-pairs` with each of the developers `CAMERA`, `EMBEDDED` and `SHOTWELL`, before and after. It must not run more often.
+- **A unit of its own.** The choice and the making move into one unit outside `LibraryPhoto` (in `src/photos/`, next to `RawDeveloper`). The choice is a pure function: from the default developer, what the file has (a camera JPEG, an embedded preview) and what is available, it gives the developer. It has a table test like `import-decision-test`. The making takes the bytes or the file, and gives the development and its backing row, with the journal told of the name before the file is made (a `ClaimFunc` for `develop()`; that also removes the journal's copied naming rule, finding 12).
+- **Both callers use it.** The import's worker calls it once per RAW file, with the default read once at the start of the import (`Config`, passed in). `LibraryPhoto.set_raw_developer()` calls the same unit when the user changes the developer, and applies what the import prepared when there is a prepared development. `prepare_raw_development_for_import()` and the main thread's own choice in `import_ready()` (BI:625-631) go.
+- **The camera JPEG.** The worker always makes the backing row of the camera JPEG of a pair from the bytes it read, whatever the developer. `import_ready()` never makes a bare row to fill from the file.
+- **`regenerate_thumbnails` stays** for what only the main thread finds out (the orientation after the backing is attached, and a camera JPEG that the worker could not read). Count how often it runs, by the benchmark counter, in `raw600`, `rawjpeg600` and `s1-n99-pairs` with each of the developers `CAMERA`, `EMBEDDED` and `SHOTWELL`, before and after. It must not run more often.
+- **Why the `SHOTWELL` development differs between runs.** Two runs of one build give developments of different sizes (3,643,240 against 3,643,253 bytes, `import-v2-structure-report.md`, item 6). Find out what differs. If it is a time or another value written into the file, say so, and have `equiv.py` compare the developments without it, so that those cases can be compared byte for byte. If the pixels differ, say so, and keep comparing against a second baseline run.
 
 Done when:
 
+- The developer is chosen in one function (grep, listed in the report), and its table test passes.
+- No caller outside the unit chooses a developer or makes a development. `prepare_raw_development_for_import()` is gone.
 - A benchmark counter of the files read on the main thread by the import (or an `strace` of the main thread on `rawjpeg600`) gives 0 for each developer.
-- The developer is chosen in one place on the import's path (grep, listed in the report).
-- `raw600`, `rawjpeg600` and `s1-n99-pairs` say SAME with each of the three developers. With `SHOTWELL`, two runs of one build already give developments of different sizes (`import-v2-structure-report.md`, item 6), so compare those against a second baseline run, not byte for byte.
+- `raw600`, `rawjpeg600` and `s1-n99-pairs` say SAME with each of the three developers: byte for byte if the cause of the `SHOTWELL` difference is found and masked, otherwise against a second baseline run.
+- Changing a photo's developer by hand still works: a unit test, or a scripted run that changes the developer of an imported pair and checks the backing rows and the thumbnails.
 - `rawjpeg600` and P8 are not slower.
 
-If the choice needs something that only the main thread knows, write down what it is, and stop this item there.
+If the choice needs something that only the main thread knows, write down what it is, and keep that part on the main thread.
 
 ### 6. One library writer (finding 7)
 
-Change: one function writes a file into the library: it names it (date folder, base name, collision number), claims the name with the journal told first, writes the bytes, sets the attributes and the mode, and records it. `write_bytes()`, `write_download()` and `write_download_next_to()` become calls of it with a naming rule. On the import's path, `duplicate()` is replaced: the camera JPEG of a pair is written from the bytes that were read. A copy that fails fails the file; it is not only logged.
+Change: one function writes a file into the library, in one flow:
 
-The modes: `write_bytes()` adds `0600`, and a download gets no such change. The one writer gives one rule. Which rule is the owner's decision, because it changes the modes of files in the library. Until it is decided, keep each path's present mode, with H0b showing it.
+1. it names the file (date folder, base name, collision number);
+2. it claims the name, with the journal told first;
+3. it writes the bytes;
+4. it sets the attributes and the mode;
+5. it records the file.
+
+A folder copy, a download, and the camera JPEG of a pair all go through that flow. What differs between them is only an input: the naming rule (the date folder, or next to the master) and where the attributes come from (the source file, or the camera's listing). `write_bytes()`, `write_download()` and `write_download_next_to()` become calls of it, or are gone. On the import's path, `duplicate()` is replaced: the camera JPEG of a pair is written from the bytes that were read. A copy that fails fails the file; it is not only logged.
+
+**The modes (the owner's decision, 2026-12-03):** every file the import writes gets `0600` added to its mode, by the same step of the one flow. Today only `write_bytes()` does it, and a download does not. H0b shows the change for downloads: it is expected, and it is the only change of mode.
 
 Done when:
 
-- grep: one writer in `LibraryFiles.vala`, and no `duplicate(` on the import's path.
-- The matrix (with modes, H0b), `collide`, the invariants, `crash-check.sh` and `cam2-import.sh` pass.
+- grep: one writer in `LibraryFiles.vala`, one place that sets the mode, and no `duplicate(` on the import's path.
+- The matrix with modes (H0b) says SAME, except the modes of downloads, which now have `0600`. `collide`, the invariants, `crash-check.sh` and `cam2-import.sh` pass.
 
 ### 7. Stretch: thumbnails by one path (finding 6)
 
@@ -173,7 +191,7 @@ Then look at the three queues and two timers between an outcome and the collecti
 1. H0 and H0b are done, and B1 is either reproduced and fixed by item 3, or shown not to happen.
 2. Items 1 to 6 are done, or stopped at an owner decision and said so. Items 7 and 8 are done, or said to be left.
 3. `meson test` passes, with any new tests.
-4. The matrix (`--baseline own-base`) says SAME for every default case, H1 included, at `THUMBNAIL_TOLERANCE=8`. The H0 set is SAME, or different only as the owner decided for B1. `collide` is SAME.
+4. The matrix (`--baseline own-base`) says SAME for every default case, H1 included, at `THUMBNAIL_TOLERANCE=8`. The only differences allowed are the decided ones: the modes of downloads (item 6), and B1 as the owner decides. The H0 set and `collide` are SAME otherwise.
 5. The invariants hold, `crash-check.sh` passes (folders and lazy jobs), and `cam2-import.sh` gives 0 differences with the order alternated (6 runs or more each).
 6. Not slower: P8 first, then `real3k`, `raw600`, `rawjpeg600` and the lazy cases. Interleaved, 3 runs or more (10 for P8), medians, on a machine whose load you report.
 7. If anything in `src/db/` changes, a start-up of the 1,000,000-photo snapshot with `ROWS=1` gives the same rows.
@@ -185,10 +203,17 @@ H0, H0b, then 1, 2, 3, 4, 5, 6, then 7 and 8 if there is time. Item 2 comes befo
 
 ## Decisions that are the owner's, not yours
 
+Decided already (2026-12-03):
+
+- Two paths that do one job go through the same code (the principle above).
+- Every file the import writes gets `0600` added, by the one writer (item 6).
+- A failed file is classified by `convert_error()`; a failed camera download is `CAMERA_ERROR` (item 3).
+
+Still the owner's:
+
 - **The pairing rule for an ambiguous name** (item 3): one rule for every source, or the present rule of each source, as a parameter.
-- **The modes of the files in the library** (item 6).
-- **Any other change to the names of files in the library.**
-- **Any change to what the import reports for a file**, beyond the order of successes. B3 (`CAMERA_ERROR` against `FILE_ERROR`) is such a change: report it, do not change it.
+- **Any other change to the modes or the names of files in the library.**
+- **Any other change to what the import reports for a file**, beyond the order of successes.
 - **Removing `regenerate_thumbnails`**, or anything that makes thumbnails come out wrong in a case it covers.
 - **Anything that adds time to the main thread at P8.** Measure first, and ask before you keep it.
 - **Anything outward** except a normal push of `joe/import-v2-owners` to the fork: no force-push, and no pull request, issue or comment until the owner says so.
