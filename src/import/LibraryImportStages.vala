@@ -36,6 +36,16 @@ public class ImportRequest : Object {
     
     // what the import made for the file, undone if it is not imported
     public ImportMadeFiles made = new ImportMadeFiles((file) => { LibraryMonitor.unblacklist_file(file); });
+    // the final names in the library that the main thread gave the files, blacklisted from the LibraryMonitor until
+    // the photo is in the collections of the library (StagedFile.place_in_library())
+    public Gee.ArrayList<File> placed = new Gee.ArrayList<File>();
+    
+    // Takes the final names off the blacklist
+    public void release_placed() {
+        foreach (File file in placed)
+            LibraryMonitor.unblacklist_file(file);
+        placed.clear();
+    }
     
     public ImportRequest(BatchImportJob job, File? file, File? associated, BatchImportJob? associated_job,
         bool copy_to_library) {

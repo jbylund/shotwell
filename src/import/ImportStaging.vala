@@ -136,10 +136,11 @@ public class StagedFile {
                 : LibraryFiles.convert_basename(basename);
         }
 
+        // The LibraryMonitor handles the events of the new name later, on the main loop, and looks for it in the
+        // collections of the library, which have the photo only once BatchImport has handed it over: the name is
+        // blacklisted until then, and the caller takes it off (or the record of the import, if it is not imported).
         File placed = ImportNaming.move_unique(file, dir, name);
-        // the monitor's events for the new name come later, as they did for a copy written into the library
         LibraryMonitor.blacklist_file(placed, "StagedFile.place_in_library");
-        LibraryMonitor.unblacklist_file(placed);
 
         return placed;
     }

@@ -11,13 +11,17 @@ private class CompletedImportObject {
     public BatchImportResult batch_result;
     // the picture that the `imported` signal reports for it
     public Gdk.Pixbuf? user_preview;
+    // the request, whose final names are taken off the LibraryMonitor's blacklist when the photo is in the
+    // collections of the library
+    public ImportRequest request;
     
     public CompletedImportObject(MediaSource source, BatchImportJob original_job, BatchImportResult batch_result,
-        Gdk.Pixbuf? user_preview) {
+        Gdk.Pixbuf? user_preview, ImportRequest request) {
         this.source = source;
         this.original_job = original_job;
         this.batch_result = batch_result;
         this.user_preview = user_preview;
+        this.request = request;
     }
 }
 
@@ -568,6 +572,7 @@ public class BatchImport : Object {
         
         File master = analysis.staged_master.place_in_library(null);
         request.made.add(master);
+        request.placed.add(master);
         analysis.final_file = master;
         if (request.is_video) {
             analysis.video.file = master;
@@ -581,6 +586,7 @@ public class BatchImport : Object {
         if (analysis.staged_associated != null) {
             File camera_file = analysis.staged_associated.place_in_library(master);
             request.made.add(camera_file);
+            request.placed.add(camera_file);
             analysis.final_associated_file = camera_file;
             if (photo.camera_backing != null)
                 photo.camera_backing.filepath = camera_file.get_path();
@@ -591,7 +597,9 @@ public class BatchImport : Object {
         if (development != null && development.row != null) {
             StagedFile staged = new StagedFile.next_to_master(File.new_for_path(development.row.filepath), "",
                 development.developer);
-            development.row.filepath = staged.place_in_library(master).get_path();
+            File developed = staged.place_in_library(master);
+            development.row.filepath = developed.get_path();
+            request.placed.add(developed);
         }
     }
     
@@ -709,7 +717,7 @@ public class BatchImport : Object {
         
         Gdk.Pixbuf? preview = request.is_video ? analysis.video.thumbnails.get(ThumbnailCache.Size.LARGEST)
             : photo_analysis.get_preview();
-        display_imported_queue.add(new CompletedImportObject(source, request.job, imported, preview));
+        display_imported_queue.add(new CompletedImportObject(source, request.job, imported, preview, request));
     }
     
     // The thumbnails that the worker staged get the names of the id the photo or the video has now. If they cannot
@@ -740,6 +748,7 @@ public class BatchImport : Object {
         debug("on_import_file_completed: %s", result.to_string());
         
         request.made.undo();
+        request.release_placed();
         file_failed(result_of(request.job, analysis.final_file, result));
     }
     
@@ -865,6 +874,9 @@ public class BatchImport : Object {
         
         LibraryPhoto.global.import_many(photos);
         Video.global.import_many(videos);
+        // the collections have the photos and the videos now: the LibraryMonitor knows their files
+        foreach (CompletedImportObject completed in ready_sources)
+            completed.request.release_placed();
         
         // allow the BatchImportJob to perform final work on the MediaSource
         foreach (MediaSource media in completion_list.keys) {
