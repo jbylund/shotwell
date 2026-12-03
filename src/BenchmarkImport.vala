@@ -343,12 +343,12 @@ internal class LazyCopyJob : BatchImportJob {
         }
 
         try {
-            request.contents = read_contents(source, cancellable);
+            request.download_item.contents = read_contents(source, cancellable);
             if (associated != null)
-                request.associated_contents = read_contents(associated.source, cancellable);
+                request.download_item.associated_contents = read_contents(associated.source, cancellable);
         } catch (Error err) {
-            request.contents = null;
-            request.associated_contents = null;
+            request.download_item.contents = null;
+            request.download_item.associated_contents = null;
 
             throw err;
         }

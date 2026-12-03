@@ -17,15 +17,15 @@ public class ImportRequest : Object {
     public bool copy_to_library;
     public bool is_video = false;
     
-    // BatchImportJob.download(): the bytes of `file` and `associated`, which the stages write into the library; a
-    // file whose attributes each is to be given (as File.copy() gives them), or null; and what their names in the
+    // BatchImportJob.download(): the item it gives the bytes of `file` and `associated` to (ImportItem.contents,
+    // associated_contents), which the stages write into the library; a file whose attributes each is to be given
+    // (as File.copy() gives them), or null; and what their names in the
     // library are made from: the name, the metadata and the time that pick its folder (as generate_unique_file()
     // takes them), and the name of the JPEG of a RAW file, which goes next to it. Until the bytes are written,
     // `file` and `associated` are where the job has them (the path on the camera), and name them in a report; once
     // they are written, the files in the library.
     public bool in_memory = false;
-    public Bytes? contents = null;
-    public Bytes? associated_contents = null;
+    public ImportItem? download_item = null;
     public File? attributes_of = null;
     public File? associated_attributes_of = null;
     public string? download_basename = null;
@@ -89,13 +89,6 @@ public class ImportRequest : Object {
         
         is_video = VideoReader.is_supported_video_file(file);
         item.associated_path = (associated != null) ? associated.get_path() : null;
-        if (in_memory) {
-            // the readers take the bytes from the item, and the stages write them from the facts
-            item.contents = contents;
-            item.associated_contents = associated_contents;
-            contents = null;
-            associated_contents = null;
-        }
         
         return file.get_path();
     }
@@ -106,7 +99,11 @@ public class ImportRequest : Object {
         if (size > 0 && !item.reserve((int64) size, cancellable))
             throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
         
-        if (job.download(this, cancellable)) {
+        // the readers take the bytes of a download from the item, and the stages write them from the facts
+        download_item = item;
+        bool downloaded = job.download(this, cancellable);
+        download_item = null;
+        if (downloaded) {
             in_memory = true;
             copy_to_library = false;
             
