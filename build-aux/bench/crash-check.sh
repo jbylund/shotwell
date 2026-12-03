@@ -45,6 +45,9 @@ result="$("$here/run.sh" --mode unthrottled --keep --no-decode-bound --set empty
 after="$(rows "$kept")"
 invariants="$(docker run --rm -v "$work_volume:/work" -v "$here:/bench:ro" -v "$(dirname "$result"):/results:ro" \
     "$image" python3 -I /bench/invariants.py "$kept" "/results/$(basename "$result")" 2>&1 | head -3)"
+for left in $(echo "$invariants" | awk '/^file without a row: / {print $5}'); do
+    in_work sh -c 'ls -l "$1/home/Pictures/$2"' sh "$kept" "$left"
+done
 in_work rm -rf "$kept"
 
 echo "before the start: $files files in the library, $before rows; after it: $after rows"
