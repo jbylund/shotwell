@@ -247,6 +247,63 @@ public class ThumbnailCache : Object {
             get_cache_for(ALL_SIZES[ctr])._import_encoded(source, thumbnails[ctr], force);
     }
     
+    // Told of the file of a thumbnail before it is written (the import's record and journal)
+    public delegate void NamedFunc(File file);
+    
+    // The thumbnails of a photo or a video whose row is still to be made, but whose id is known: `thumbnail_name` is
+    // what its get_representative_id() will give (Photo.thumbnail_name_for(), Video.thumbnail_name_for()). They are
+    // written where the cache keeps them, in the order of ALL_SIZES: JPEG files as they are (as import_encoded()
+    // writes them), or pixbufs in `format` (as import_thumbnails() writes them). `named` is told of each file
+    // before it is written, and a JPEG is written into the file itself, with no file of another name on the way, so
+    // that what a killed process leaves is the file `named` was told of. Any thread.
+    public static File[] write_encoded_for(string thumbnail_name, EncodedThumbnail[] thumbnails, NamedFunc named)
+        throws Error {
+        assert(thumbnails.length == ALL_SIZES.length);
+        
+        File[] written = new File[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            written[ctr] = get_cache_for(ALL_SIZES[ctr]).get_cached_file(thumbnail_name, PhotoFileFormat.JFIF);
+            named(written[ctr]);
+            write_in_place(written[ctr], thumbnails[ctr].jpeg);
+        }
+        
+        return written;
+    }
+    
+    public static File[] write_pixbufs_for(string thumbnail_name, Thumbnails thumbnails, PhotoFileFormat format,
+        NamedFunc named) throws Error {
+        File[] written = new File[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            written[ctr] = get_cache_for(ALL_SIZES[ctr]).get_cached_file(thumbnail_name, format);
+            named(written[ctr]);
+            write_thumbnail(written[ctr], thumbnails.get(ALL_SIZES[ctr]), format, true);
+        }
+        
+        return written;
+    }
+    
+    // Writes `contents` into `file` itself (created, or emptied), not into a file of another name that is then
+    // renamed to it
+    private static void write_in_place(File file, Bytes contents) throws Error {
+        int fd = Posix.open(file.get_path(), Posix.O_WRONLY | Posix.O_CREAT | Posix.O_TRUNC, 0666);
+        if (fd < 0)
+            throw new FileError.FAILED("Unable to write %s: %s", file.get_path(), strerror(Posix.errno));
+        
+        unowned uint8[] data = contents.get_data();
+        size_t done = 0;
+        while (done < data.length) {
+            ssize_t n = Posix.write(fd, (void*) ((uint8*) data + done), data.length - done);
+            if (n < 0) {
+                int error = Posix.errno;
+                Posix.close(fd);
+                throw new FileError.FAILED("Unable to write %s: %s", file.get_path(), strerror(error));
+            }
+            done += n;
+        }
+        if (Posix.close(fd) != 0)
+            throw new FileError.FAILED("Unable to write %s: %s", file.get_path(), strerror(Posix.errno));
+    }
+    
     public static void duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {
         big._duplicate(src_source, dest_source);
         medium._duplicate(src_source, dest_source);
@@ -705,8 +762,12 @@ public class ThumbnailCache : Object {
     }
     
     private void save_thumbnail(File file, Gdk.Pixbuf pixbuf, ThumbnailSource source) throws Error {
-        PhotoFileFormat format = source.get_preferred_thumbnail_format();
-        
+        write_thumbnail(file, pixbuf, source.get_preferred_thumbnail_format());
+    }
+    
+    // `in_place`: a JPEG goes into the file itself (write_in_place()), not through a file of another name
+    private static void write_thumbnail(File file, Gdk.Pixbuf pixbuf, PhotoFileFormat format, bool in_place = false)
+        throws Error {
         // A JPEG of plain RGB pixels is encoded here, in this process, and not by a glycin loader
         // (which costs a copy of the pixels each way and about as much CPU again as the encode)
         if (format == PhotoFileFormat.JFIF && !pixbuf.has_alpha && pixbuf.n_channels == 3
@@ -714,6 +775,11 @@ public class ThumbnailCache : Object {
             Bytes? encoded = JpegScaled.encode(pixbuf.get_pixels(), pixbuf.width, pixbuf.height,
                 pixbuf.rowstride, (int) DEFAULT_QUALITY);
             if (encoded != null) {
+                if (in_place) {
+                    write_in_place(file, encoded);
+                    
+                    return;
+                }
                 FileOutputStream os = file.replace(null, false, FileCreateFlags.NONE);
                 os.write_all(encoded.get_data(), null);
                 os.close();

@@ -16,13 +16,16 @@
 # differ between two imports. Each run is checked for timestamp == mtime of the file instead.
 #
 # Reported separately, because they differ between two imports with the same build: the primary
-# photo of an event.
+# photo of an event, and which of the files whose names collide in a folder got which number (the import numbers
+# them in the order its workers finish: IMG_0001.JPG, IMG_0001_1.JPG, ...). The files of B whose names differ only
+# by that number are given the names of the files of A that have the same bytes, before anything is compared.
 #
 # The exit status is 1 if anything else differs.
 
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -55,14 +58,17 @@ class Run:
         self.photo_by_id = {r["id"]: r for r in self.photos}
         self.events = self.rows("EventTable")
         self.tags = self.rows("TagTable")
+        # names of the library to give to the files of this run (see renumber_collisions())
+        self.rename = {}
 
     def rel(self, p):
         if p is None:
             return None
         for prefix in (self.lib + "/", self.path + "/"):
             if p.startswith(prefix):
-                return p[len(prefix):]
-        return p
+                p = p[len(prefix):]
+                break
+        return self.rename.get(p, p)
 
     def rows(self, table):
         try:
@@ -137,6 +143,57 @@ def tree(root):
     return out
 
 
+NUMBERED = re.compile(r"^(?P<stem>.*)_\d+(?P<ext>\.[^./]*)?$")
+
+
+# The name that a library file's name was numbered from (IMG_0001_2.JPG: IMG_0001.JPG), if that name is in the
+# library (IMG_0001.JPG is not numbered from IMG.JPG); otherwise the name itself
+def collision_group(name, names):
+    m = NUMBERED.match(name)
+    if m:
+        plain = m.group("stem") + (m.group("ext") or "")
+        if plain in names:
+            return plain
+    return name
+
+
+# Gives B's files whose names collide in a folder (they differ only by the number the import adds) the names of A's
+# files that have the same bytes. A group of names is renamed only if each of B's files in it has a file of A with
+# the same bytes, one for one; otherwise the group is compared by name. Returns the names that were given, for the
+# report.
+def renumber_collisions(la, lb, B):
+    names = set(la) | set(lb)
+    groups_a, groups_b = {}, {}
+    for name in la:
+        groups_a.setdefault(collision_group(name, names), []).append(name)
+    for name in lb:
+        groups_b.setdefault(collision_group(name, names), []).append(name)
+    given = []
+    for key, names_b in groups_b.items():
+        names_a = groups_a.get(key, [])
+        if len(names_a) < 2 and len(names_b) < 2:
+            continue
+        if len(names_a) != len(names_b):
+            continue
+        free = {}
+        for name in sorted(names_a):
+            free.setdefault(la[name], []).append(name)
+        mapping = {}
+        for name in sorted(names_b):
+            match = free.get(lb[name])
+            if not match:
+                mapping = None
+                break
+            mapping[name] = match.pop(0)
+        if mapping is None:
+            continue
+        for name, other in sorted(mapping.items()):
+            if other != name:
+                B.rename[name] = other
+                given.append((name, other))
+    return given
+
+
 def thumbs(run):
     out = {}
     tdir = os.path.join(run.data, "thumbs")
@@ -198,6 +255,11 @@ def main():
     A, B = Run(sys.argv[1]), Run(sys.argv[2])
     report, nondeterministic = [], []
 
+    la, lb = tree(A.lib), tree(B.lib)
+    for name, other in renumber_collisions(la, lb, B):
+        nondeterministic.append("library file %s of B has the bytes of %s of A: compared as %s" % (name, other, other))
+    lb = {B.rename.get(k, k): v for k, v in lb.items()}
+
     pa = {r["filename"]: r for r in (norm_photo(A, p) for p in A.photos)}
     pb = {r["filename"]: r for r in (norm_photo(B, p) for p in B.photos)}
     diff_maps("PhotoTable", pa, pb, report)
@@ -224,7 +286,6 @@ def main():
 
     diff_maps("tag", norm_tags(A), norm_tags(B), report)
 
-    la, lb = tree(A.lib), tree(B.lib)
     diff_maps("library file", la, lb, report)
     tha, thb = thumbs(A), thumbs(B)
     if os.environ.get("THUMBNAIL_TOLERANCE"):

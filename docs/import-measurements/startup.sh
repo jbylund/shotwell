@@ -17,7 +17,8 @@
 # prints one line: import_start_s is the time from the start of the process to the start of that
 # import, the library being ready. Environment: MONITOR (1), SETTLE_MS (2000), PERF_STARTUP (1:
 # record the main thread from the start of the process to the start of the import; needs
-# --privileged and an image with perf), PERF_MODE (dwarf or fp).
+# --privileged and an image with perf), PERF_MODE (dwarf or fp), ROWS (1: also print a fingerprint of the rows of
+# the library after the run, to compare builds: rows-fingerprint.py).
 set -euo pipefail
 mode="$1"; build="$2"; name="$3"
 shotwell="/builds/$build/build/src/shotwell"
@@ -117,6 +118,10 @@ run)
         fi
         t3=$(date +%s.%N)
         stop_display
+        if [ "${ROWS:-0}" = 1 ]; then
+            python3 -I /scenario/rows-fingerprint.py "$snap/data/data/photo.db" "$data_dir/data/photo.db" \
+                | sed "s/^/ROWS build=$build run=$i /"
+        fi
         python3 -I - "$out/$tag.json" "$build" "$name" "$i" "$t0" "$t1" "$t2" "$t3" "${MONITOR:-1}" <<'EOF'
 import json, sys
 path, build, name, i, t0, t1, t2, t3, monitor = sys.argv[1:]

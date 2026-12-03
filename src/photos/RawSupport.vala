@@ -363,8 +363,9 @@ public enum RawDeveloper {
     
     // Creates a backing JPEG.
     // raw_filepath is the full path of the imported RAW file.
+    // `named` is told of the name before the file is made (ClaimFunc).
     public BackingPhotoRow create_backing_row_for_development(string raw_filepath,
-        string? camera_development_filename = null) throws Error {
+        string? camera_development_filename = null, ClaimFunc? named = null) throws Error {
         BackingPhotoRow ns = new BackingPhotoRow();
         File master = File.new_for_path(raw_filepath);
         string name, ext;
@@ -384,8 +385,7 @@ public enum RawDeveloper {
         string newbasename = LibraryFiles.convert_basename(basename);
 
         bool c;
-        File? new_back = generate_unique_file(master.get_parent(), newbasename, out c);
-        claim_file(new_back);
+        File? new_back = generate_unique_file(master.get_parent(), newbasename, out c, null, named);
         ns.file_format = PhotoFileFormat.JFIF;
         ns.filepath = new_back.get_path();
         

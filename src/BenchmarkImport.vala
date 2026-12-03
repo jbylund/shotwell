@@ -325,39 +325,33 @@ internal class LazyCopyJob : BatchImportJob {
         return filesize + ((associated != null) ? associated.filesize : 0);
     }
 
-    // The download of a camera into memory (CameraImportJob.download()): the source is read into memory, the
-    // files are claimed in the library, and the import writes them with the attributes of the source, as
-    // prepare()'s copy has them
+    // The download of a camera into memory (CameraImportJob.download()): the source is read into memory, and the
+    // import names and writes the files in the library, with the attributes of the source, as prepare()'s copy has
+    // them
     public override bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {
-        bool collision;
-        File? dest = LibraryFiles.generate_unique_file(source.get_basename(), null, modified, out collision);
-        if (dest == null)
-            throw new FileError.FAILED("Unable to generate a file name");
+        // the import names the files in the library when it writes them, as prepare() names them; until then the
+        // request names them by their source
+        request.download_basename = source.get_basename();
+        request.download_metadata = null;
+        request.download_time = modified;
+        request.file = source;
+        request.attributes_of = source;
+        if (associated != null) {
+            request.associated_basename = associated.get_basename();
+            request.associated = associated.source;
+            request.associated_attributes_of = associated.source;
+        }
 
-        LibraryMonitor.blacklist_file(dest, "LazyCopyJob.download");
-        request.made.add_claimed(dest);
-        File? assoc_dest = null;
         try {
-            request.contents = read_contents(source, cancellable);
-            request.attributes_of = source;
-            if (associated != null) {
-                associated_row = RawDeveloper.CAMERA.create_backing_row_for_development(dest.get_path(),
-                    associated.get_basename());
-                assoc_dest = File.new_for_path(associated_row.filepath);
-                LibraryMonitor.blacklist_file(assoc_dest, "LazyCopyJob.download");
-                request.made.add_claimed(assoc_dest);
-                request.associated_contents = read_contents(associated.source, cancellable);
-                request.associated_attributes_of = associated.source;
-            }
+            request.download_item.contents = read_contents(source, cancellable);
+            if (associated != null)
+                request.download_item.associated_contents = read_contents(associated.source, cancellable);
         } catch (Error err) {
-            request.contents = null;
-            request.associated_contents = null;
+            request.download_item.contents = null;
+            request.download_item.associated_contents = null;
 
             throw err;
         }
-
-        request.file = dest;
-        request.associated = assoc_dest;
 
         return true;
     }

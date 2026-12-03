@@ -45,11 +45,12 @@ public abstract class BatchImportJob {
     public abstract bool prepare(out File file_to_import, out bool copy_to_library,
         Cancellable? cancellable = null) throws Error;
     
-    // A job whose file is not there yet (a camera) can download it into memory instead of into the library:
-    // it names the files in the library that the bytes are for, claimed and blacklisted from the
-    // LibraryMonitor (request.file, and request.associated for the JPEG of a RAW file), and gives the bytes
-    // (request.contents, request.associated_contents). The import writes them there, or deletes the claimed
-    // files if it does not, and takes them off the blacklist. False if the job cannot: prepare() is called.
+    // A job whose file is not there yet (a camera) can download it into memory instead of into the library: it
+    // gives the bytes to the item that is prepared (request.download_item.contents, and associated_contents for the
+    // JPEG of a RAW file), says what their names in the library are made from (request.download_basename,
+    // download_metadata, download_time, associated_basename) and where the files are until then (request.file and
+    // request.associated: the path on the camera). The import names and writes them as it writes a copy. It claims
+    // nothing. False if the job cannot: prepare() is called.
     //
     // NOTE: called from a background thread, as prepare() is.
     public virtual bool download(ImportRequest request, Cancellable? cancellable = null) throws Error {

@@ -190,6 +190,12 @@ import_made_files_test = executable('import-made-files-test',
 
 test('import-made-files', import_made_files_test)
 
+row_id_counter_test = executable('row-id-counter-test',
+  ['testRowIdCounter.vala', 'RowIdCounter.vala'],
+  dependencies: [gee, gio, sqlite, threads_lib_dep])
+
+test('row-id-counter', row_id_counter_test)
+
 import_index_test = executable('import-index-test',
   ['testImportIndex.vala', 'ImportIndex.vala'],
   dependencies: [gee, gio, threads_lib_dep])

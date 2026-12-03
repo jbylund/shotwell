@@ -7,9 +7,8 @@
 // The import does not use Shotwell's Workers and BackgroundJob to read, analyze and write its files, where a pool
 // runs a job and calls back on the main loop, which makes every decision. Each import has one pipeline with threads
 // of its own that only pass files on, and one place where the library decides about each file: the main context, in
-// the order of the files. Two jobs of BatchImport are still Workers jobs: the listing of the files before the
-// pipeline starts (ImportListJob), and the thumbnails of a photo, written after its row exists, because their names
-// come from the row's id (ThumbnailWriterJob).
+// the order of the files. Only the listing of the files, before the pipeline starts, is a Workers job
+// (ImportListJob).
 //
 //   dispatcher, 1 thread    Numbers the items in their order. Waits while an item is `window` or more ahead of the
 //                           next outcome to be taken. Runs the prepare function of a lazy item: a camera downloads its
@@ -33,13 +32,15 @@
 //   1. The listing makes an ImportRequest for it; BatchImport gives the pipeline a plain ImportItem with its path.
 //   2. A reader reads and hashes it into a FileFacts.
 //   3. A worker analyzes it (LibraryImportStages.analyze(): an ImportAnalysis of one of five kinds) and, if it is a
-//      photo or a video to import, writes its copy into the library, the copy of the camera JPEG of a pair and the
-//      development of a RAW file. Each goes into the request's record of what the import made (ImportMadeFiles).
+//      photo or a video to import, writes its copy into the library, the copy of the camera JPEG of a pair, the
+//      development of a RAW file, and its thumbnails, under the id its row is to have (PhotoTable.reserve_id(): the
+//      thumbnails are named after it). Each goes into the request's record of what the import made
+//      (ImportMadeFiles) and into the import's journal (ImportJournal).
 //   4. On the main context, ImportDecision.decide() says what the library makes of it, from the outcome and from
 //      what the library has (a duplicate, a photo in the trash or offline, a failure, or a file to import), and
-//      BatchImport.apply() does it: a file to import gets its row, and its thumbnails go to a ThumbnailWriterJob.
-//   5. For any other decision, and if the row or the thumbnails fail, the committer undoes the record: it deletes
-//      what the import made for the file, and nothing else.
+//      BatchImport.apply() does it: a file to import gets its row, with the id its thumbnails were written under.
+//   5. For any other decision, and if the row cannot be made, the committer undoes the record: it deletes what the
+//      import made for the file, and nothing else.
 //
 // Cancel: every item still gets an outcome, in its place (IOError.CANCELLED for the ones not done), and nothing
 // stays held in the budget. After the last outcome the pipeline joins its threads.
