@@ -1,0 +1,19 @@
+/dev/vda1 on /work type ext4 (rw,relatime,discard,noauto_da_alloc)
+{"mode": "jpeg", "strategy": "replace", "n": 400, "prefill": 0, "mean_us": 42.7, "p50_us": 29.0, "p90_us": 36.0, "p99_us": 411.0, "max_us": 889.0}
+{"mode": "pair", "strategy": "replace", "n": 100, "prefill": 0, "mean_us": 54.8, "p50_us": 43.0, "p90_us": 51.0, "p99_us": 619.0, "max_us": 619.0}
+{"mode": "rawdev", "strategy": "replace", "n": 100, "prefill": 0, "mean_us": 54.8, "p50_us": 43.0, "p90_us": 49.0, "p99_us": 635.0, "max_us": 635.0}
+{"mode": "jpeg", "strategy": "link", "n": 400, "prefill": 0, "mean_us": 28.4, "p50_us": 17.0, "p90_us": 22.0, "p99_us": 471.0, "max_us": 595.0}
+{"mode": "pair", "strategy": "link", "n": 100, "prefill": 0, "mean_us": 30.9, "p50_us": 19.0, "p90_us": 25.0, "p99_us": 602.0, "max_us": 602.0}
+{"mode": "rawdev", "strategy": "link", "n": 100, "prefill": 0, "mean_us": 32.7, "p50_us": 20.0, "p90_us": 25.0, "p99_us": 646.0, "max_us": 646.0}
+{"mode": "jpeg", "strategy": "replace", "n": 400, "prefill": 0, "mean_us": 43.8, "p50_us": 31.0, "p90_us": 37.0, "p99_us": 356.0, "max_us": 849.0}
+{"mode": "pair", "strategy": "replace", "n": 100, "prefill": 0, "mean_us": 56.3, "p50_us": 44.0, "p90_us": 54.0, "p99_us": 655.0, "max_us": 655.0}
+{"mode": "rawdev", "strategy": "replace", "n": 100, "prefill": 0, "mean_us": 57.4, "p50_us": 45.0, "p90_us": 55.0, "p99_us": 676.0, "max_us": 676.0}
+{"mode": "jpeg", "strategy": "link", "n": 400, "prefill": 0, "mean_us": 28.8, "p50_us": 17.0, "p90_us": 21.0, "p99_us": 319.0, "max_us": 795.0}
+{"mode": "pair", "strategy": "link", "n": 100, "prefill": 0, "mean_us": 32.0, "p50_us": 21.0, "p90_us": 26.0, "p99_us": 571.0, "max_us": 571.0}
+{"mode": "rawdev", "strategy": "link", "n": 100, "prefill": 0, "mean_us": 30.6, "p50_us": 20.0, "p90_us": 24.0, "p99_us": 566.0, "max_us": 566.0}
+{"mode": "jpeg", "strategy": "replace", "n": 400, "prefill": 0, "mean_us": 42.3, "p50_us": 29.0, "p90_us": 36.0, "p99_us": 382.0, "max_us": 874.0}
+{"mode": "pair", "strategy": "replace", "n": 100, "prefill": 0, "mean_us": 55.4, "p50_us": 43.0, "p90_us": 51.0, "p99_us": 653.0, "max_us": 653.0}
+{"mode": "rawdev", "strategy": "replace", "n": 100, "prefill": 0, "mean_us": 53.2, "p50_us": 42.0, "p90_us": 51.0, "p99_us": 615.0, "max_us": 615.0}
+{"mode": "jpeg", "strategy": "link", "n": 400, "prefill": 0, "mean_us": 30.4, "p50_us": 18.0, "p90_us": 23.0, "p99_us": 479.0, "max_us": 658.0}
+{"mode": "pair", "strategy": "link", "n": 100, "prefill": 0, "mean_us": 30.6, "p50_us": 20.0, "p90_us": 24.0, "p99_us": 599.0, "max_us": 599.0}
+{"mode": "rawdev", "strategy": "link", "n": 100, "prefill": 0, "mean_us": 30.5, "p50_us": 19.0, "p90_us": 25.0, "p99_us": 608.0, "max_us": 608.0}

@@ -24,8 +24,20 @@ public class ImportRequest : Object {
     public Bytes? associated_contents = null;
     public File? attributes_of = null;
     public File? associated_attributes_of = null;
-    // the stages have written the bytes of a download into its files
-    public bool written = false;
+    
+    // what the import made in the library for the file, undone if it is not imported
+    public ImportMadeFiles made = new ImportMadeFiles((file) => { LibraryMonitor.unblacklist_file(file); });
+    // The files that the import wrote into the library for it, blacklisted from the LibraryMonitor until the photo
+    // is in the collections of the library: the monitor looks for a file there, and the photo is added only when
+    // BatchImport hands it over, after its thumbnails
+    public Gee.ArrayList<File> written = new Gee.ArrayList<File>();
+    
+    // Takes the files that were written off the blacklist
+    public void release_written() {
+        foreach (File file in written)
+            LibraryMonitor.unblacklist_file(file);
+        written.clear();
+    }
     
     public ImportRequest(BatchImportJob job, File? file, File? associated, BatchImportJob? associated_job,
         bool copy_to_library) {
@@ -98,56 +110,72 @@ public class ImportRequest : Object {
             throw new FileError.FAILED("Unable to get the file of %s".printf(job.get_source_identifier()));
     }
     
-    // For a download whose bytes were not written (the file failed, was a duplicate, or the import was
-    // cancelled): deletes the files it claimed and takes them off the blacklist
-    public void discard_unwritten() {
-        if (!in_memory || written)
-            return;
-        
-        foreach (File? claimed in new File?[] { file, associated }) {
-            if (claimed == null)
-                continue;
-            
-            try {
-                claimed.delete(null);
-            } catch (Error err) {
-                if (!(err is IOError.NOT_FOUND))
-                    warning("Unable to delete %s, which was not written: %s", claimed.get_path(), err.message);
-            }
-            LibraryMonitor.unblacklist_file(claimed);
-        }
-    }
-    
     // The path of the file, also while the job has not made it: where the job says it is
     public string get_path() {
         return (file != null) ? file.get_path()
             : File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path();
     }
     
-    // The import made the file in the library (a copy, or the bytes of a download), and deletes it if the file
-    // is not imported after all. Never copy a file that is in the library directory already.
-    public bool is_copied() {
-        return in_memory || (copy_to_library && !file.has_prefix(AppDirs.get_import_dir()));
+    // The file is copied into the library when it is written: never a file that is in the library directory already
+    public bool copies_file() {
+        return copy_to_library && !file.has_prefix(AppDirs.get_import_dir());
     }
 }
 
-// What the workers of an import made of a file
+// What the workers of an import made of a file (ImportAnalysisKind, in ImportDecision.vala). Each kind has the fields that are set for it: `result` for the
+// two kinds that are refused, `refused_file` for REFUSED, `photo` for PHOTO, `video` for VIDEO, and the files
+// written for a photo or a video (a video that is refused after it was written keeps them).
 public class ImportAnalysis {
-    // not SUCCESS: the file is not imported, for this reason
+    public ImportAnalysisKind kind;
     public ImportResult result = ImportResult.SUCCESS;
-    // the reason was found before the file was looked into (what it is called, the test variables): the report
-    // names the job, as it always did; any other reason names the file
-    public bool refused_by_name = false;
-    // the contents are a duplicate as far as the workers know: nothing was made
-    public bool skipped = false;
-    // a photo, or a video, and the file that was written for it
+    public File? refused_file = null;
     public PhotoAnalysis? photo = null;
     public VideoImportParams? video = null;
     public File? final_file = null;
     // the copy of the camera JPEG of a pair
     public File? final_associated_file = null;
-    // the reason the file could not be written or made ready, found after it was checked against the library
-    public ImportResult write_result = ImportResult.SUCCESS;
+    
+    private ImportAnalysis(ImportAnalysisKind kind) {
+        this.kind = kind;
+    }
+    
+    public ImportAnalysis.refused_by_name(ImportResult result) {
+        this(ImportAnalysisKind.REFUSED_BY_NAME);
+        this.result = result;
+    }
+    
+    public ImportAnalysis.refused(ImportResult result, File refused_file) {
+        this(ImportAnalysisKind.REFUSED);
+        this.result = result;
+        this.refused_file = refused_file;
+    }
+    
+    public ImportAnalysis.skipped() {
+        this(ImportAnalysisKind.SKIPPED);
+    }
+    
+    public ImportAnalysis.of_photo(PhotoAnalysis photo) {
+        this(ImportAnalysisKind.PHOTO);
+        this.photo = photo;
+    }
+    
+    public ImportAnalysis.of_video() {
+        this(ImportAnalysisKind.VIDEO);
+    }
+    
+    // A video that was written and could not be made ready: refused, and the report names its copy
+    public void refuse_written(ImportResult result) {
+        assert(kind == ImportAnalysisKind.VIDEO && final_file != null);
+        
+        kind = ImportAnalysisKind.REFUSED;
+        this.result = result;
+        refused_file = final_file;
+    }
+    
+    // The file is to be imported
+    public bool is_kept() {
+        return kind == ImportAnalysisKind.PHOTO || kind == ImportAnalysisKind.VIDEO;
+    }
 }
 
 // The part of an import that is done by the pipeline's workers (ImportStages): the analysis of a file from
@@ -156,23 +184,29 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
     private ImportID import_id;
     private RawDeveloper default_raw_developer;
     private ImportIndex index;
-    // these are for debugging and testing only
+#if BENCHMARK
+    // for the equivalence matrix: every n-th file fails, or is skipped
     private int fail_every = 0;
     private int skip_every = 0;
+#endif
     
     public LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index) {
         this.import_id = import_id;
         this.default_raw_developer = default_raw_developer;
         this.index = index;
+#if BENCHMARK
         fail_every = get_test_variable("SHOTWELL_FAIL_EVERY");
         skip_every = get_test_variable("SHOTWELL_SKIP_EVERY");
+#endif
     }
     
+#if BENCHMARK
     private static int get_test_variable(string name) {
         string value = Environment.get_variable(name);
         
         return (value == null || value.length == 0) ? 0 : int.parse(value);
     }
+#endif
     
     // The JPEG of a pair whose RAW file the library has is not read: the RAW file is a duplicate, and nothing is
     // made of either
@@ -182,50 +216,34 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
     
     public override ImportAnalysis analyze(FileFacts facts) throws Error {
         ImportRequest request = (ImportRequest) facts.source_data;
-        ImportAnalysis analysis = new ImportAnalysis();
         File file = request.file;
         
         PhotoFileFormat format = PhotoFileFormat.get_by_file_extension(file);
         if (!request.is_video) {
-            if (!Photo.is_file_image(file)) {
-                analysis.result = ImportResult.NOT_AN_IMAGE;
-                analysis.refused_by_name = true;
-                
-                return analysis;
-            }
+            if (!Photo.is_file_image(file))
+                return new ImportAnalysis.refused_by_name(ImportResult.NOT_AN_IMAGE);
             if (!PhotoFileFormat.is_file_supported(file) || format == PhotoFileFormat.UNKNOWN) {
                 warning("Skipping %s: unrecognized file extension", file.get_path());
-                analysis.result = ImportResult.UNSUPPORTED_FORMAT;
-                analysis.refused_by_name = true;
                 
-                return analysis;
+                return new ImportAnalysis.refused_by_name(ImportResult.UNSUPPORTED_FORMAT);
             }
         }
         
+#if BENCHMARK
         // the test variables count the files, in the order of the files
         int64 count = facts.sequence + 1;
-        if (fail_every > 0 && count % fail_every == 0) {
-            analysis.result = ImportResult.FILE_ERROR;
-            analysis.refused_by_name = true;
-            
-            return analysis;
-        }
-        if (skip_every > 0 && count % skip_every == 0) {
-            analysis.result = ImportResult.NOT_A_FILE;
-            analysis.refused_by_name = true;
-            
-            return analysis;
-        }
+        if (fail_every > 0 && count % fail_every == 0)
+            return new ImportAnalysis.refused_by_name(ImportResult.FILE_ERROR);
+        if (skip_every > 0 && count % skip_every == 0)
+            return new ImportAnalysis.refused_by_name(ImportResult.NOT_A_FILE);
+#endif
         
-        if (index.is_duplicate(facts.hashes.xxh3, facts.sequence)) {
-            analysis.skipped = true;
-            
-            return analysis;
-        }
+        if (index.is_duplicate(facts.hashes.xxh3, facts.sequence))
+            return new ImportAnalysis.skipped();
         
         // a video is made ready when it is written; a photo is analyzed from its bytes
         if (request.is_video)
-            return analysis;
+            return new ImportAnalysis.of_video();
         
         // the JPEG that the camera made with a RAW file, read with it; if it could not be read it is copied from
         // the disk, and associated, as it always was
@@ -233,19 +251,14 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         
         PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id, camera_jpeg,
             default_raw_developer != RawDeveloper.SHOTWELL);
-        if (photo.result != ImportResult.SUCCESS) {
-            analysis.result = photo.result;
-            
-            return analysis;
-        }
+        if (photo.result != ImportResult.SUCCESS)
+            return new ImportAnalysis.refused(photo.result, file);
         
-        analysis.photo = photo;
-        
-        return analysis;
+        return new ImportAnalysis.of_photo(photo);
     }
     
     public override void write(FileFacts facts, ImportAnalysis analysis) throws Error {
-        if (analysis.skipped || analysis.result != ImportResult.SUCCESS)
+        if (!analysis.is_kept())
             return;
         
         ImportRequest request = (ImportRequest) facts.source_data;
@@ -257,12 +270,17 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         
         PhotoAnalysis photo = analysis.photo;
         // the copy is made from the bytes that were read, not by reading the file again; the bytes of a download
-        // go into the file that the job claimed for them
+        // go into the file that the job claimed for them (which is in the record already). What is written goes
+        // into the record of the request.
         File final_file = request.file;
-        if (request.in_memory)
+        if (request.in_memory) {
             LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
-        else if (request.is_copied())
-            final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true);
+            request.written.add(request.file);
+        } else if (request.copies_file()) {
+            final_file = LibraryFiles.write_bytes(request.file, photo.metadata, facts.contents, true,
+                (named) => { request.made.add(named); });
+            request.written.add(final_file);
+        }
         
         analysis.final_file = final_file;
         photo.row.master.filepath = final_file.get_path();
@@ -277,10 +295,14 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                     throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
                 LibraryFiles.write_claimed(request.associated, facts.associated.contents,
                     request.associated_attributes_of);
-            } else if (request.is_copied()) {
+                request.written.add(request.associated);
+            } else if (request.copies_file()) {
                 camera_file = (photo.camera_contents != null)
-                    ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true)
-                    : LibraryFiles.duplicate(request.associated, null, true);
+                    ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true,
+                        (named) => { request.made.add(named); })
+                    : LibraryFiles.duplicate(request.associated, null, true, true,
+                        (named) => { request.made.add(named); });
+                request.written.add(camera_file);
             }
             
             analysis.final_associated_file = camera_file;
@@ -289,13 +311,18 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
                 photo.camera_backing.timestamp = query_file_modified(camera_file);
             }
         }
-        request.written = true;
         
         // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
         // thread (the default developer decides what is made)
         if (photo.row.master.file_format == PhotoFileFormat.RAW) {
             photo.raw_development = Photo.prepare_raw_development_for_import(final_file,
                 analysis.final_associated_file != null, default_raw_developer, photo.metadata, facts.contents);
+            PreparedRawDevelopment? made_development = photo.raw_development;
+            if (made_development != null) {
+                request.made.add_undo(() => { made_development.delete_if_unused(); });
+                if (made_development.row != null)
+                    request.made.note(File.new_for_path(made_development.row.filepath));
+            }
             
             // a pair whose photo shows a development of the RAW file has the thumbnails of that image
             PreparedRawDevelopment? development = photo.raw_development;
@@ -312,29 +339,25 @@ public class LibraryImportStages : ImportStages<ImportAnalysis> {
         File final_file = request.file;
         if (request.in_memory) {
             LibraryFiles.write_claimed(request.file, facts.contents, request.attributes_of);
-            request.written = true;
-        } else if (request.is_copied()) {
+            request.written.add(request.file);
+        } else if (request.copies_file()) {
             VideoMetadata? metadata = null;
             try {
                 metadata = new VideoReader(request.file).read_metadata();
             } catch (Error err) {
                 // the folder is chosen by the modification time of the file, as duplicate() does
             }
-            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true);
+            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true,
+                (named) => { request.made.add(named); });
+            request.written.add(final_file);
         }
         
         analysis.final_file = final_file;
         analysis.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());
-        analysis.write_result = VideoReader.prepare_for_import(analysis.video);
-        if (analysis.write_result != ImportResult.SUCCESS && final_file != request.file) {
-            debug("Deleting failed imported copy %s", final_file.get_path());
-            try {
-                final_file.delete(null);
-            } catch (Error err) {
-                // don't let this file error cause a failure
-                warning("Unable to delete copy of imported file %s: %s", final_file.get_path(), err.message);
-            }
-        }
+        // a video that cannot be made ready is refused, and what was written for it is undone with the others
+        ImportResult ready = VideoReader.prepare_for_import(analysis.video);
+        if (ready != ImportResult.SUCCESS)
+            analysis.refuse_written(ready);
     }
 }

@@ -1,0 +1,294 @@
+/* SPDX-FileCopyrightText: 2026 Shotwell contributors
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+// What the committer of an import decides about one file, as a function of what the workers made of it and of what
+// the library has. ImportDecision.decide() asks the library through ImportLibraryView and changes nothing but the
+// import's own table of the contents it has seen; BatchImport does what the decision says. This file uses no type of
+// the rest of Shotwell but ImportResult and ContentHashes, so that a unit test can give decide() a library of its own.
+
+// What the workers of an import found a file to be
+public enum ImportAnalysisKind {
+    // not imported for a reason found before the file was looked into (what it is called, the test variables):
+    // the report names the job, as it always did
+    REFUSED_BY_NAME,
+    // not imported for a reason found in the file, or because a video that was written could not be made
+    // ready: the report names the refused file
+    REFUSED,
+    // the contents are a duplicate as far as the workers know: nothing was made
+    SKIPPED,
+    // to be imported, as a photo
+    PHOTO,
+    // to be imported, as a video
+    VIDEO
+}
+
+// How the library has a file that it has registered
+public enum ImportLibraryState {
+    // as the master of a photo or a video that is online, or as the editable or a development of a photo
+    REGISTERED,
+    // as the master of one that is offline
+    OFFLINE,
+    // as the master of one in the trash
+    TRASH
+}
+
+// What decide() asks the library. The photos and the videos are opaque to it: it gives them back in the decision.
+public interface ImportLibraryView : Object {
+    // The photo, or the video, that has `file`, and how; null if there is none
+    public abstract Object? photo_of_file(File file, out ImportLibraryState state);
+    public abstract Object? video_of_file(File file, out ImportLibraryState state);
+
+    // Whether the library has a video, or a photo, with this file or these contents, and the id of the first
+    public abstract bool is_duplicate_video(File file, ContentHashes hashes);
+    public abstract int64 duplicate_video_id(File file, ContentHashes hashes);
+    public abstract bool is_duplicate_photo(File file, ContentHashes hashes);
+    public abstract int64 duplicate_photo_id(File file, ContentHashes hashes);
+
+    // An offline video, a photo in the trash, or an offline photo, by its master file or by its contents
+    public abstract Object? offline_video_of_file(File file);
+    public abstract Object? offline_video_of_hashes(ContentHashes hashes);
+    public abstract Object? trashed_photo_of_file(File file);
+    public abstract Object? trashed_photo_of_hashes(ContentHashes hashes);
+    public abstract Object? offline_photo_of_file(File file);
+    public abstract Object? offline_photo_of_hashes(ContentHashes hashes);
+
+    // The file of this import that came earlier with these contents. If there is none, `file` is noted as the one
+    // with them: the one thing that decide() changes.
+    public abstract File? earlier_in_import(File file, ContentHashes hashes);
+}
+
+// What decide() knows about one outcome of the pipeline
+public class ImportCase {
+    // the file; null for one that its job could not make
+    public File? file = null;
+    // how the report names the file otherwise: the source of its job, and its path (or the job's destination)
+    public string source_identifier = "";
+    public string path = "";
+    public bool is_video = false;
+    // the hashes of the file; null if it could not be read (or made)
+    public ContentHashes? hashes = null;
+    // the error of the read, the analysis or the write
+    public Error? error = null;
+    // what the workers found, if they made an analysis
+    public bool analyzed = false;
+    public ImportAnalysisKind kind = ImportAnalysisKind.PHOTO;
+    public ImportResult analysis_result = ImportResult.SUCCESS;
+    public File? refused_file = null;
+}
+
+public enum ImportDecisionKind {
+    // not imported: reported with `result`
+    FAILED,
+    // the library has the file or its contents: reported as PHOTO_EXISTS
+    EXISTS,
+    // the library has its contents in a photo or a video that is brought back, and counted as imported
+    REVIVED,
+    // to be imported
+    IMPORT
+}
+
+// How the report of a FAILED file names it
+public enum ImportReportNaming {
+    // the file, the source of its job, and its path
+    BY_SOURCE,
+    // the file, its path twice, and the error, as FILE_ERROR
+    FROM_ERROR,
+    // the refused file, and its path twice
+    BY_REFUSED_FILE
+}
+
+// What is done to a photo or a video that is brought back
+public enum ImportRevival {
+    // nothing (a photo in the trash whose master is the file, when duplicates are not taken out of the trash)
+    AS_IT_IS,
+    // its master is the file, and it is online
+    MARK_ONLINE,
+    // its master is the file, it is taken out of the trash, and its edits are removed
+    UNTRASH
+}
+
+public class ImportDecision {
+    public ImportDecisionKind kind;
+
+    // FAILED: the result, and how the report names the file
+    public ImportResult result = ImportResult.SUCCESS;
+    public ImportReportNaming naming = ImportReportNaming.BY_SOURCE;
+    // a warning to log with the report
+    public string? warning = null;
+
+    // EXISTS: what the file duplicates: a photo or a video that has the file (its master is named), a file of this
+    // import, or the id of a photo or a video
+    public Object? duplicate_source = null;
+    public File? duplicate_file = null;
+    public int64 duplicate_photo_id = -1;
+    public int64 duplicate_video_id = -1;
+    // EXISTS: a photo or a video that has the file and is offline: it is marked online
+    public Object? mark_online = null;
+
+    // REVIVED: the photo or the video, and what is done to it
+    public Object? revived = null;
+    public bool revived_is_video = false;
+    public ImportRevival revival = ImportRevival.AS_IT_IS;
+
+    private ImportDecision(ImportDecisionKind kind) {
+        this.kind = kind;
+    }
+
+    private static ImportDecision failed(ImportResult result, ImportReportNaming naming) {
+        ImportDecision decision = new ImportDecision(ImportDecisionKind.FAILED);
+        decision.result = result;
+        decision.naming = naming;
+
+        return decision;
+    }
+
+    private static ImportDecision exists() {
+        return new ImportDecision(ImportDecisionKind.EXISTS);
+    }
+
+    private static ImportDecision revive(Object source, bool is_video, ImportRevival revival) {
+        ImportDecision decision = new ImportDecision(ImportDecisionKind.REVIVED);
+        decision.revived = source;
+        decision.revived_is_video = is_video;
+        decision.revival = revival;
+
+        return decision;
+    }
+
+    // What the library decides about a file, in the order it has always decided:
+    //   1. the import was stopped by a failure: every file left that has no error is a failure of it
+    //   2. a file that could not be read (or made), and a file refused by its name, is a failure
+    //   3. what the library has to say about the contents: a duplicate is reported as one, whatever else is
+    //      wrong with it, and a photo or a video in the trash or offline is brought back
+    //   4. the analysis or the write failed
+    //   5. a file refused for what is in it (or a video that could not be made ready), or one that the workers
+    //      took for a duplicate that the library no longer has
+    //   6. the file is imported
+    public static ImportDecision decide(ImportCase file, ImportLibraryView library, ImportResult abort_result,
+        bool untrash_duplicates, bool mark_duplicates_online) {
+        if (abort_result != ImportResult.SUCCESS && file.error == null)
+            return failed(abort_result, ImportReportNaming.BY_SOURCE);
+
+        if (file.error != null && file.hashes == null) {
+            bool cancelled = file.error.matches(IOError.quark(), IOError.CANCELLED);
+            ImportDecision unread = failed(cancelled ? ImportResult.USER_ABORT : ImportResult.FILE_ERROR,
+                ImportReportNaming.BY_SOURCE);
+            if (!cancelled)
+                unread.warning = "Unable to read file %s: %s".printf(file.path, file.error.message);
+
+            return unread;
+        }
+
+        if (file.analyzed && file.kind == ImportAnalysisKind.REFUSED_BY_NAME)
+            return failed(file.analysis_result, ImportReportNaming.BY_SOURCE);
+
+        ImportDecision? known = ask_library(file, library, untrash_duplicates, mark_duplicates_online);
+        if (known != null)
+            return known;
+
+        if (file.error != null) {
+            ImportDecision error = failed(ImportResult.FILE_ERROR, ImportReportNaming.FROM_ERROR);
+            error.warning = "Import error %s: %s".printf(file.path, file.error.message);
+
+            return error;
+        }
+
+        switch (file.kind) {
+            case ImportAnalysisKind.REFUSED:
+                return failed(file.analysis_result, ImportReportNaming.BY_REFUSED_FILE);
+
+            case ImportAnalysisKind.SKIPPED:
+                // the contents were known when the file was looked at, and are not any more (the photo has been
+                // removed since): nothing was made for the file
+                ImportDecision gone = failed(ImportResult.FILE_ERROR, ImportReportNaming.BY_SOURCE);
+                gone.warning = "Not importing %s: its contents were in the library when it was read, and are not now"
+                    .printf(file.path);
+
+                return gone;
+
+            default:
+                return new ImportDecision(ImportDecisionKind.IMPORT);
+        }
+    }
+
+    // Step 3: null if the library has nothing to say about the file
+    private static ImportDecision? ask_library(ImportCase file, ImportLibraryView library, bool untrash_duplicates,
+        bool mark_duplicates_online) {
+        File path = file.file;
+        ContentHashes hashes = file.hashes;
+
+        // the file is registered already
+        ImportLibraryState state;
+        Object? photo = library.photo_of_file(path, out state);
+        if (photo != null && state != ImportLibraryState.TRASH)
+            return exists_as(photo, state);
+
+        Object? video = library.video_of_file(path, out state);
+        if (video != null && state != ImportLibraryState.TRASH)
+            return exists_as(video, state);
+
+        // a video with these contents: brought back if it is offline
+        if (file.is_video && library.is_duplicate_video(path, hashes)) {
+            if (mark_duplicates_online) {
+                Object? offline = library.offline_video_of_file(path);
+                if (offline == null)
+                    offline = library.offline_video_of_hashes(hashes);
+                if (offline != null)
+                    return revive(offline, true, ImportRevival.MARK_ONLINE);
+            }
+
+            ImportDecision duplicate = exists();
+            duplicate.duplicate_video_id = library.duplicate_video_id(path, hashes);
+
+            return duplicate;
+        }
+
+        // an earlier file of this import, which the library does not know yet
+        File? earlier = library.earlier_in_import(path, hashes);
+        if (earlier != null) {
+            ImportDecision duplicate = exists();
+            duplicate.duplicate_file = earlier;
+
+            return duplicate;
+        }
+
+        if (!library.is_duplicate_photo(path, hashes))
+            return null;
+
+        // a photo with these contents: brought back if it is in the trash or offline. A photo in the trash whose
+        // master is the file is brought back as it is when duplicates are not taken out of the trash.
+        Object? revived = photo;
+        ImportRevival revival = ImportRevival.AS_IT_IS;
+        if (untrash_duplicates) {
+            revived = library.trashed_photo_of_file(path);
+            if (revived == null && !hashes.is_empty())
+                revived = library.trashed_photo_of_hashes(hashes);
+            revival = ImportRevival.UNTRASH;
+        }
+
+        if (revived == null && mark_duplicates_online) {
+            revived = library.offline_photo_of_file(path);
+            if (revived == null && !hashes.is_empty())
+                revived = library.offline_photo_of_hashes(hashes);
+            revival = ImportRevival.MARK_ONLINE;
+        }
+
+        if (revived != null)
+            return revive(revived, false, revival);
+
+        ImportDecision duplicate = exists();
+        duplicate.duplicate_photo_id = library.duplicate_photo_id(path, hashes);
+
+        return duplicate;
+    }
+
+    private static ImportDecision exists_as(Object source, ImportLibraryState state) {
+        ImportDecision duplicate = exists();
+        duplicate.duplicate_source = source;
+        if (state == ImportLibraryState.OFFLINE)
+            duplicate.mark_online = source;
+
+        return duplicate;
+    }
+}

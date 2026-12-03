@@ -168,8 +168,10 @@ internal class CameraImportJob : BatchImportJob {
             throw new FileError.FAILED("Unable to generate local file for %s".printf(import_file.get_filename()));
         
         // the claimed files are blacklisted until the import has written them, or the LibraryMonitor would
-        // think they are to be auto-imported
+        // think they are to be auto-imported; they are in the record of the request, which deletes them if the
+        // file is not imported (the download fails, or the file is refused)
         LibraryMonitor.blacklist_file(dest_file, "CameraImportJob.download");
+        request.made.add_claimed(dest_file);
         File? assoc_dest = null;
         try {
             request.contents = load_image(fulldir, filename, cancellable);
@@ -179,17 +181,12 @@ internal class CameraImportJob : BatchImportJob {
                     associated.get_basename());
                 assoc_dest = File.new_for_path(associated_file.filepath);
                 LibraryMonitor.blacklist_file(assoc_dest, "CameraImportJob.download");
+                request.made.add_claimed(assoc_dest);
                 request.associated_contents = load_image(associated.fulldir, associated.filename, cancellable);
             }
         } catch (Error err) {
             request.contents = null;
             request.associated_contents = null;
-            foreach (File? claimed in new File?[] { dest_file, assoc_dest }) {
-                if (claimed != null) {
-                    try_delete_file(claimed);
-                    LibraryMonitor.unblacklist_file(claimed);
-                }
-            }
             
             throw err;
         }

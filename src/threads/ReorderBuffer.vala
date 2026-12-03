@@ -5,58 +5,35 @@
 // Puts the results of work that finishes in any order back into the order the work was started in.
 //
 // Each piece of work gets a sequence number when it is started: 0, 1, 2 and so on, one number
-// once. Its thread calls put() with the number and the result, or skip() when there is no result
-// (the file failed, or was a duplicate). One consumer calls take() and gets the results in the
-// order of the numbers, whatever the order of the put() calls. take() blocks until the next
-// number has arrived.
+// once. Its thread calls put() with the number and the result, in any order. One consumer takes
+// the results in the order of the numbers.
 //
-// With a window (more than 0), put() and skip() block while their number is `window` or more
-// ahead of the next one to be taken, so the results that wait for a slow piece of work are limited.
-// The window has to be at least the number of threads that put, and the numbers have to be handed
-// to the threads in order: the thread of the next number is then never the one that waits.
-//
-// The producer calls close() with the number of sequence numbers it handed out; take() returns
-// null after the last one. Results must therefore be of a type that can be null (objects).
-// abort() is for cancellation and for errors, as in BoundedQueue.
+// The thread that hands out the numbers calls wait_for_room() before it hands out the next one,
+// so that the results that wait for a slow piece of work are limited, and close() with the number
+// of numbers it handed out; after the last one, take() returns null. Results must therefore be of
+// a type that can be null (objects).
 //
 // A consumer that must not block (a main loop) sets an arrival function: it is called when the next
-// number arrives, and after close() and abort(), and the consumer then takes with take_until() and a
-// deadline that has passed.
+// number arrives, and after close(), and the consumer then takes with take_until() and a deadline
+// that has passed.
 public delegate void ReorderArrivalFunc();
 
 public class ReorderBuffer<G> {
-    private class Slot<T> {
-        public T? item;
-        public bool skipped;
-
-        public Slot(T? item, bool skipped) {
-            this.item = item;
-            this.skipped = skipped;
-        }
-    }
-
     private Mutex mutex = Mutex();
     private Cond arrived = Cond();
     private Cond advanced = Cond();
 
-    // slots[i] is the sequence number next + i; null until it has arrived
-    private Gee.ArrayList<Slot<G>?> slots = new Gee.ArrayList<Slot<G>?>();
+    // slots[i] is the result of the sequence number next + i; null until it has arrived. Created in the
+    // constructor: a field initializer would run before the type of G is known
+    private Gee.ArrayList<G?> slots;
     private int64 next = 0;
-    private int64 window;
     private int64 total = -1;
-
-    private bool failed = false;
-    private Quark failure_domain;
-    private int failure_code;
-    private string failure_message;
 
     // called with the mutex held, on the thread that made the next number take-able
     private ReorderArrivalFunc? arrival_func = null;
 
-    public ReorderBuffer(int64 window = 0) {
-        assert(window >= 0);
-
-        this.window = window;
+    public ReorderBuffer() {
+        slots = new Gee.ArrayList<G?>();
     }
 
     // The function is called with the lock of the buffer held: it must not call into the buffer.
@@ -68,116 +45,80 @@ public class ReorderBuffer<G> {
 
     // Blocks while `sequence` is `room` or more ahead of the next number to be taken. For the thread that
     // hands out the numbers, in order: then at most `room` numbers are out at a time, and put() can be used
-    // without a window, by threads that finish in any order.
-    public void wait_for_room(int64 sequence, int64 room) throws Error {
+    // by threads that finish in any order without waiting.
+    public void wait_for_room(int64 sequence, int64 room) {
         assert(room > 0);
 
         mutex.lock();
-        while (!failed && sequence >= next + room)
+        while (sequence >= next + room)
             advanced.wait(mutex);
-
-        if (failed) {
-            Error error = make_error();
-            mutex.unlock();
-
-            throw error;
-        }
         mutex.unlock();
     }
 
-    // Blocks while the number is `window` or more ahead of the next one to be taken.
-    public void put(int64 sequence, G item) throws Error {
-        place(sequence, new Slot<G>(item, false));
-    }
+    // The result of `sequence`, which must not be null. A number arrives once, and not after it was taken.
+    public void put(int64 sequence, G item) {
+        assert(item != null);
 
-    // Nothing will come for this number: take() goes on to the one after it.
-    public void skip(int64 sequence) throws Error {
-        place(sequence, new Slot<G>(null, true));
+        mutex.lock();
+        assert(sequence >= next && (total < 0 || sequence < total));
+
+        int index = (int) (sequence - next);
+        while (slots.size <= index)
+            slots.add(null);
+        assert(slots[index] == null);
+
+        slots[index] = item;
+        arrived.broadcast();
+        if (index == 0 && arrival_func != null)
+            arrival_func();
+        mutex.unlock();
     }
 
     // Blocks until the next number has arrived. Returns null after the last one (see close()).
-    public G? take() throws Error {
-        mutex.lock();
-        for (;;) {
-            if (failed) {
-                Error error = make_error();
-                mutex.unlock();
+    public G? take() {
+        bool timed_out;
 
-                throw error;
-            }
-
-            if (total >= 0 && next >= total) {
-                mutex.unlock();
-
-                return null;
-            }
-
-            if (slots.size > 0 && slots[0] != null) {
-                Slot<G> slot = slots.remove_at(0);
-                next++;
-                advanced.broadcast();
-
-                if (slot.skipped)
-                    continue;
-
-                G? result = slot.item;
-                mutex.unlock();
-
-                return result;
-            }
-
-            arrived.wait(mutex);
-        }
+        return take_until(int64.MAX, out timed_out);
     }
 
     // Like take(), but gives up when the monotonic clock (get_monotonic_time()) reaches
     // deadline_us: timed_out is then true and the result null. For a consumer that has something
     // else to do when the next number is slow, such as handing on what it already has.
-    public G? take_until(int64 deadline_us, out bool timed_out) throws Error {
+    public G? take_until(int64 deadline_us, out bool timed_out) {
         timed_out = false;
-        
+
         mutex.lock();
         for (;;) {
-            if (failed) {
-                Error error = make_error();
-                mutex.unlock();
-                
-                throw error;
-            }
-            
             if (total >= 0 && next >= total) {
                 mutex.unlock();
-                
+
                 return null;
             }
-            
+
             if (slots.size > 0 && slots[0] != null) {
-                Slot<G> slot = slots.remove_at(0);
+                G? result = slots.remove_at(0);
                 next++;
                 advanced.broadcast();
-                
-                if (slot.skipped)
-                    continue;
-                
-                G? result = slot.item;
                 mutex.unlock();
-                
+
                 return result;
             }
-            
-            if (!arrived.wait_until(mutex, deadline_us)) {
+
+            if (deadline_us == int64.MAX) {
+                arrived.wait(mutex);
+            } else if (!arrived.wait_until(mutex, deadline_us)) {
                 // the clock may have been reached while the number arrived: look once more
                 if (slots.size > 0 && slots[0] != null)
                     continue;
-                
+
                 timed_out = true;
                 mutex.unlock();
-                
+
                 return null;
             }
         }
     }
-    
+
     // The numbers handed out are 0 to count - 1, and no more will come.
     public void close(int64 count) {
         mutex.lock();
@@ -186,73 +127,5 @@ public class ReorderBuffer<G> {
         if (arrival_func != null)
             arrival_func();
         mutex.unlock();
-    }
-
-    // Everybody who waits, and everybody who comes later, gets the error. What is held is dropped.
-    public void abort(Error error) {
-        mutex.lock();
-        if (!failed) {
-            failed = true;
-            failure_domain = error.domain;
-            failure_code = error.code;
-            failure_message = error.message;
-            slots.clear();
-        }
-        arrived.broadcast();
-        advanced.broadcast();
-        if (arrival_func != null)
-            arrival_func();
-        mutex.unlock();
-    }
-
-    // The sequence number that take() waits for next, for tests and logging
-    public int64 get_next() {
-        mutex.lock();
-        int64 result = next;
-        mutex.unlock();
-
-        return result;
-    }
-
-    private void place(int64 sequence, Slot<G> slot) throws Error {
-        mutex.lock();
-        while (!failed && window > 0 && sequence >= next + window)
-            advanced.wait(mutex);
-
-        if (failed) {
-            Error error = make_error();
-            mutex.unlock();
-
-            throw error;
-        }
-
-        if (sequence < next || (total >= 0 && sequence >= total)) {
-            mutex.unlock();
-
-            throw new IOError.INVALID_ARGUMENT("Sequence number %s is not expected",
-                sequence.to_string());
-        }
-
-        int index = (int) (sequence - next);
-        while (slots.size <= index)
-            slots.add(null);
-
-        if (slots[index] != null) {
-            mutex.unlock();
-
-            throw new IOError.INVALID_ARGUMENT("Sequence number %s arrived twice",
-                sequence.to_string());
-        }
-
-        slots[index] = slot;
-        arrived.broadcast();
-        if (index == 0 && arrival_func != null)
-            arrival_func();
-        mutex.unlock();
-    }
-
-    // call with the mutex held
-    private Error make_error() {
-        return new Error.literal(failure_domain, failure_code, failure_message);
     }
 }

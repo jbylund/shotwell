@@ -134,6 +134,15 @@ void library_exec(string[] mounts) {
     if (aggregate_monitor != null)
         aggregate_monitor.next_step("Video.init");
     Video.init(monitor);
+    // what an import that did not end (the process was killed) wrote into the library and did not register, before
+    // the LibraryMonitor looks at the library
+    ImportJournal.clean_up((file) => {
+        LibraryPhotoSourceCollection.State photo_state;
+        VideoSourceCollection.State video_state;
+        return LibraryPhoto.global.get_state_by_file(file, out photo_state) != null
+            || Video.global.get_state_by_file(file, out video_state) != null;
+    });
+    
     if (aggregate_monitor != null)
         aggregate_monitor.next_step("Upgrades.execute");
     Upgrades.get_instance().execute();

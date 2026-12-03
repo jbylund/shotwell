@@ -10,10 +10,6 @@
 //
 // The producer calls close() when it has no more items. take() then hands out what is left and
 // returns null after that. Items must therefore be of a type that can be null (objects).
-//
-// abort() is for cancellation and for an error in either stage: it wakes every thread that waits,
-// drops what is queued, and makes every later put() and take() throw the error. It is safe to call
-// from any thread, any number of times (the first error is the one that is thrown).
 public class BoundedQueue<G> {
     private Mutex mutex = Mutex();
     private Cond not_full = Cond();
@@ -22,12 +18,6 @@ public class BoundedQueue<G> {
     private Gee.LinkedList<G> items;
     private int capacity;
     private bool closed = false;
-
-    // the error is kept in pieces: a GLib.Error must not be thrown from several threads at once
-    private bool failed = false;
-    private Quark failure_domain;
-    private int failure_code;
-    private string failure_message;
 
     public BoundedQueue(int capacity) {
         assert(capacity > 0);
@@ -46,25 +36,12 @@ public class BoundedQueue<G> {
         }
     }
 
-    // Blocks while the queue is full. Throws the error of abort(), or IOError.CLOSED when close()
-    // has been called: a producer that closes the queue must not put after that.
-    public void put(G item) throws Error {
+    // Blocks while the queue is full. A producer that closes the queue must not put after that.
+    public void put(G item) {
         mutex.lock();
-        while (!failed && !closed && items.size >= capacity)
+        while (!closed && items.size >= capacity)
             not_full.wait(mutex);
-
-        if (failed) {
-            Error error = make_error();
-            mutex.unlock();
-
-            throw error;
-        }
-
-        if (closed) {
-            mutex.unlock();
-
-            throw new IOError.CLOSED("The queue is closed");
-        }
+        assert(!closed);
 
         items.add(item);
         not_empty.signal();
@@ -72,18 +49,10 @@ public class BoundedQueue<G> {
     }
 
     // Blocks while the queue is empty and open. Returns null when the queue is closed and empty.
-    // Throws the error of abort().
-    public G? take() throws Error {
+    public G? take() {
         mutex.lock();
-        while (!failed && !closed && items.size == 0)
+        while (!closed && items.size == 0)
             not_empty.wait(mutex);
-
-        if (failed) {
-            Error error = make_error();
-            mutex.unlock();
-
-            throw error;
-        }
 
         G? result = null;
         if (items.size > 0) {
@@ -102,26 +71,5 @@ public class BoundedQueue<G> {
         not_empty.broadcast();
         not_full.broadcast();
         mutex.unlock();
-    }
-
-    // Everybody who waits, and everybody who comes later, gets the error. The queued items are
-    // dropped.
-    public void abort(Error error) {
-        mutex.lock();
-        if (!failed) {
-            failed = true;
-            failure_domain = error.domain;
-            failure_code = error.code;
-            failure_message = error.message;
-            items.clear();
-        }
-        not_empty.broadcast();
-        not_full.broadcast();
-        mutex.unlock();
-    }
-
-    // call with the mutex held
-    private Error make_error() {
-        return new Error.literal(failure_domain, failure_code, failure_message);
     }
 }

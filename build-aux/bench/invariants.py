@@ -12,6 +12,8 @@
 #   imports make it, see docs/import-v2-equivalence.md)
 # - every photo and video has its three thumbnails, and there is no thumbnail of anything else
 # - with REPORT, the import report of the benchmark: every file of the corpus has a result
+# - no journal of an import is left in the data directory (an import that ends, finished or cancelled, deletes its
+#   journal; one that is left is taken at the next start for what a killed process left)
 # Exit status 1 if any of them fails.
 import json, os, sqlite3, sys
 
@@ -65,6 +67,12 @@ if len(sys.argv) > 2:
     # the JPEG of a pair whose RAW file is not imported has no result of its own
     if j["associated_files"] == 0 and j["imported_files"] + j["failures"] < j["corpus_files"] and j["results"]["aborted"] == 0:
         problems.append("%d files of %d have no result" % (j["corpus_files"] - j["imported_files"] - j["failures"], j["corpus_files"]))
+
+# the journals of imports (ImportJournal): none is left by an import that ended
+journals = [os.path.join(root, f) for root, _, files in os.walk(os.path.join(run, "data")) for f in files
+            if f.startswith("import-") and f.endswith(".journal")]
+for p in journals:
+    problems.append("journal of an import left: " + os.path.relpath(p, run))
 
 print(json.dumps({"photos": len(rows("select id from PhotoTable")), "videos": len(rows("select id from VideoTable")),
                   "developments": len(developments), "library_files": len(on_disk), "known_unreferenced_developments": len(known),

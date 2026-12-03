@@ -4,7 +4,9 @@
 #
 # Does the v2 import (SHOTWELL_IMPORT_PIPELINE=v2) give what the old import gives? For each case it makes
 # an import with the old pipeline and one with v2 from the same corpus set, keeps both runs, and compares
-# them with equiv.py (rows, developments, events, tags, the bytes of the files and of the thumbnails).
+# them with equiv.py (rows, developments, events, tags, the bytes of the files and of the thumbnails), and compares
+# what the import reported: the counts of each result, and for each file its identifiers, its result, what it
+# duplicates and its message (the "per_file" list of the benchmark's JSON).
 #
 #   build-aux/bench/equiv-matrix.sh [--baseline BUILD] BUILD [CASE...]
 #   build-aux/bench/equiv-matrix.sh --invariants BUILD [CASE...]
@@ -100,7 +102,28 @@ if ra != rb:
     print("DIFFERENT REASONS: " + "; ".join("%s: %s -> %s" % (n, dict(ra).get(n), dict(rb).get(n)) for n in sorted({x[0] for x in ra} | {x[0] for x in rb}) if dict(ra).get(n) != dict(rb).get(n))[:900])
     sys.exit(1)
 same = all(a.get(k) == b.get(k) for k in keys)
-print(("same report, %d reasons" % len(ra) if same else "DIFFERENT REPORT") + ": " + ", ".join("%s=%s" % (k, b.get(k)) for k in keys if k != "results") + " " + json.dumps(b.get("results")))
+# and what was reported for each file (per_file: the identifiers, the file, the result, what it duplicates and the
+# message), with the paths of each run in the messages made the same
+def per_file(run):
+    if "per_file" not in run:
+        return None
+    out = []
+    for entry in run["per_file"]:
+        message = entry.get("message")
+        if message:
+            message = message.replace(run["library_dir"], "LIB").replace(run["source_dir"], "SRC")
+        out.append(json.dumps(dict(entry, message=message), sort_keys=True))
+    return sorted(out)
+pa, pb = per_file(a), per_file(b)
+if pa is None or pb is None:
+    print("NO PER-FILE RESULTS in %s" % ("the baseline" if pa is None else "the build"))
+    sys.exit(1)
+if pa != pb:
+    only_a, only_b = sorted(set(pa) - set(pb)), sorted(set(pb) - set(pa))
+    print("DIFFERENT PER-FILE RESULTS: %d only in the baseline, %d only in the build; first: %s | %s" % (
+        len(only_a), len(only_b), only_a[:1], only_b[:1]))
+    sys.exit(1)
+print(("same report, %d reasons, %d per file" % (len(ra), len(pa)) if same else "DIFFERENT REPORT") + ": " + ", ".join("%s=%s" % (k, b.get(k)) for k in keys if k != "results") + " " + json.dumps(b.get("results")))
 sys.exit(0 if same else 1)
 PY
 )"

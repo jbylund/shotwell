@@ -175,6 +175,21 @@ import_v2_driver = executable('import-v2-driver',
   vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
   dependencies: [gee, gio, posix, sqlite, libjpeg, threads_lib_dep])
 
+import_decision_test = executable('import-decision-test',
+  ['testImportDecision.vala', 'ImportDecision.vala', 'ImportResult.vala', 'ImportResultStubs.vala', 'ContentHash.vala', 'BlockReader.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
+  c_args : ['-DGETTEXT_PACKAGE="shotwell"'],
+  dependencies: [gee, gio, posix, gdk_pixbuf])
+
+test('import-decision', import_decision_test)
+
+import_made_files_test = executable('import-made-files-test',
+  ['testImportMadeFiles.vala', 'ImportMadeFiles.vala'],
+  dependencies: [gee, gio])
+
+test('import-made-files', import_made_files_test)
+
 import_index_test = executable('import-index-test',
   ['testImportIndex.vala', 'ImportIndex.vala'],
   dependencies: [gee, gio, threads_lib_dep])
