@@ -2,6 +2,10 @@
 
 The report of the round of `import-v2-structure-goal.md`, on `joe/import-v2-structure` (made from `joe/import-v2-simplify` at `f88ba7ee`, fork PR #73). Every claim says where it comes from: a command, a count, or a reading of the code. The baseline build is `struct-base`: `f88ba7ee` with the harness H1 (`63824b8d`, which changes only the benchmark and the bench scripts), built with `shotwell-bench:p8`. `meson test` gave 21 of 21 for it.
 
+## How the round ended
+
+The owner closed the round on 2026-12-03 as it stands: items 1 to 5 and 8 done, item 6 stopped (nothing to change), item 7 reverted at the owner's decision (`import-v2-staging-attempt.md`). Item 7's invariants (no staging left after a cancel; a start after a crash deletes the staging) cannot hold for code that was not kept; the journal check of `invariants.py` and `crash-check.sh` stand in for them, and pass. The next round: a counter that gives a worker the id of the row (the thumbnails written in `write()`, no `ThumbnailWriterJob`), then camera downloads named and written like copies (no claimed state).
+
 ## The items
 
 | # | Item | State | Commit |
