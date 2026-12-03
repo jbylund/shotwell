@@ -1,0 +1,41 @@
+# The prompt for `/goal`
+
+Paste what is between the lines.
+
+---
+
+Give each job of Shotwell's v2 import one owner, on the branch `joe/import-v2-owners` in the worktree `~/scratch/shotwell-owners` (made from `joe/import-v2-ids` at `af74e689`, fork PR #75).
+
+Start by reading `docs/import-v2-owners-goal.md`. It lists the items, says what "done" means for each, and gives the order, the harness to add first, and the decisions that are not yours. Then read `docs/import-v2-structure-audit.md`, which has the findings that each item comes from, and the comment at the top of `src/import/ImportPipeline.vala`.
+
+First the harness:
+
+- H0: reproduce B1 of the audit, a camera's RAW+JPEG files paired twice by two rules, with a corpus set of ambiguous names under the lazy jobs.
+- H0b: `equiv.py` compares the modes of files.
+
+Then the items:
+
+1. Delete what nothing uses.
+2. The source of a file does not change after the listing; a download is a value; `write()` returns what it wrote; one record of written files.
+3. One way for a camera to give its files (delete the v1 lazy path), and one pairing function.
+4. The kind of a file is decided once, with one dispatch to an analyzer, a video analyzer included.
+5. The main thread reads no file for a RAW+JPEG pair, and the developer is chosen once. Keep `regenerate_thumbnails`.
+6. One library writer.
+7. and 8. Stretch: thumbnails by one path, and `BatchImport` only the commit and the reports.
+
+Change no results. Against the baseline build `own-base`, `equiv-matrix.sh` must say SAME for every default case, the per-file results included, at `THUMBNAIL_TOLERANCE=8`. `collide` must be SAME, the invariants and `crash-check.sh` must hold, and `cam2-import.sh` must give 0 differences with the order alternated. Nothing may get slower: P8 is measured first, with 10 runs. One item per commit.
+
+A normal push of `joe/import-v2-owners` to the fork `origin` is allowed. No force-push, and no pull request, issue or comment until the owner says so. Ask, do not decide:
+
+- the pairing rule for an ambiguous name;
+- the modes of files in the library;
+- any other change to the names of files in the library;
+- any change to what the import reports for a file, beyond the order of successes;
+- removing `regenerate_thumbnails`;
+- anything that adds time to the main thread at P8.
+
+Do not stop containers that are not yours.
+
+Finish with `docs/import-v2-owners-report.md`. For each item: what changed, the check that shows it, and the numbers. The measures of the goal's "What is there now", before and after. The lines of product code. A plain list of what is not done or not checked.
+
+---
