@@ -35,15 +35,19 @@ public enum ImportFileKind {
     }
 }
 
-// A file of an import, with what the source of the import knows about it. The listing makes it, and nothing
+// A unit of an import, with what the source of the import knows about it. The listing makes it, and nothing
 // changes it after that.
+//
+// Its members are its files, in the unit's order: the file, and for a RAW+JPEG pair the JPEG that the camera made
+// with it. Each member has its file (for a download, the path the job has it under: the path on the camera) and its
+// job, which downloads it for a camera. The kind and the format are the first member's.
 public class ImportRequest : Object {
-    public BatchImportJob job { get; private set; }
-    // the file, or for a download the path the job has it under (the path on the camera)
-    public File file { get; private set; }
-    // the JPEG that the camera made with a RAW file, and its job
-    public File? associated { get; private set; }
-    public BatchImportJob? associated_job { get; private set; }
+    private File[] member_files;
+    private BatchImportJob[] member_jobs;
+    // the first member's
+    public BatchImportJob job { get { return member_jobs[0]; } }
+    public File file { get { return member_files[0]; } }
+    public int member_count { get { return member_files.length; } }
     public bool copy_to_library { get; private set; }
     // its kind and the format by its name (ImportFileKind.of())
     public ImportFileKind kind { get; private set; }
@@ -51,43 +55,52 @@ public class ImportRequest : Object {
     public bool is_video { get { return kind == ImportFileKind.VIDEO; } }
     
     public ImportRequest(BatchImportJob job, File file, bool copy_to_library) {
-        this.job = job;
-        this.file = file;
+        member_files = { file };
+        member_jobs = { job };
         this.copy_to_library = copy_to_library;
         PhotoFileFormat format;
         kind = ImportFileKind.of(file, out format);
         this.format = format;
     }
     
-    // A RAW file with the JPEG its camera made
+    // A RAW file with the JPEG its camera made: the members of the RAW file, then the JPEG
     public ImportRequest.paired(ImportRequest raw, ImportRequest jpeg) {
-        job = raw.job;
-        file = raw.file;
+        member_files = { raw.file, jpeg.file };
+        member_jobs = { raw.job, jpeg.job };
         copy_to_library = raw.copy_to_library;
         kind = raw.kind;
         format = raw.format;
-        associated = jpeg.file;
-        associated_job = jpeg.job;
     }
     
-    // The job downloads the file and its associated file (a camera): prepare() does it
+    public File file_of(int member) {
+        return member_files[member];
+    }
+    
+    public BatchImportJob job_of(int member) {
+        return member_jobs[member];
+    }
+    
+    // The job downloads the members (a camera): prepare() does it
     public bool needs_prepare() {
         return job.downloads();
     }
     
-    // Downloads the bytes of the file, and of its associated file, into the item, held in the budget of the
-    // pipeline: called by the pipeline on the thread that orders the files, for one file at a time, in the order
-    // of the files (a camera cannot give two at once). The readers take the bytes from the item, and the stages
-    // write them. Returns the path of the file, and gives the item the path of the associated file.
+    // Downloads the bytes of the members into the item, held in the budget of the pipeline: called by the pipeline
+    // on the thread that orders the files, for one unit at a time, in the order of the files (a camera cannot give
+    // two at once). The readers take the bytes from the item, and the stages write them. Returns the path of the
+    // file, and gives the item the path of the associated file.
     public string prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable) throws Error {
-        uint64 size = job.get_download_size() + ((associated_job != null) ? associated_job.get_download_size() : 0);
+        uint64 size = 0;
+        foreach (BatchImportJob member_job in member_jobs)
+            size += member_job.get_download_size();
         if (size > 0 && !item.reserve((int64) size, cancellable))
             throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
         
         item.contents = job.download(cancellable);
-        if (associated_job != null)
-            item.associated_contents = associated_job.download(cancellable);
-        item.associated_path = (associated != null) ? associated.get_path() : null;
+        if (member_count > 1) {
+            item.associated_contents = member_jobs[1].download(cancellable);
+            item.associated_path = member_files[1].get_path();
+        }
         
         return file.get_path();
     }
@@ -317,7 +330,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         ImportRequest request = item.source;
         FileFacts facts = item.facts;
         written.final_file = request.file;
-        written.final_associated_file = request.associated;
+        written.final_associated_file = (request.member_count > 1) ? request.file_of(1) : null;
         bool downloads = request.job.downloads();
         if (!downloads && !request.copies_file())
             return;
@@ -325,13 +338,15 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         LibraryFiles.UnitFile[] unit = { downloads
             ? new LibraryFiles.UnitFile(request.job.get_basename(), facts.contents, request.job.get_download_attributes())
             : new LibraryFiles.UnitFile(request.file.get_basename(), facts.contents, request.file) };
-        if (request.associated != null) {
+        if (request.member_count > 1) {
+            File jpeg = request.file_of(1);
+            BatchImportJob jpeg_job = request.job_of(1);
             if (facts.associated == null)
-                throw new FileError.FAILED("The JPEG %s has no bytes".printf(request.associated.get_path()));
+                throw new FileError.FAILED("The JPEG %s has no bytes".printf(jpeg.get_path()));
             unit += downloads
-                ? new LibraryFiles.UnitFile(request.associated_job.get_basename(), facts.associated.contents,
-                    request.associated_job.get_download_attributes())
-                : new LibraryFiles.UnitFile(request.associated.get_basename(), facts.associated.contents, request.associated);
+                ? new LibraryFiles.UnitFile(jpeg_job.get_basename(), facts.associated.contents,
+                    jpeg_job.get_download_attributes())
+                : new LibraryFiles.UnitFile(jpeg.get_basename(), facts.associated.contents, jpeg);
         }
         
         File[] files;

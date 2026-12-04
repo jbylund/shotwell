@@ -694,7 +694,7 @@ public class BatchImport : Object {
 #endif
             } else {
                 ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item = new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request.file.get_path(), request);
-                item.associated_path = (request.associated != null) ? request.associated.get_path() : null;
+                item.associated_path = (request.member_count > 1) ? request.file_of(1).get_path() : null;
                 items.add(item);
             }
         }
