@@ -244,6 +244,11 @@ Item 5, P8 (measured, 10 runs each, alternated, load 25 at the start and about 4
 
 ## Questions for the owner
 
+Open decisions (asked 2026-12-03, after items 5 and 6 were pushed; the goal asked for them before):
+
+- **P8's main thread, about +10 µs per file for the round** (see "Speed"). The goal says to ask before keeping anything that adds main-thread time at P8. P8 imports only JPEGs, so the time, if it is real, comes from the per-file main-thread path that items 2 to 4 changed, not from items 5 and 6. P8 was not measured after each of items 2 to 4. 30 more interleaved runs per build are being made to settle whether the difference is real.
+- **Item 6's folder rule at scale.** The owner kept the names from the `collide-pairs` listing. `rawjpeg600` then showed the rule for all 545 pairs: the corpus's JPEGs have no EXIF, so they are dated by their file time (2013-01-01), while their RAW files are dated by EXIF. A real camera writes the same capture time into both files. The dates differ only for a JPEG without its metadata, a JPEG that was re-exported, or a JPEG of the same name that is not the camera's. Whether to keep the rule, or to keep the shared stem with each JPEG in its own date folder, is open.
+
 1. **B3's side effect (item 3).** `convert_error()` makes a short read or EIO a `DISK_FAILURE`, which stops the import. Before this round, the v2 import reported such a file as `FILE_ERROR` and went on. Mainline's old camera path used `convert_error()` too. Keep it, or keep `FILE_ERROR` for a read that fails on a folder file?
 2. **A download's report name (item 2).** A written download is named by its copy in the library, in failure reports and in `duplicate_of`, by an explicit rule (`BatchImport.reported_file()`). This keeps the reports as they were. Drop the special case, so that a download is named by its camera path, as a folder file is named by its source? That would change `duplicate_of` for camera duplicates, and the reports of a written download that already exists or is revived.
 3. **The camera page and a subset (item 3, read from the code, not run).** The camera page pairs over all the camera's files, and the import pairs over the selected ones. If the user selects 2 files of an ambiguous trio, the import pairs them, but the page does not. Then "delete from the camera" would not delete the JPEG.
