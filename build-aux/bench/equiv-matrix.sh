@@ -107,17 +107,28 @@ if ra != rb:
     sys.exit(1)
 same = all(a.get(k) == b.get(k) for k in keys)
 # and what was reported for each file (per_file: the identifiers, the file, the result, what it duplicates and the
-# message), with the paths of each run in the messages made the same
+# message), with the paths of each run in the messages made the same. Units whose names collide in a folder take
+# their numbers in the order the workers finish (IMG_0003.ORF and IMG_0003_1.JPG, or IMG_0003_1.ORF and
+# IMG_0003.JPG), so a number is taken out of the name of a file when another entry of its folder has the plain stem; the
+# entries are compared as a multiset, with their results, duplicates and messages.
+NUMBERED = re.compile(r"^(?P<stem>.*)_\d+(?P<ext>\.[^./]*)$")
+def stem(path):
+    return re.sub(r"\.[^./]*$", "", path)
 def per_file(run):
     if "per_file" not in run:
         return None
-    out = []
+    entries = []
     for entry in run["per_file"]:
         message = entry.get("message")
         if message:
             message = message.replace(run["library_dir"], "LIB").replace(run["source_dir"], "SRC")
-        out.append(json.dumps(dict(entry, message=message), sort_keys=True))
-    return sorted(out)
+        entries.append(dict(entry, message=message))
+    keys = ("src", "dest", "file")
+    stems = {stem(e[k]) for e in entries for k in keys if isinstance(e.get(k), str)}
+    def unnumbered(path):
+        m = NUMBERED.match(path) if isinstance(path, str) else None
+        return m.group("stem") + m.group("ext") if m and m.group("stem") in stems else path
+    return sorted(json.dumps(dict(e, **{k: unnumbered(e[k]) for k in keys if k in e}), sort_keys=True) for e in entries)
 pa, pb = per_file(a), per_file(b)
 if pa is None or pb is None:
     print("NO PER-FILE RESULTS in %s" % ("the baseline" if pa is None else "the build"))

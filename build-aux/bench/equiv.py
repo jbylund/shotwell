@@ -202,7 +202,40 @@ def renumber_collisions(la, lb, B):
             if other != name:
                 B.rename[name] = other
                 given.append((name, other))
+    given += follow_units(la, lb, B)
     return given
+
+
+# A unit's files share the stem of its first member: IMG_0002.CR2, IMG_0002.JPG and IMG_0002_CR2_embedded.jpg
+UNIT_FILE = re.compile(r"^(?P<stem>.*?)(?P<suffix>(_[A-Za-z0-9]+_embedded)?\.[^./]+)$")
+
+
+# When the bytes have moved a unit's file to another stem (IMG_0002_1.CR2 of B is IMG_0002.CR2 of A), gives the
+# unit's other files of B the same stem: its JPEG and its development, whose bytes may be the same in both units
+# (then the bytes alone cannot say which is which), or which are in no collision group (IMG_0002_1_CR2_embedded.jpg).
+# A file is renamed only to a file of A with the same bytes, and only if B's names stay one for one. Returns the
+# names that were given.
+def follow_units(la, lb, B):
+    stems = {}
+    for name, other in B.rename.items():
+        mb, ma = UNIT_FILE.match(name), UNIT_FILE.match(other)
+        if not mb or not ma or mb.group("suffix") != ma.group("suffix"):
+            continue
+        stems.setdefault(mb.group("stem"), set()).add(ma.group("stem"))
+    stems = {s: t.pop() for s, t in stems.items() if len(t) == 1}
+    follow = {}
+    for name in lb:
+        m = UNIT_FILE.match(name)
+        if name in B.rename or not m or m.group("stem") not in stems:
+            continue
+        target = stems[m.group("stem")] + m.group("suffix")
+        if target != name and la.get(target) == lb[name]:
+            follow[name] = target
+    renamed = dict(B.rename, **follow)
+    if len({renamed.get(n, n) for n in lb}) != len(lb):
+        return []
+    B.rename.update(follow)
+    return sorted(follow.items())
 
 
 def thumbs(run):
