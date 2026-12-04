@@ -608,6 +608,9 @@ public abstract class MediaMonitor : Object {
     }
     
     private bool on_flush_pending_updates() {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_MONITOR_UPDATES); bench_scope.start();
+#endif
         if (cancellable.is_cancelled())
             return false;
         

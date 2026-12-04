@@ -30,7 +30,9 @@ KEYS = [
 ]
 
 MAIN = ["main_process_prepared_file", "main_import_files_completed", "main_thumbnail_writer_completed",
-        "main_flush_ready_sources", "main_display_imported_timer"]
+        "main_flush_ready_sources", "main_display_imported_timer", "main_pipeline_delivery", "main_listed",
+        "main_imported_signal", "main_flush_import_many", "main_flush_complete_jobs", "main_flush_events",
+        "main_flush_commit", "main_gtk_frame", "main_monitor_file_event", "main_monitor_updates"]
 WORKER = ["worker_prepare_files_job", "worker_prepare_file", "worker_prepared_file_import",
           "worker_thumbnail_writer", "worker_feeder_notify_wait"]
 # thumbnails made outside the import pipeline (generate_thumbnails runs on the main thread)
@@ -54,9 +56,11 @@ def show(path):
               s["wall_s"], files, mb, mb / s["wall_s"], lb.get("t_read_s") or 0,
               lb.get("t_decode_all_s") or 0, lb.get("t_decode_shotwell_subset_s") or 0,
               r.get("efficiency") or 0))
-    print("  main thread in import callbacks %.1f s (%.0f%% of wall time); process CPU %.1f s user"
+    print("  main thread in its probes %.1f s (%.0f%% of wall time); process CPU %.1f s user"
           % (s.get("main_thread_callbacks_s", 0), 100 * s.get("main_thread_busy_fraction", 0),
              s.get("process_cpu_s", {}).get("user", 0)))
+    if "main_loop_busy_s" in s:
+        print("  main loop busy %.2f s, main thread CPU %.2f s" % (s["main_loop_busy_s"], s.get("main_thread_cpu_s", 0)))
     print("  first photo shown after %.2f s" % s.get("first_imported_s", -1))
     for key, label in (("main_loop_lag", "during import"),
                        ("main_loop_lag_after_completion", "after import_complete")):
@@ -81,8 +85,9 @@ def show(path):
     for key in MAIN + WORKER + OTHER:
         v = c.get(key, {})
         if v.get("count"):
-            print("  %-32s %6d calls, %.2f s total, max %.3f s, active %.1f s" % (
-                key, v["count"], v["total_s"], v["max_s"], v["active_s"]))
+            self_s = (", %.2f s self" % v["self_s"]) if "self_s" in v and key in MAIN else ""
+            print("  %-32s %6d calls, %.2f s total%s, max %.3f s, active %.1f s" % (
+                key, v["count"], v["total_s"], self_s, v["max_s"], v["active_s"]))
     after = s.get("counters_after_completion", {})
     late = {k: v["count"] for k, v in after.items() if v.get("count")}
     if late:

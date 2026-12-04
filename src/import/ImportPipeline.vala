@@ -261,6 +261,9 @@ public class ImportPipeline<S, A, W> : Object {
 
     // on the context of deliver()
     private bool deliver_some() {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PIPELINE_DELIVERY); bench_scope.start();
+#endif
         // an outcome that arrives from here on schedules another call
         AtomicInt.set(ref deliver_scheduled, 0);
         if (delivered_all)

@@ -1114,6 +1114,9 @@ public class DirectoryMonitor : Object {
     }
     
     private void on_monitor_notification(File file, File? other_file, FileMonitorEvent event) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_MONITOR_FILE_EVENT); bench_scope.start();
+#endif
         mdbg("NOTIFY %s: file=%s other_file=%s".printf(event.to_string(), file.get_path(),
             other_file != null ? other_file.get_path() : "(none)"));
         
@@ -1239,6 +1242,9 @@ public class DirectoryMonitor : Object {
     
     private void on_monitor_notification_ready(File file, File? other_file, FileInfo? info,
         FileMonitorEvent event) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_MONITOR_FILE_EVENT); bench_scope.start();
+#endif
         mdbg("READY %s: file=%s other_file=%s".printf(event.to_string(), file.get_path(),
             other_file != null ? other_file.get_path() : "(null)"));
         

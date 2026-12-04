@@ -285,6 +285,9 @@ public class BatchImport : Object {
     }
     
     private void on_work_sniffed_out(BackgroundJob j) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_LISTED); bench_scope.start();
+#endif
         assert(!completed);
         
         ImportList source = ((ImportListJob) j).source;
@@ -785,13 +788,22 @@ public class BatchImport : Object {
         Event.global.freeze_notifications();
         Tag.global.freeze_notifications();
         
+#if BENCHMARK
+        var import_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_IMPORT_MANY); import_scope.start();
+#endif
         LibraryPhoto.global.import_many(photos);
         Video.global.import_many(videos);
+#if BENCHMARK
+        import_scope = null;
+#endif
         // the collections have the photos and the videos now: the LibraryMonitor knows their files
         foreach (CompletedImportObject completed in ready_sources)
             completed.made.release();
         
         // allow the BatchImportJob to perform final work on the MediaSource
+#if BENCHMARK
+        var complete_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_COMPLETE_JOBS); complete_scope.start();
+#endif
         foreach (MediaSource media in completion_list.keys) {
             try {
                 completion_list.get(media).complete(media, import_roll);
@@ -800,13 +812,28 @@ public class BatchImport : Object {
                     err.message);
             }
         }
+#if BENCHMARK
+        complete_scope = null;
+#endif
         
         // generate events for MediaSources not yet assigned
+#if BENCHMARK
+        var events_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_EVENTS); events_scope.start();
+#endif
         Event.generate_many_events(all, import_roll.generated_events);
+#if BENCHMARK
+        events_scope = null;
+#endif
         
+#if BENCHMARK
+        var commit_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_COMMIT); commit_scope.start();
+#endif
         Tag.global.thaw_notifications();
         Event.global.thaw_notifications();
         MediaCollectionRegistry.get_instance().commit_transaction_on_all();
+#if BENCHMARK
+        commit_scope = null;
+#endif
         
         ready_sources.clear();
     }
@@ -845,7 +872,13 @@ public class BatchImport : Object {
             
             // decide now whether another source follows in this burst, as "imported" reports it
             more = display_imported_queue.size > 0 && get_monotonic_time() < deadline;
+#if BENCHMARK
+            var signal_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_IMPORTED_SIGNAL); signal_scope.start();
+#endif
             imported(completed_object.source, user_preview, more ? display_imported_queue.size : 0);
+#if BENCHMARK
+            signal_scope = null;
+#endif
             // If we have a photo, use master size. For RAW import, we might end up with reporting
             // the size of the (much smaller) JPEG which will look like no progress at all
             if (completed_object.source is PhotoSource)

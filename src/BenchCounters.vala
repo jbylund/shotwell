@@ -12,7 +12,9 @@
 namespace BenchCounters {
 
 // Each probe has a call count, a byte count, the time spent inside it (summed over all threads),
-// the longest single call, and the time span during which it was active.
+// the longest single call, and the time span during which it was active. A probe of the main thread
+// (is_main_thread()) also has its self time: its time less that of the main-thread probes that ran inside
+// it, so that the self times of the main thread do not overlap and add up to its time in the probes.
 public enum Probe {
     // libraw (GRaw.Processor)
     LIBRAW_OPEN,
@@ -43,8 +45,18 @@ public enum Probe {
     MAIN_PROCESS_PREPARED_FILE, // one outcome of the pipeline: BatchImport.process_outcome()
     MAIN_IMPORT_FILES_COMPLETED,
     MAIN_THUMBNAIL_WRITER_COMPLETED,
-    MAIN_FLUSH_READY_SOURCES,
-    MAIN_DISPLAY_IMPORTED_TIMER,
+    MAIN_FLUSH_READY_SOURCES,   // the photos that are ready go into the collections, in one transaction
+    MAIN_DISPLAY_IMPORTED_TIMER, // one tick of the timer that hands the photos over
+    MAIN_PIPELINE_DELIVERY,     // one tick of ImportPipeline.deliver() on the main loop
+    MAIN_LISTED,                // the listing's end: BatchImport.on_work_sniffed_out(), which starts the pipeline
+    MAIN_IMPORTED_SIGNAL,       // one emission of BatchImport.imported, with its handlers
+    MAIN_FLUSH_IMPORT_MANY,     // in a flush: import_many() of the photos and the videos
+    MAIN_FLUSH_COMPLETE_JOBS,   // in a flush: BatchImportJob.complete() of each source
+    MAIN_FLUSH_EVENTS,          // in a flush: Event.generate_many_events()
+    MAIN_FLUSH_COMMIT,          // in a flush: the thaw and the commit of the transaction, with the notifications
+    MAIN_GTK_FRAME,             // one frame of the library window: its update, layout and paint (BenchmarkImport)
+    MAIN_MONITOR_FILE_EVENT,    // DirectoryMonitor: a file monitor's event, or the file's info for it
+    MAIN_MONITOR_UPDATES,       // MediaMonitor.on_flush_pending_updates()
     // BatchImport worker stages
     WORKER_PREPARE_FILES_JOB,   // the single feeder job, for the whole batch
     WORKER_PREPARE_FILE,        // one file inside the feeder job
@@ -64,7 +76,7 @@ public enum Probe {
     }
 
     public bool is_main_thread() {
-        return this >= MAIN_PROCESS_PREPARED_FILE && this <= MAIN_DISPLAY_IMPORTED_TIMER;
+        return this >= MAIN_PROCESS_PREPARED_FILE && this <= MAIN_MONITOR_UPDATES;
     }
 }
 
@@ -72,6 +84,7 @@ private struct Slot {
     public int64 count;
     public int64 bytes;
     public int64 total_us;
+    public int64 self_us;
     public int64 max_us;
     public int64 first_start_us;
     public int64 last_end_us;
@@ -89,6 +102,7 @@ public void init() {
         return;
 
     slots = new Slot[Probe.COUNT];
+    open_child_us = new int64[64];
     origin_us = get_monotonic_time();
 }
 
@@ -102,7 +116,92 @@ public int64 now_us() {
     return get_monotonic_time() - origin_us;
 }
 
-private void record(Probe probe, int64 start_us, int64 end_us, int64 bytes) {
+// The main-thread probes that are open, the innermost last: the time of the probes that ran inside each
+private int64[] open_child_us;
+private int open_depth = 0;
+
+// The main loop's time waiting in poll(), when time_main_loop_polls() was called
+private PollFunc? default_poll = null;
+private int64 poll_us = 0;
+private int64 poll_count = 0;
+private int64 first_poll_us = -1;
+// Each iteration of the main loop, from the end of one poll() to the start of the next: its time in the
+// outermost main-thread probes, and the time outside them
+private int64 last_poll_end_us = -1;
+private int64 probes_us = 0;
+private int64 probes_at_last_poll_us = 0;
+private int64 outside_probes_us = 0;
+private int64 bare_iterations = 0;
+private int64 bare_iterations_us = 0;
+private int64 bare_iteration_max_us = 0;
+private int64 bare_iteration_max_end_us = 0;
+private int64 bare_iterations_over_5ms = 0;
+private int64 bare_iterations_over_5ms_us = 0;
+
+private int timed_poll(PollFD[] fds, int timeout) {
+    int64 start = get_monotonic_time();
+    if (first_poll_us < 0)
+        first_poll_us = start - origin_us;
+    if (last_poll_end_us >= 0) {
+        int64 busy = start - last_poll_end_us;
+        int64 in_probes = probes_us - probes_at_last_poll_us;
+        outside_probes_us += int64.max(0, busy - in_probes);
+        if (in_probes == 0) {
+            bare_iterations++;
+            bare_iterations_us += busy;
+            if (busy > bare_iteration_max_us) {
+                bare_iteration_max_us = busy;
+                bare_iteration_max_end_us = start - origin_us;
+            }
+            if (busy > 5000) {
+                bare_iterations_over_5ms++;
+                bare_iterations_over_5ms_us += busy;
+            }
+        }
+    }
+    int ready = default_poll(fds, timeout);
+    last_poll_end_us = get_monotonic_time();
+    probes_at_last_poll_us = probes_us;
+    poll_us += last_poll_end_us - start;
+    poll_count++;
+
+    return ready;
+}
+
+// Times every poll() of the default main context from now on. Call it on the main thread.
+public void time_main_loop_polls() {
+    MainContext context = MainContext.default();
+    default_poll = context.get_poll_func();
+    context.set_poll_func(timed_poll);
+}
+
+// The iterations of the main loop since time_main_loop_polls(), each of which has one poll(); on the main
+// thread. What two callbacks do with the same count, they do in one iteration.
+public int64 main_loop_polls() {
+    return poll_count;
+}
+
+// Since time_main_loop_polls(), as JSON: the main loop's iterations, its time outside the main-thread probes, and the iterations
+// that ran no probe (their number, their time, the longest and when it ended, and those over 5 ms)
+public string main_loop_outside_probes_json() {
+    return ("{ \"iterations\": %s, \"outside_probes_s\": %.6f, \"bare_iterations\": %s, \"bare_iterations_s\": %.6f, "
+        + "\"bare_iteration_max_s\": %.6f, \"bare_iteration_max_end_s\": %.6f, \"bare_iterations_over_5ms\": %s, "
+        + "\"bare_iterations_over_5ms_s\": %.6f }").printf(poll_count.to_string(), outside_probes_us / 1e6, bare_iterations.to_string(),
+        bare_iterations_us / 1e6, bare_iteration_max_us / 1e6, bare_iteration_max_end_us / 1e6,
+        bare_iterations_over_5ms.to_string(), bare_iterations_over_5ms_us / 1e6);
+}
+
+// When the main loop first polled after time_main_loop_polls(), as now_us() gives it, or -1
+public int64 main_loop_first_poll_us() {
+    return first_poll_us;
+}
+
+// The time the main loop has waited in poll() since time_main_loop_polls(); on the main thread
+public int64 main_loop_poll_us() {
+    return poll_us;
+}
+
+private void record(Probe probe, int64 start_us, int64 end_us, int64 bytes, int64 self_us) {
     if (slots == null)
         return;
 
@@ -116,6 +215,7 @@ private void record(Probe probe, int64 start_us, int64 end_us, int64 bytes) {
     slots[probe].count++;
     slots[probe].bytes += bytes;
     slots[probe].total_us += elapsed;
+    slots[probe].self_us += self_us;
     if (elapsed > slots[probe].max_us)
         slots[probe].max_us = elapsed;
     mutex.unlock();
@@ -124,13 +224,14 @@ private void record(Probe probe, int64 start_us, int64 end_us, int64 bytes) {
 // Records a call that started at start_us (from now_us()) and ends now. For blocks that a Scope
 // cannot wrap.
 public void add_since(Probe probe, int64 start_us) {
-    record(probe, start_us, now_us(), 0);
+    int64 end_us = now_us();
+    record(probe, start_us, end_us, 0, end_us - start_us);
 }
 
 // Counts one event that has no duration.
 public void hit(Probe probe) {
     int64 now = now_us();
-    record(probe, now, now, 0);
+    record(probe, now, now, 0, 0);
 }
 
 // Counts one event if it happens on the main thread (the thread that runs the main loop)
@@ -167,6 +268,8 @@ public class Scope {
     private Probe probe;
     private int64 start_us;
     private int64 bytes;
+    // for a probe of the main thread, its place in open_child_us once it started
+    private int depth = -1;
 
     public Scope(Probe probe) {
         this.probe = probe;
@@ -205,11 +308,26 @@ public class Scope {
 
     // Restarts the clock, so that the stat() done by the file constructors is not counted.
     public void start() {
+        if (probe.is_main_thread() && depth < 0 && slots != null && open_depth < open_child_us.length) {
+            depth = open_depth++;
+            open_child_us[depth] = 0;
+        }
         start_us = now_us();
     }
 
     ~Scope() {
-        record(probe, start_us, now_us(), bytes);
+        int64 end_us = now_us();
+        int64 elapsed = end_us - start_us;
+        int64 self_us = elapsed;
+        if (depth >= 0) {
+            self_us -= open_child_us[depth];
+            open_depth = depth;
+            if (depth > 0)
+                open_child_us[depth - 1] += elapsed;
+            else
+                probes_us += elapsed;
+        }
+        record(probe, start_us, end_us, bytes, self_us);
     }
 }
 
@@ -246,6 +364,10 @@ public class Snapshot {
         return slots[probe].total_us;
     }
 
+    public int64 self_us(Probe probe) {
+        return slots[probe].self_us;
+    }
+
     // The counts and times in this snapshot minus the ones in an earlier snapshot.
     public string to_json(Snapshot? since, string indent) {
         StringBuilder builder = new StringBuilder("{\n");
@@ -255,13 +377,14 @@ public class Snapshot {
                 slot.count -= since.slots[i].count;
                 slot.bytes -= since.slots[i].bytes;
                 slot.total_us -= since.slots[i].total_us;
+                slot.self_us -= since.slots[i].self_us;
             }
 
             int64 active_us = slot.count > 0 ? slot.last_end_us - slot.first_start_us : 0;
             builder.append_printf("%s  \"%s\": { \"count\": %s, \"bytes\": %s, \"total_s\": %.6f, "
-                + "\"max_s\": %.6f, \"first_start_s\": %.6f, \"active_s\": %.6f }%s\n", indent,
+                + "\"self_s\": %.6f, \"max_s\": %.6f, \"first_start_s\": %.6f, \"active_s\": %.6f }%s\n", indent,
                 ((Probe) i).to_key(), slot.count.to_string(), slot.bytes.to_string(),
-                slot.total_us / 1e6, slot.max_us / 1e6, slot.first_start_us / 1e6, active_us / 1e6,
+                slot.total_us / 1e6, slot.self_us / 1e6, slot.max_us / 1e6, slot.first_start_us / 1e6, active_us / 1e6,
                 (i < Probe.COUNT - 1) ? "," : "");
         }
         builder.append_printf("%s}", indent);

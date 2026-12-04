@@ -76,9 +76,12 @@ every file was imported. `run-in-container.sh` adds the lower bound and cgroup f
 | `lower_bound.t_decode_all_s` | `dcraw_emu` time of every raw file, divided by the number of CPUs |
 | `lower_bound.t_decode_shotwell_subset_s` | the same, for the files whose largest embedded preview is smaller than 1024 px (they need a full decode with the default developer) |
 | `efficiency` | `max(t_read, t_decode_shotwell_subset) / t_import` (plan section 3.6) |
-| `shotwell.counters.<probe>` | count, bytes, total time summed over threads, longest call, active span |
+| `shotwell.counters.<probe>` | count, bytes, total time summed over threads, self time (main-thread probes, see below), longest call, active span |
 | `shotwell.counters_after_completion` | what happened during the settle period |
-| `shotwell.main_thread_callbacks_s` | time in the BatchImport main-thread callbacks |
+| `shotwell.main_thread_callbacks_s` | the main thread's time in its probes: the sum of their self times, which do not overlap |
+| `shotwell.main_loop_busy_s` | the main loop's time not waiting in `poll()` during the import: all its work, in a probe or not |
+| `shotwell.main_loop_outside_probes` | the main loop's iterations, its time outside the probes, and the iterations that ran no probe |
+| `shotwell.main_thread_cpu_s` | the main thread's CPU time during the import (busy time that is not CPU time is spent waiting, for example for the disk) |
 | `shotwell.main_loop_lag` | stalls of the main loop during the import (see below) |
 | `shotwell.main_loop_lag_after_completion` | the same, during the settle period |
 | `cgroup.import_device_io.rbytes` | bytes the container read from the block device during the import |
@@ -97,9 +100,16 @@ The probes are defined in `src/BenchCounters.vala`. Some notes on them:
   so it grows when the main thread is busy.
 - `library_photo_generate_thumbnails` is `LibraryPhoto.generate_thumbnails()`, which runs on the
   main thread at `Priority.LOW` after a change to the image of a photo (for example attaching
-  the camera JPEG of a RAW+JPEG pair). It is not one of the BatchImport callbacks, so it is not
+  the camera JPEG of a RAW+JPEG pair). It is not one of the `main_*` probes, so it is not
   in `main_thread_callbacks_s`. `thumbnail_import_from_source` is the `ThumbnailCache` call
   inside it (and in any other caller).
+
+The `main_*` probes are the main thread's: the import's callbacks and the parts of a flush, the
+pipeline's delivery, the library window's frames (`main_gtk_frame`, from the frame clock's
+`before-paint` to `after-paint`) and the file monitors. A main-thread probe that runs inside another
+one is not in the other's `self_s`, so the self times add up to the main thread's time in the probes
+without counting it twice; `total_s` includes the probes inside. `main_loop_busy_s` is measured
+apart from the probes, by timing each `poll()` of the main context, so the two can be compared.
 
 `main_loop_lag` comes from a timer at `Priority.HIGH` that fires every 5 ms. When the main thread
 is busy in one callback for X ms, the next tick is about X ms late. `max_s` is the longest stall,
@@ -198,6 +208,7 @@ stay comparable.
 | `decode-bound.py` | container | `dcraw_emu` lower bound |
 | `merge-result.py`, `summary.py` | container, host | result JSON and summary |
 | `equiv.py` | container | compares the database, library files and thumbnails of two kept runs |
+| `observers.py` | host | compares what the observers of two imports saw (`SHOTWELL_BENCHMARK_OBSERVERS=FILE`): the signals, the additions to the collections, and the end |
 | `per-format.sh`, `per-format-table.py` | host | one 9-shot set per sample, unthrottled, table of counters per shot |
 
 The image builds vala 0.56.19 from the release tarball, because the gtk4 bindings of the

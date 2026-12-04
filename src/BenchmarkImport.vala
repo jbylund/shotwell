@@ -33,6 +33,13 @@ private double cpu_sys_start = 0;
 private double cpu_user_end = 0;
 private int64 rss_peak_kb = 0;
 private double cpu_sys_end = 0;
+// The main thread's time: waiting in poll() (BenchCounters.time_main_loop_polls()) at the start, at
+// import_complete and at the end of the settle time; and its CPU time at the start and at import_complete
+private int64 poll_start_us = 0;
+private int64 poll_end_us = 0;
+private double main_cpu_start = 0;
+private double main_cpu_end = 0;
+private string? outside_probes_json = null;
 
 // Main-loop lag: a timer at Priority.HIGH fires every LAG_TICK_MSEC. Whenever the main thread is
 // busy in one callback, the next tick is late by about as long as that callback ran. This counts
@@ -171,6 +178,22 @@ private void get_cpu_times(out double user, out double sys) {
     } catch (Error err) {
         // not on Linux
     }
+}
+
+// User and system CPU time of the main thread, in seconds (as get_cpu_times(), from the stat of the thread
+// whose id is the process's)
+private double get_main_thread_cpu_time() {
+    try {
+        string contents;
+        FileUtils.get_contents("/proc/self/task/%d/stat".printf((int) Posix.getpid()), out contents);
+        string[] fields = contents.substring(contents.last_index_of(")") + 2).split(" ");
+        if (fields.length > 12)
+            return (int64.parse(fields[11]) + int64.parse(fields[12])) / 100.0;
+    } catch (Error err) {
+        // not on Linux
+    }
+
+    return 0;
 }
 
 // Peak resident set size of this process in kB (VmHWM in /proc/self/status).
@@ -466,9 +489,15 @@ public void start(string dir) {
     batch_import = new BatchImport(jobs, "benchmark_import", null);
     batch_import.imported.connect(on_imported);
     batch_import.import_complete.connect(on_import_complete);
+    string? observers_path = Environment.get_variable("SHOTWELL_BENCHMARK_OBSERVERS");
+    if (observers_path != null && observers_path != "")
+        watch_observers(observers_path);
 
     proc_io_start = read_proc_io();
     get_cpu_times(out cpu_user_start, out cpu_sys_start);
+    main_cpu_start = get_main_thread_cpu_time();
+    BenchCounters.time_main_loop_polls();
+    poll_start_us = BenchCounters.main_loop_poll_us();
     start_us = BenchCounters.now_us();
 
     if (Environment.get_variable("SHOTWELL_BENCHMARK_FINGERPRINT") == "1")
@@ -501,24 +530,115 @@ public void start(string dir) {
     }
 
     LibraryWindow library_window = (LibraryWindow) AppWindow.get_instance();
+    time_frames(library_window);
     library_window.enqueue_batch_import(batch_import, true);
     library_window.switch_to_import_queue_page();
+}
+
+// SHOTWELL_BENCHMARK_OBSERVERS=FILE: what the observers of the import see, written to FILE for
+// build-aux/bench/observers.py. One line for each signal of the import and each addition to the collections of
+// photos and videos, in the order they came, each with the main loop's iteration it came in
+// (BenchCounters.main_loop_polls()).
+private FileStream? observers = null;
+
+private void observe(string text) {
+    if (observers != null)
+        observers.printf("%s\t%s\n", BenchCounters.main_loop_polls().to_string(), text);
+}
+
+private string source_path(MediaSource source) {
+    return relative_path(source.get_file().get_path()) ?? "(none)";
+}
+
+private void observe_added(string collection, Gee.Iterable<DataObject> added) {
+    if (observers == null)
+        return;
+
+    Gee.ArrayList<string> paths = new Gee.ArrayList<string>();
+    foreach (DataObject object in added)
+        paths.add(source_path((MediaSource) object));
+    observe("added\t%s\t%d".printf(collection, paths.size));
+    foreach (string path in paths)
+        observe("item\t%s".printf(path));
+}
+
+private void watch_observers(string path) {
+    observers = FileStream.open(path, "w");
+    if (observers == null) {
+        warning("benchmark: unable to write %s", path);
+
+        return;
+    }
+
+    batch_import.starting.connect(() => { observe("starting"); });
+    batch_import.progress.connect((completed, total) => {
+        observe("progress\t%s\t%s".printf(completed.to_string(), total.to_string()));
+    });
+    batch_import.import_job_failed.connect((result) => {
+        observe("failed\t%s\t%s\t%s".printf(relative_path(result.src_identifier) ?? "(none)",
+            relative_path(result.file != null ? result.file.get_path() : null) ?? "(none)",
+            result.result.to_string()));
+    });
+    batch_import.fatal_error.connect((result, message) => {
+        observe("fatal\t%s".printf(result.to_string()));
+    });
+    LibraryPhoto.global.items_added.connect((added) => { observe_added("photos", added); });
+    Video.global.items_added.connect((added) => { observe_added("videos", added); });
+}
+
+// At import_complete: how many sources it reports imported, and how many of them are in their collection
+private void observe_complete(ImportManifest manifest) {
+    if (observers == null)
+        return;
+
+    int in_collection = 0;
+    foreach (MediaSource source in manifest.imported) {
+        bool is_photo = source is LibraryPhoto;
+        if ((is_photo && LibraryPhoto.global.contains(source)) || (!is_photo && Video.global.contains(source)))
+            in_collection++;
+    }
+    observe("complete\t%d\t%d".printf(manifest.imported.size, in_collection));
+    observers.flush();
+}
+
+// The frames of the library window, from before-paint to after-paint (the phases of Gdk.FrameClock: the
+// update, the layout and the paint), as MAIN_GTK_FRAME
+private BenchCounters.Scope? frame_scope = null;
+
+private void time_frames(Gtk.Widget window) {
+    Gdk.FrameClock? clock = window.get_frame_clock();
+    if (clock == null) {
+        warning("benchmark: the library window has no frame clock");
+
+        return;
+    }
+
+    clock.before_paint.connect(() => {
+        frame_scope = null;
+        frame_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_GTK_FRAME); frame_scope.start();
+    });
+    clock.after_paint.connect(() => { frame_scope = null; });
 }
 
 private void on_imported(MediaSource source, Gdk.Pixbuf pixbuf, int to_follow) {
     if (first_imported_us < 0)
         first_imported_us = BenchCounters.now_us();
     imported_signals++;
+    observe("imported\t%s\t%d".printf(source_path(source), to_follow));
 }
 
 private void on_import_complete(ImportManifest manifest, BatchImportRoll import_roll) {
     end_us = BenchCounters.now_us();
+    poll_end_us = BenchCounters.main_loop_poll_us();
+    outside_probes_json = BenchCounters.main_loop_outside_probes_json();
+    main_cpu_end = get_main_thread_cpu_time();
     lag_current = lag_settle;
     at_completion = new BenchCounters.Snapshot();
     proc_io_end = read_proc_io();
     get_cpu_times(out cpu_user_end, out cpu_sys_end);
     rss_peak_kb = peak_rss_kb();
     result_manifest = manifest;
+    observe_complete(manifest);
 
     // SHOTWELL_BENCHMARK_SET_DEVELOPER=DEVELOPER: once the import is complete, the developer of each RAW photo is
     // changed to DEVELOPER, as the user's command does; the settle time is for the thumbnails that this makes again
@@ -557,7 +677,11 @@ private void set_developer_of_imported(ImportManifest manifest, RawDeveloper dev
 
 private bool finish() {
     BenchCounters.Snapshot after_settle = new BenchCounters.Snapshot();
+    int64 settle_end_us = BenchCounters.now_us();
+    int64 settle_poll_us = BenchCounters.main_loop_poll_us() - poll_end_us;
     lag_current = null;
+    // what was added to the collections after import_complete is in the record too
+    observers = null;
 
     ImportManifest manifest = result_manifest;
     int failures = manifest.failed.size + manifest.camera_failed.size + manifest.write_failed.size
@@ -585,12 +709,17 @@ private bool finish() {
     }
 
     double wall = (end_us - start_us) / 1e6;
+    // the self times, which do not overlap
     int64 main_thread_us = 0;
     for (int i = 0; i < BenchCounters.Probe.COUNT; i++) {
         BenchCounters.Probe probe = (BenchCounters.Probe) i;
         if (probe.is_main_thread())
-            main_thread_us += at_completion.total_us(probe);
+            main_thread_us += at_completion.self_us(probe);
     }
+    // the main loop's time not waiting in poll(), from the start of the import to import_complete and
+    // in the settle time: all its work, in the probes or not
+    int64 busy_us = (end_us - start_us) - (poll_end_us - poll_start_us);
+    int64 settle_busy_us = (settle_end_us - end_us) - settle_poll_us;
 
     exit_status = (failures == 0 && imported_files > 0
         && imported_files + associated_files == corpus_files) ? 0 : 1;
@@ -631,6 +760,14 @@ private bool finish() {
     json.append_printf("  \"main_thread_callbacks_s\": %.6f,\n", main_thread_us / 1e6);
     json.append_printf("  \"main_thread_busy_fraction\": %.4f,\n",
         wall > 0 ? main_thread_us / 1e6 / wall : 0.0);
+    json.append_printf("  \"main_loop_busy_s\": %.6f,\n", busy_us / 1e6);
+    json.append_printf("  \"main_loop_busy_after_completion_s\": %.6f,\n", settle_busy_us / 1e6);
+    json.append_printf("  \"main_loop_outside_probes\": %s,\n", outside_probes_json);
+    // the main thread's time from the start of the import to the main loop's first poll: what start() does
+    int64 first_poll_us = BenchCounters.main_loop_first_poll_us();
+    json.append_printf("  \"main_loop_before_first_poll_s\": %.6f,\n",
+        first_poll_us >= 0 ? (first_poll_us - start_us) / 1e6 : -1.0);
+    json.append_printf("  \"main_thread_cpu_s\": %.3f,\n", main_cpu_end - main_cpu_start);
     json.append_printf("  \"main_loop_lag\": %s,\n", lag_import.to_json());
     json.append_printf("  \"main_loop_lag_after_completion\": %s,\n", lag_settle.to_json());
     json.append_printf("  \"process_cpu_s\": { \"user\": %.3f, \"system\": %.3f },\n",
