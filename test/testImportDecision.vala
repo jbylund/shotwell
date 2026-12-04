@@ -165,7 +165,6 @@ int failures = 0;
 void row(string name, string expected, Setup setup) {
     ImportCase<Object?> file = new ImportCase<Object?>();
     file.file = File.new_for_path("/src/a.jpg");
-    file.source_identifier = "/src";
     file.path = "/src/a.jpg";
     file.hashes = new ContentHashes("x1", null);
     file.analyzed = true;

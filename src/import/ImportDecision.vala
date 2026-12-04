@@ -64,8 +64,7 @@ public class ImportCase<S> {
     public File? file = null;
     public S source;
     public int64 sequence = -1;
-    // how the report names the file otherwise: the source of its job, and its path (or the job's destination)
-    public string source_identifier = "";
+    // how the report names the file otherwise: its path (or the job's destination)
     public string path = "";
     public bool is_video = false;
     // the hashes of the file; null if it could not be read (or made)

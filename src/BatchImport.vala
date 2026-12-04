@@ -413,7 +413,6 @@ public class BatchImport : Object {
         file.file = reported_file(outcome);
         file.source = request;
         file.sequence = outcome.item.sequence;
-        file.source_identifier = request.job.get_source_identifier();
         file.path = file.file.get_path();
         file.is_video = request.is_video;
         file.hashes = (outcome.facts != null) ? outcome.facts.hashes : null;
