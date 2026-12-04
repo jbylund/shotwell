@@ -51,7 +51,8 @@ public class BatchImport : Object {
     private Cancellable? cancellable = null;
     private ulong last_preparing_ms = 0;
     private Gee.HashSet<File> skipset;
-    private Library library = new Library();
+    // what the library has, for decide(), from the start of the import
+    private LibraryImportView? library = null;
     private bool untrash_duplicates = true;
     private bool mark_duplicates_online = true;
     
@@ -281,78 +282,6 @@ public class BatchImport : Object {
     //
     // Importing the files: the pipeline and what the library decides about each outcome
     //
-    
-    // What the library has, for ImportDecision.decide(): its collections and tables, and the contents of the files of
-    // this import seen so far
-    private class Library : Object, ImportLibraryView<ImportRequest> {
-        // the index of the workers, which knows the first file of each contents in this import
-        public ImportIndex? index = null;
-        
-        
-        public Object? photo_of_file(File file, out ImportLibraryState state) {
-            LibraryPhotoSourceCollection.State photo_state;
-            LibraryPhoto? photo = LibraryPhoto.global.get_state_by_file(file, out photo_state);
-            state = (photo_state == LibraryPhotoSourceCollection.State.TRASH) ? ImportLibraryState.TRASH
-                : (photo_state == LibraryPhotoSourceCollection.State.OFFLINE) ? ImportLibraryState.OFFLINE
-                : ImportLibraryState.REGISTERED;
-            
-            return photo;
-        }
-        
-        public Object? video_of_file(File file, out ImportLibraryState state) {
-            VideoSourceCollection.State video_state;
-            Video? video = Video.global.get_state_by_file(file, out video_state);
-            state = (video_state == VideoSourceCollection.State.TRASH) ? ImportLibraryState.TRASH
-                : (video_state == VideoSourceCollection.State.OFFLINE) ? ImportLibraryState.OFFLINE
-                : ImportLibraryState.REGISTERED;
-            
-            return video;
-        }
-        
-        public bool is_duplicate_video(File file, ContentHashes hashes) {
-            return Video.is_duplicate(file, hashes);
-        }
-        
-        public int64 duplicate_video_id(File file, ContentHashes hashes) {
-            return VideoTable.get_instance().get_duplicate_ids(file, hashes)[0].id;
-        }
-        
-        public bool is_duplicate_photo(ImportRequest source, ContentHashes hashes) {
-            return Photo.is_duplicate(source.file, null, hashes, source.format);
-        }
-        
-        public int64 duplicate_photo_id(ImportRequest source, ContentHashes hashes) {
-            return PhotoTable.get_instance().get_duplicate_ids(source.file, null, hashes, source.format)[0].id;
-        }
-        
-        public Object? offline_video_of_file(File file) {
-            return Video.global.get_offline_bin().fetch_by_master_file(file);
-        }
-        
-        public Object? offline_video_of_hashes(ContentHashes hashes) {
-            return Video.global.get_offline_bin().fetch_by_hashes(hashes);
-        }
-        
-        public Object? trashed_photo_of_file(File file) {
-            return LibraryPhoto.global.get_trashed_by_file(file);
-        }
-        
-        public Object? trashed_photo_of_hashes(ContentHashes hashes) {
-            return LibraryPhoto.global.get_trashed_by_hashes(hashes);
-        }
-        
-        public Object? offline_photo_of_file(File file) {
-            return LibraryPhoto.global.get_offline_by_file(file);
-        }
-        
-        public Object? offline_photo_of_hashes(ContentHashes hashes) {
-            return LibraryPhoto.global.get_offline_by_hashes(hashes);
-        }
-        
-        public File? earlier_in_import(ContentHashes hashes, int64 sequence) {
-            return index.earlier_in_import(hashes.xxh3, sequence);
-        }
-    }
     
     // The file that the reports of an outcome name: its source, but for a download that was written, its copy in
     // the library (the source is a path on the camera)
@@ -643,25 +572,13 @@ public class BatchImport : Object {
         // as the stages above do; it is not the user's cancel
         cancellable.cancelled.connect(() => { pipeline_cancellable.cancel(); });
         
-#if NO_DUPE_DETECTION
-        library.index = new ImportIndex(new Gee.HashSet<string>(), false);
-#else
-        library.index = new ImportIndex(get_known_hashes());
-#endif
+        library = new LibraryImportView();
         pipeline = LibraryImportStages.start_pipeline(requests, import_roll.import_id, library.index, journal,
             pipeline_cancellable);
         // at a low priority, so that the main loop draws the window between two ticks of the import
         pipeline.deliver((outcome) => {
             process_outcome(outcome);
         }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000);
-    }
-    
-    // The contents the library has, of photos and videos in any state
-    private static Gee.HashSet<string> get_known_hashes() {
-        Gee.HashSet<string> known = PhotoTable.get_instance().get_all_xxh3();
-        known.add_all(VideoTable.get_instance().get_all_xxh3());
-        
-        return known;
     }
     
     private void report_outcome_failure(BatchImportResult result) {
