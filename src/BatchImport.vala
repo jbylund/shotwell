@@ -402,7 +402,7 @@ public class BatchImport : Object {
     private static File reported_file(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         ImportRequest request = outcome.source;
         
-        return (request.job.downloads() && outcome.written != null) ? outcome.written.final_file : request.file;
+        return (request.job.downloads() && outcome.written != null) ? outcome.written.file : request.file;
     }
     
     // What decide() needs to know about an outcome
@@ -430,7 +430,7 @@ public class BatchImport : Object {
         if (written != null && written.refused != ImportResult.SUCCESS) {
             file.kind = ImportAnalysisKind.REFUSED;
             file.analysis_result = written.refused;
-            file.refused_file = written.final_file;
+            file.refused_file = written.file;
         }
         
         return file;
@@ -570,7 +570,7 @@ public class BatchImport : Object {
         }
         
         PhotoAnalysis? photo_analysis = analysis.photo;
-        Tombstone? tombstone = Tombstone.global.locate(written.final_file);
+        Tombstone? tombstone = Tombstone.global.locate(written.file);
         if (tombstone != null)
             Tombstone.global.resurrect(tombstone);
     
@@ -583,7 +583,7 @@ public class BatchImport : Object {
         } else {
             // the row is the analysis's, with the file that was written
             PhotoRow row = photo_analysis.row;
-            row.master.filepath = written.final_file.get_path();
+            row.master.filepath = written.file.get_path();
             row.master.timestamp = written.final_timestamp;
             result = LibraryPhoto.import_create(row, photo_analysis.keywords,
                 photo_analysis.hierarchical_keywords, out source, written.photo_id);
@@ -602,13 +602,13 @@ public class BatchImport : Object {
             // the camera JPEG of a pair, which the worker read, is the photo's CAMERA development
             if (written.camera_development != null) {
                 debug("Associating %s with sibling %s", photo.get_file().get_path(),
-                    written.final_associated_file.get_path());
+                    written.camera_jpeg.get_path());
                 try {
                     // no notification, which would regenerate the thumbnails; see below
                     photo.add_development(written.camera_development, false);
                 } catch (Error e) {
                     warning("Unable to associate JPEG with RAW. File: %s Error: %s",
-                        written.final_associated_file.get_path(), e.message);
+                        written.camera_jpeg.get_path(), e.message);
                 }
             }
             
@@ -628,7 +628,7 @@ public class BatchImport : Object {
             // expected the photo to show. If the photo shows anything else, they are
             // regenerated from what it shows once they have been written, as attaching the
             // camera JPEG with a notification did before
-            if (written.final_associated_file != null) {
+            if (written.camera_jpeg != null) {
                 BackingPhotoRow? thumbnails_backing = written.thumbnails.backing;
                 regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(
                     written.thumbnails.developer, thumbnails_backing);
@@ -643,7 +643,7 @@ public class BatchImport : Object {
         }
         
         // the thumbnails are written already, under the id of the row (LibraryImportStages.write_thumbnails())
-        BatchImportResult imported = result_of(request.job, written.final_file, result);
+        BatchImportResult imported = result_of(request.job, written.file, result);
         manifest.imported.add(source);
         manifest.add_result(imported);
         if (regenerate_thumbnails) {
@@ -661,7 +661,7 @@ public class BatchImport : Object {
         debug("on_import_file_completed: %s", result.to_string());
         
         written.made.undo();
-        file_failed(result_of(request.job, written.final_file, result));
+        file_failed(result_of(request.job, written.file, result));
     }
     
     //

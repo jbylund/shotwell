@@ -191,12 +191,17 @@ public class VideoAnalysis {
 // modification time, the copy of the camera JPEG of a pair and the development that it is, the development of a RAW
 // file, the thumbnails and the id they are written under, the video made ready, and the record of it all, which is
 // undone if the file is not imported. A file that was written and then could not be imported (a video that cannot be made
-// ready, thumbnails that cannot be written) is `refused`, and its report names `final_file`.
+// ready, thumbnails that cannot be written) is `refused`, and its report names `file`.
 public class ImportWritten {
     public ImportMadeFiles made;
-    public File final_file;
+    // the files of the unit's members in the library, in the members' order (LibraryFiles.write_unit()); for a unit
+    // that is imported where it is, its files
+    public File[] files = {};
+    // the first member's file, and its modification time
+    public File file { get { return files[0]; } }
     public DateTime? final_timestamp = null;
-    public File? final_associated_file = null;
+    // the camera JPEG of a pair: member 1
+    public File? camera_jpeg { get { return (files.length > 1) ? files[1] : null; } }
     // the CAMERA development of a pair: the copy of its camera JPEG
     public RawDevelopment? camera_development = null;
     // the development of a RAW file, made for the developer that RawDevelopment chose
@@ -331,8 +336,10 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata, ImportWritten written) throws Error {
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
-        written.final_file = request.file;
-        written.final_associated_file = (request.member_count > 1) ? request.file_of(1) : null;
+        File[] members = new File[request.member_count];
+        for (int member = 0; member < request.member_count; member++)
+            members[member] = request.file_of(member);
+        written.files = members;
         bool downloads = request.job.downloads();
         if (!downloads && !request.copies_file())
             return;
@@ -366,26 +373,25 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         foreach (File file in files)
             written.made.hold(file);
         
-        written.final_file = files[0];
-        if (files.length > 1)
-            written.final_associated_file = files[1];
+        written.files = files;
         // the reports name a download by its copy (BatchImport.reported_file())
         if (downloads)
-            index.rename(facts.hashes.xxh3, item.sequence, written.final_file);
+            index.rename(facts.hashes.xxh3, item.sequence, written.file);
     }
     
     private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo, ImportWritten written) throws Error {
         FileFacts facts = item.facts_of(0);
         write_files(item, photo.metadata, written);
-        File final_file = written.final_file;
+        File final_file = written.file;
         // the row has the modification time of the file in the library, whatever the copy gave it
         written.final_timestamp = query_file_modified(final_file);
         
         // the camera JPEG of a pair is its CAMERA development: its row from what its bytes told, or else read from
         // the copy
-        if (written.final_associated_file != null)
-            written.camera_development = RawDevelopment.camera(photo.camera_backing, written.final_associated_file,
-                (photo.camera_backing != null) ? query_file_modified(written.final_associated_file) : null);
+        File? camera_jpeg = written.camera_jpeg;
+        if (camera_jpeg != null)
+            written.camera_development = RawDevelopment.camera(photo.camera_backing, camera_jpeg,
+                (photo.camera_backing != null) ? query_file_modified(camera_jpeg) : null);
         
         // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
         // thread: the default developer, and what the file has, decide what is made
@@ -404,7 +410,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             written.made.add_undo(() => { development.delete_if_unused(); });
             
             // a pair whose photo shows a development of the RAW file has the thumbnails of that image
-            if (written.final_associated_file != null && photo.thumbnails.backing == null && development.row != null
+            if (camera_jpeg != null && photo.thumbnails.backing == null && development.row != null
                 && development.readable)
                 written.thumbnails = PhotoAnalyzer.make_development_thumbnails(photo.thumbnails,
                     final_file.get_path(), development.row, development.developer);
@@ -447,7 +453,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         // it (without metadata, by the modification time of the file); GStreamer then reads what it needs of the
         // copy (the preview frame, the duration)
         write_files(item, video.metadata, written);
-        File final_file = written.final_file;
+        File final_file = written.file;
         
         written.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());
