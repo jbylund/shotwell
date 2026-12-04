@@ -95,8 +95,8 @@ The checks of steps 2 and 3 were run again after the fix of step 2 was put into 
 The goal's fourth commit, the commit step, is in this one (read). After 3.3, `BatchImport`'s commit has no plumbing of the pair left, only its meaning: attaching the JPEG, the CAMERA development and the check that remakes the thumbnails. Those read `written.camera_jpeg` and `written.camera_development`, and there was nothing to make a loop of.
 
 **Done, by the goal's checks:**
-- **No line in the import names `associated`** (measured, the goal's grep: 0 lines). The camera page and the jobs' API are outside the grep's files and are not changed.
-- **The lines that name the paired file** are 71 before, of which 58 are code, in 6 files. After, there are 24, of which 22 are code, in 3 files (measured). Each line that is left is the pair's meaning:
+- **No line in the import names `associated`** (measured, the goal's grep: 0 lines, at `7a6ee9fb` and again at `5bb356d8`). The camera page and the jobs' API are outside the grep's files and are not changed.
+- **The lines that name the paired file** are 71 before, of which 58 are code, in 6 files. After, there are 24, of which 22 are code, in 3 files (measured at `7a6ee9fb`, and the same at `5bb356d8`). Each line that is left is the pair's meaning:
 
   | File | Lines | What they are |
   |---|---|---|
@@ -221,6 +221,8 @@ At step 5 (`unit-end2`, 3 runs each, interleaved, load 5.5 to 16):
 | Main thread at P8 | 0.734 ms per file (`unit-base`, the step 5 run) | 0.735 (`unit-end2`) | P8, 10 runs each |
 | Peak memory at P8 | 917 MB | 908 MB | P8 |
 
+The greps were run again at `5bb356d8`: `LoadedFile`, `ImportOutcome`, `VideoImportParams`, `source_identifier`, `release_contents` and `add_member` have 0 uses in `src` and `test` (measured).
+
 **The types by step, at the end** (read). These are the design's end table, with no type added:
 
 | Step | Type |
@@ -255,7 +257,7 @@ By file: `ImportPipeline.vala` ±286, `LibraryImportStages.vala` ±205, `VideoRe
 
 Tests: +212, −83 (`testImportPipeline.vala`, `ImportV2Driver.vala`, `testBufferedFileReader.vala`, `testImportDecision.vala`).
 
-The design guessed 150 to 250 fewer lines, most of them from the plumbing of the pair. The plumbing did go (36 of the 58 code lines that name the pair), but the code that replaces it is about as long:
+The goal reports the lines and does not gate on them. For the record, the design guessed 150 to 250 fewer, most of them from the plumbing of the pair. The plumbing did go (36 of the 58 code lines that name the pair), but the code that replaces it is about as long:
 - the loops over members, and the accessors of the request's members (`member_count`, `file_of()`, `job_of()`) and of the reads (`facts_of()`);
 - the fix of the retention bug, and the dispatcher's assertion (about 12 lines);
 - the comments that give the envelope's rule and who writes which field (+34 net).
