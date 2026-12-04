@@ -15,6 +15,20 @@ public class ImportList {
     private Gee.Set<File>? skip;
     private ImportResult abort_result = ImportResult.SUCCESS;
     
+    // the listings of all the imports, one at a time (made by the first start())
+    private static Workers? workers = null;
+    
+    // Lists the files of `jobs` on a worker thread (ImportListJob), leaving out the ones in `skip`, and gives the
+    // list to `listed` on the main loop, once: also when `cancellable` is cancelled first, with what was listed
+    // until then. While it lists, `working` is called every 125 ms on the main loop. `owner` is held until then.
+    // Call it on the main loop.
+    public static void start(Object owner, Gee.Iterable<BatchImportJob> jobs, Gee.Set<File>? skip,
+        Cancellable cancellable, owned ImportListedFunc listed, owned SourceFunc working) {
+        if (workers == null)
+            workers = new Workers(1, false);
+        workers.enqueue(new ImportListJob(owner, jobs, skip, cancellable, (owned) listed, (owned) working));
+    }
+    
     // Lists the files of `jobs`, leaving out the ones in `skip`. Call from a thread that can wait for the folders.
     public ImportList(Gee.Iterable<BatchImportJob> jobs, Gee.Set<File>? skip, Cancellable? cancellable) {
         this.skip = skip;
@@ -170,22 +184,39 @@ public class ImportList {
 
 }
 
-// Lists the files of an import on a worker thread, and gives the list to the main loop
+// What ImportList.start() gives on the main loop: the list, once, also when the listing was cancelled
+public delegate void ImportListedFunc(ImportList list, bool cancelled);
+
+// Lists the files of an import on a worker thread, and gives the list to the main loop (ImportList.start())
 public class ImportListJob : BackgroundJob {
-    public ImportList? source = null;
+    // the time between two calls of `working` while it lists
+    private const int WORKING_MSEC = 125;
     
+    private ImportList? list = null;
     private Gee.Iterable<BatchImportJob> jobs;
     private Gee.Set<File>? skip;
+    private ImportListedFunc listed;
+    private uint working_id = 0;
     
+    // on the main loop, which calls `working` from now on
     public ImportListJob(Object owner, Gee.Iterable<BatchImportJob> jobs, Gee.Set<File>? skip,
-        CompletionCallback callback, Cancellable cancellable, CancellationCallback cancellation) {
-        base (owner, callback, cancellable, cancellation);
+        Cancellable cancellable, owned ImportListedFunc listed, owned SourceFunc working) {
+        base (owner, on_listed, cancellable, on_listed);
         
         this.jobs = jobs;
         this.skip = skip;
+        this.listed = (owned) listed;
+        working_id = Timeout.add(WORKING_MSEC, (owned) working);
     }
     
     public override void execute() {
-        source = new ImportList(jobs, skip, get_cancellable());
+        list = new ImportList(jobs, skip, get_cancellable());
+    }
+    
+    // on the main loop, when the job is done or cancelled
+    private static void on_listed(BackgroundJob background_job) {
+        ImportListJob job = (ImportListJob) background_job;
+        Source.remove(job.working_id);
+        job.listed(job.list, job.is_cancelled());
     }
 }

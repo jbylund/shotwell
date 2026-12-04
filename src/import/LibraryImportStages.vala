@@ -220,8 +220,16 @@ public class ImportWritten {
 }
 
 // The part of an import that is done by the pipeline's workers (ImportStages): the analysis of a file from
-// its bytes and its copy into the library.
+// its bytes and its copy into the library. start_pipeline() makes the pipeline of a library import with them.
 public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, ImportWritten> {
+    // The pipeline of an import: its threads and the bytes of files it holds in memory at most. A cold NVMe disk
+    // gives 6 GB/s to 4 read threads and 3.5 to one (commit 059fd057). The workers wait for the disk when they
+    // copy, so there are 1.5 for each processor: 36 against 17 gave 575 to 615 JPEG files/s and 5% more for RAW
+    // files (commit e4ad3e9c). The budget of 2 GB (about 80 RAW files of 25 MB ahead of the workers) was not
+    // measured against other values.
+    private const int READ_THREADS = 4;
+    private const int64 BUDGET_MB = 2048;
+    
     private ImportID import_id;
     private RawDeveloper default_raw_developer;
     private ImportIndex index;
@@ -232,7 +240,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     private int skip_every = 0;
 #endif
     
-    public LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index,
+    private LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index,
         ImportJournal journal) {
         this.import_id = import_id;
         this.default_raw_developer = default_raw_developer;
@@ -242,6 +250,48 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         fail_every = get_test_variable("SHOTWELL_FAIL_EVERY");
         skip_every = get_test_variable("SHOTWELL_SKIP_EVERY");
 #endif
+    }
+    
+    private static int get_work_threads() {
+        return int.max(1, (int) get_num_processors() * 3 / 2);
+    }
+    
+    // A value of the pipeline, or in a benchmark build the one that `variable` gives (for the thread cases of the
+    // equivalence matrix and for measurements)
+    private static int64 tuned(string variable, int64 value, int64 max) {
+#if BENCHMARK
+        string? text = Environment.get_variable(variable);
+        int64 parsed = (text == null || text == "") ? 0 : int64.parse(text);
+        if (parsed >= 1 && parsed <= max)
+            return parsed;
+#endif
+        return value;
+    }
+    
+    // Starts the pipeline of the import of `requests` into the library, with the import's id, the index of the
+    // contents it knows and the journal of the files it writes. A file that is there is given as it is; a
+    // download is made when its turn comes, in the order of the files, on the thread that hands them out (a
+    // camera gives one at a time).
+    public static ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten> start_pipeline(
+        Gee.List<ImportRequest> requests, ImportID import_id, ImportIndex index, ImportJournal journal,
+        Cancellable cancellable) {
+        var items = new Gee.ArrayList<ImportItem<ImportRequest, ImportAnalysis, ImportWritten>>();
+        foreach (ImportRequest request in requests) {
+            if (request.needs_prepare())
+                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>.lazy(request.prepare, request));
+            else
+                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request));
+        }
+        
+        LibraryImportStages stages = new LibraryImportStages(import_id,
+            Config.Facade.get_instance().get_default_raw_developer(), index, journal);
+        var pipeline = new ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>(stages,
+            (int) tuned("SHOTWELL_HASH_THREADS", READ_THREADS, 64),
+            (int) tuned("SHOTWELL_IMPORT_WORKERS", get_work_threads(), 64),
+            tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any());
+        pipeline.start(items, cancellable);
+        
+        return pipeline;
     }
     
 #if BENCHMARK

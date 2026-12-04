@@ -29,20 +29,6 @@ private class CompletedImportObject {
 // it into the system, including database additions and thumbnail creation.  It can be monitored by
 // multiple observers, but only one ImportReporter can be registered.
 public class BatchImport : Object {
-    private const int WORK_SNIFFER_THROBBER_MSEC = 125;
-    
-    // The pipeline of an import: its threads and the bytes of files it holds in memory at most. A cold NVMe disk
-    // gives 6 GB/s to 4 read threads and 3.5 to one (commit 059fd057). The workers wait for the disk when they
-    // copy, so there are 1.5 for each processor: 36 against 17 gave 575 to 615 JPEG files/s and 5% more for RAW
-    // files (commit e4ad3e9c). The budget of 2 GB (about 80 RAW files of 25 MB ahead of the workers) was not
-    // measured against other values.
-    private const int READ_THREADS = 4;
-    private const int64 BUDGET_MB = 2048;
-    
-    private static int get_work_threads() {
-        return int.max(1, (int) get_num_processors() * 3 / 2);
-    }
-    
     private const int READY_SOURCES_COUNT_OVERFLOW = 10;
     
     // the time the main loop gives the import at a time: for the outcomes of the pipeline, and for the photos that
@@ -50,8 +36,6 @@ public class BatchImport : Object {
     private const int MAIN_LOOP_TICK_BUDGET_MSEC = 10;
     
     private const int DISPLAY_QUEUE_TIMER_MSEC = 125;
-    
-    private static Workers feeder_workers = new Workers(1, false);
     
     private Gee.Iterable<BatchImportJob> jobs;
     private BatchImportRoll import_roll;
@@ -68,7 +52,6 @@ public class BatchImport : Object {
     private ulong last_preparing_ms = 0;
     private Gee.HashSet<File> skipset;
     private Library library = new Library();
-    private uint throbber_id = 0;
     private bool untrash_duplicates = true;
     private bool mark_duplicates_online = true;
     
@@ -269,59 +252,30 @@ public class BatchImport : Object {
         
         starting();
         
-        // fire off a background job to list the files of the import
-        feeder_workers.enqueue(new ImportListJob(this, jobs, skipset, on_work_sniffed_out, cancellable,
-            on_sniffer_cancelled));
-        throbber_id = Timeout.add(WORK_SNIFFER_THROBBER_MSEC, on_sniffer_working);
+        // list the files of the import in the background, and report that it is preparing while it lists
+        ImportList.start(this, jobs, skipset, cancellable, on_listed, () => {
+            report_progress(0);
+            
+            return true;
+        });
     }
     
-    //
-    // Listing the files
-    
-    private bool on_sniffer_working() {
-        report_progress(0);
-        
-        return true;
-    }
-    
-    private void on_work_sniffed_out(BackgroundJob j) {
+    // The files of the import are listed: the failures of the listing are reported, and the rest is imported
+    private void on_listed(ImportList list, bool cancelled) {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_LISTED); bench_scope.start();
 #endif
         assert(!completed);
         
-        ImportList source = ((ImportListJob) j).source;
-        
-        
-        if (!report_failures(source.failures) || source.requests.size == 0) {
-            report_completed("work sniffed out: nothing to do");
+        if (!report_failures(list.failures) || cancelled || list.requests.size == 0) {
+            report_completed(cancelled ? "listing cancelled" : "listed: nothing to do");
             
             return;
         }
         
-        total_bytes = source.total_bytes;
+        total_bytes = list.total_bytes;
         
-        start_import(source.requests);
-        
-        if (throbber_id > 0) {
-            Source.remove(throbber_id);
-            throbber_id = 0;
-        }
-    }
-    
-    private void on_sniffer_cancelled(BackgroundJob j) {
-        assert(!completed);
-        
-        ImportList source = ((ImportListJob) j).source;
-        
-        
-        report_failures(source.failures);
-        report_completed("work sniffer cancelled");
-        
-        if (throbber_id > 0) {
-            Source.remove(throbber_id);
-            throbber_id = 0;
-        }
+        start_import(list.requests);
     }
     
     //
@@ -674,34 +628,14 @@ public class BatchImport : Object {
     // tombstone, the RAW developer, and the reports.
     //
     
-    // A value of the pipeline, or in a benchmark build the one that `variable` gives (for the thread cases of the
-    // equivalence matrix and for measurements)
-    private static int64 tuned(string variable, int64 value, int64 max) {
-#if BENCHMARK
-        string? text = Environment.get_variable(variable);
-        int64 parsed = (text == null || text == "") ? 0 : int64.parse(text);
-        if (parsed >= 1 && parsed <= max)
-            return parsed;
-#endif
-        return value;
-    }
-    
     private void start_import(Gee.List<ImportRequest> requests) {
-        // a file that is there is given as it is; a download is made when its turn comes, in the order of the
-        // files, on the thread that hands them out (a camera gives one at a time)
-        var items = new Gee.ArrayList<ImportItem<ImportRequest, ImportAnalysis, ImportWritten>>();
-        foreach (ImportRequest request in requests) {
-            if (request.needs_prepare()) {
-                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>.lazy(request.prepare, request));
 #if BENCHMARK
+        foreach (ImportRequest request in requests) {
+            if (request.needs_prepare())
                 ordered_prepare_count++;
-#endif
-            } else {
-                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request));
-            }
         }
-        
-        file_imports_to_perform = items.size;
+#endif
+        file_imports_to_perform = requests.size;
         
         journal = new ImportJournal(import_roll.import_id);
         
@@ -714,13 +648,8 @@ public class BatchImport : Object {
 #else
         library.index = new ImportIndex(get_known_hashes());
 #endif
-        LibraryImportStages stages = new LibraryImportStages(import_roll.import_id,
-            Config.Facade.get_instance().get_default_raw_developer(), library.index, journal);
-        pipeline = new ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>(stages,
-            (int) tuned("SHOTWELL_HASH_THREADS", READ_THREADS, 64),
-            (int) tuned("SHOTWELL_IMPORT_WORKERS", get_work_threads(), 64),
-            tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any());
-        pipeline.start(items, pipeline_cancellable);
+        pipeline = LibraryImportStages.start_pipeline(requests, import_roll.import_id, library.index, journal,
+            pipeline_cancellable);
         // at a low priority, so that the main loop draws the window between two ticks of the import
         pipeline.deliver((outcome) => {
             process_outcome(outcome);
