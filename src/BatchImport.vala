@@ -4,22 +4,21 @@
 
 
 
-// A photo or a video that the import has put into the library, on its way to the observers of the import
+// A photo or a video that the import has put into the library, on its way to the observers of the import and to
+// the collections (BatchImport's hand-over)
 private class CompletedImportObject {
     public MediaSource source;
     public BatchImportJob original_job;
-    public BatchImportResult batch_result;
-    // the picture that the `imported` signal reports for it
+    // the picture that the `imported` signal reports for it, until it is reported
     public Gdk.Pixbuf? user_preview;
     // what was written for it, whose files are taken off the LibraryMonitor's blacklist when the photo is in the
     // collections of the library
     public ImportMadeFiles made;
     
-    public CompletedImportObject(MediaSource source, BatchImportJob original_job, BatchImportResult batch_result,
-        Gdk.Pixbuf? user_preview, ImportMadeFiles made) {
+    public CompletedImportObject(MediaSource source, BatchImportJob original_job, Gdk.Pixbuf? user_preview,
+        ImportMadeFiles made) {
         this.source = source;
         this.original_job = original_job;
-        this.batch_result = batch_result;
         this.user_preview = user_preview;
         this.made = made;
     }
@@ -56,11 +55,13 @@ public class BatchImport : Object {
     private bool untrash_duplicates = true;
     private bool mark_duplicates_online = true;
     
-    // These queues are staging queues, holding batches of work that must happen in the import
-    // process, working on them all at once to minimize overhead.
-    private Gee.List<CompletedImportObject> display_imported_queue =
-        new Gee.LinkedList<CompletedImportObject>();
-    private Gee.List<CompletedImportObject> ready_sources = new Gee.LinkedList<CompletedImportObject>();
+    // The hand-over: the photos and videos that the import has put into the library, in the order of their files,
+    // until they are in the collections. A tick of hand_over_timer() reports the next of them to the observers
+    // (`imported`), for its time budget; the first `handed_over` have been reported, and go into the collections
+    // together (flush_handed_over()) when there are READY_SOURCES_COUNT_OVERFLOW of them at the end of a tick, and
+    // at the end of the import.
+    private Gee.List<CompletedImportObject> handover = new Gee.LinkedList<CompletedImportObject>();
+    private int handed_over = 0;
     
     // The pipeline that reads, analyzes and writes the files, and gives their outcomes to the main loop, and the
     // journal of the files it writes into the library (for a process that is killed before it registers them)
@@ -127,7 +128,7 @@ public class BatchImport : Object {
         Application.get_instance().exiting.connect(user_halt);
         
         // Use a timer to report imported photos to observers
-        Timeout.add(DISPLAY_QUEUE_TIMER_MSEC, display_imported_timer);
+        Timeout.add(DISPLAY_QUEUE_TIMER_MSEC, hand_over_timer);
     }
     
     ~BatchImport() {
@@ -158,22 +159,8 @@ public class BatchImport : Object {
     private bool report_failure(BatchImportResult import_result) {
         manifest.add_result(import_result);
         
-        if (import_result.result != ImportResult.SUCCESS) {
+        if (import_result.result != ImportResult.SUCCESS)
             import_job_failed(import_result);
-            
-            if (import_result.file != null && !import_result.result.is_abort()) {
-                uint64 filesize = 0;
-                try {
-                    // A BatchImportResult file is guaranteed to be a single file
-                    filesize = query_total_file_size(import_result.file);
-                } catch (Error err) {
-                    warning("Unable to query file size of %s: %s", import_result.file.get_path(),
-                        err.message);
-                }
-                
-                report_progress(filesize);
-            }
-        }
         
         if (!import_result.result.is_nonuser_abort())
             return true;
@@ -203,11 +190,27 @@ public class BatchImport : Object {
         }
     }
     
+    // The part of the progress of a file that is not imported: its size, unless the import was stopped before it
+    private static uint64 failed_size(BatchImportResult import_result) {
+        if (import_result.result == ImportResult.SUCCESS || import_result.file == null
+            || import_result.result.is_abort())
+            return 0;
+        
+        try {
+            // A BatchImportResult file is guaranteed to be a single file
+            return query_total_file_size(import_result.file);
+        } catch (Error err) {
+            warning("Unable to query file size of %s: %s", import_result.file.get_path(), err.message);
+            
+            return 0;
+        }
+    }
+    
     private bool report_failures(Gee.List<BatchImportResult> failures) {
         bool proceed = true;
         
         foreach (BatchImportResult import_result in failures) {
-            if (!report_failure(import_result))
+            if (!file_failed(import_result))
                 proceed = false;
         }
         
@@ -220,7 +223,7 @@ public class BatchImport : Object {
         
         completed = true;
         
-        flush_ready_sources();
+        flush_handed_over();
         // what the import wrote is registered now, or was deleted
         if (journal != null)
             journal.remove();
@@ -234,17 +237,15 @@ public class BatchImport : Object {
         import_complete(manifest, import_roll);
     }
     
-    // This should be called whenever a file's import process is complete, successful or otherwise
-    private void file_import_complete() {
-        // mark this job as completed
-        file_imports_completed++;
-        if (file_imports_to_perform != -1)
-            assert(file_imports_completed <= file_imports_to_perform);
+    // A file of the import is done, imported or not: its part of the progress is `size`. The progress of every file
+    // is counted here, and the last file completes the import.
+    private void file_done(uint64 size) {
+        report_progress(size);
         
-        // because notifications can come in after completions, have to watch if this is the
-        // last file
-        if (file_imports_to_perform != -1 && file_imports_completed == file_imports_to_perform)
-            report_completed("completed preparing files, all outstanding imports completed");
+        file_imports_completed++;
+        assert(file_imports_to_perform != -1 && file_imports_completed <= file_imports_to_perform);
+        if (file_imports_completed == file_imports_to_perform)
+            report_completed("all the files are done");
     }
     
     public void schedule() {
@@ -268,8 +269,12 @@ public class BatchImport : Object {
 #endif
         assert(!completed);
         
+        // the files that the listing could not import are files of the import too: the last of them completes an
+        // import with nothing else to do
+        file_imports_to_perform = list.failures.size + list.requests.size;
         if (!report_failures(list.failures) || cancelled || list.requests.size == 0) {
-            report_completed(cancelled ? "listing cancelled" : "listed: nothing to do");
+            if (!completed)
+                report_completed(cancelled ? "listing cancelled" : "listed: nothing to do");
             
             return;
         }
@@ -352,7 +357,7 @@ public class BatchImport : Object {
                 MediaSource source = revive(decision, file);
                 manifest.imported.add(source);
                 manifest.add_result(result_of(job, file, ImportResult.SUCCESS));
-                file_imported(source.get_filesize());
+                file_done(source.get_filesize());
                 break;
             
             case ImportDecisionKind.IMPORT:
@@ -432,16 +437,12 @@ public class BatchImport : Object {
         return photo;
     }
     
-    // A file is done, and not imported
-    private void file_failed(BatchImportResult result) {
-        report_failure(result);
-        file_import_complete();
-    }
-    
-    // A file is done, and imported (or brought back): `size` is its part of the progress
-    private void file_imported(uint64 size) {
-        report_progress(size);
-        file_import_complete();
+    // A file is done, and not imported. False for a failure that stops the import (report_failure()).
+    private bool file_failed(BatchImportResult result) {
+        bool proceed = report_failure(result);
+        file_done(failed_size(result));
+        
+        return proceed;
     }
     
     // Puts a file that has been copied and prepared into the library: its row, its tombstone, the RAW developer
@@ -529,9 +530,8 @@ public class BatchImport : Object {
         }
         
         // the thumbnails are written already, under the id of the row (LibraryImportStages.write_thumbnails())
-        BatchImportResult imported = result_of(request.job, written.file, result);
         manifest.imported.add(source);
-        manifest.add_result(imported);
+        manifest.add_result(result_of(request.job, written.file, result));
         if (regenerate_thumbnails) {
             debug("Regenerating the thumbnails of %s", source.to_string());
             ((LibraryPhoto) source).notify_altered(new Alteration("image", "developer"));
@@ -539,7 +539,7 @@ public class BatchImport : Object {
         
         Gdk.Pixbuf? preview = request.is_video ? written.video_thumbnails.get(ThumbnailCache.Size.LARGEST)
             : written.thumbnails.get_preview();
-        display_imported_queue.add(new CompletedImportObject(source, request.job, imported, preview, written.made));
+        handover.add(new CompletedImportObject(source, request.job, preview, written.made));
     }
     
     // The library refused a file that was copied and made ready: what was made for it is not wanted
@@ -564,8 +564,6 @@ public class BatchImport : Object {
                 ordered_prepare_count++;
         }
 #endif
-        file_imports_to_perform = requests.size;
-        
         journal = new ImportJournal(import_roll.import_id);
         
         // a failure that stops the import (a full disk) is reported for each of the files that are left,
@@ -600,26 +598,27 @@ public class BatchImport : Object {
     }
     
     //
-    // Display imported sources and integrate into system
+    // The hand-over: the observers of the import, and the collections
     //
     
-    private void flush_ready_sources() {
+    // The sources that the observers have been given go into the collections, in one transaction
+    private void flush_handed_over() {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_READY_SOURCES); bench_scope.start();
 #endif
-        if (ready_sources.size == 0)
+        if (handed_over == 0)
             return;
         
-        // the user_preview and thumbnails in the CompletedImportObjects are not available at 
-        // this stage
-        
+        Gee.List<CompletedImportObject> ready = new Gee.ArrayList<CompletedImportObject>();
+        for (; handed_over > 0; handed_over--)
+            ready.add(handover.remove_at(0));
         
         Gee.ArrayList<MediaSource> all = new Gee.ArrayList<MediaSource>();
         Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
         Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
         Gee.HashMap<MediaSource, BatchImportJob> completion_list =
             new Gee.HashMap<MediaSource, BatchImportJob>();
-        foreach (CompletedImportObject completed in ready_sources) {
+        foreach (CompletedImportObject completed in ready) {
             all.add(completed.source);
             
             if (completed.source is LibraryPhoto)
@@ -643,7 +642,7 @@ public class BatchImport : Object {
         import_scope = null;
 #endif
         // the collections have the photos and the videos now: the LibraryMonitor knows their files
-        foreach (CompletedImportObject completed in ready_sources)
+        foreach (CompletedImportObject completed in ready)
             completed.made.release();
         
         // allow the BatchImportJob to perform final work on the MediaSource
@@ -680,61 +679,53 @@ public class BatchImport : Object {
 #if BENCHMARK
         commit_scope = null;
 #endif
-        
-        ready_sources.clear();
     }
     
-    // This is called throughout the import process to notify watchers of imported photos in such
-    // a way that the GTK event queue gets a chance to operate.
-    private bool display_imported_timer() {
+    // One tick of the hand-over: the sources that are not reported yet are reported to the observers, in their
+    // order, until the time budget of the tick is used up, so that the GTK event queue still gets a chance to
+    // operate; each one is then done. The ones reported go into the collections at the end of the tick, when there
+    // are enough of them.
+    private bool hand_over_timer() {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_DISPLAY_IMPORTED_TIMER); bench_scope.start();
 #endif
-        if (display_imported_queue.size == 0)
+        if (handed_over == handover.size)
             return !completed;
         
         if (cancellable.is_cancelled())
-            debug("Importing %d photos at once", display_imported_queue.size);
+            debug("Importing %d photos at once", handover.size - handed_over);
         
-        
-        // hand over every source that is ready, in the order they finished, until the time budget
-        // of this tick is used up; the rest wait for the next tick, so the GTK event queue still
-        // gets a chance to operate
         int64 deadline = get_monotonic_time() + MAIN_LOOP_TICK_BUDGET_MSEC * 1000;
         bool more = true;
         while (more) {
-            CompletedImportObject completed_object = display_imported_queue.remove_at(0);
+            CompletedImportObject completed_object = handover.get(handed_over);
+            // reported before it is done, so that the last one goes into the collections when the import completes
+            handed_over++;
             
-            // stash preview for reporting progress
+            // the expensive pixbuf is only for the observers
             Gdk.Pixbuf user_preview = completed_object.user_preview;
-            
-            // the expensive pixbuf is no longer needed
             completed_object.user_preview = null;
             
-            // Stage the number of ready media objects to incorporate into the system rather than
-            // doing them one at a time, to keep the UI thread responsive.
-            // NOTE: completed_object must be added prior to file_import_complete()
-            ready_sources.add(completed_object);
-            
             // decide now whether another source follows in this burst, as "imported" reports it
-            more = display_imported_queue.size > 0 && get_monotonic_time() < deadline;
+            int to_follow = handover.size - handed_over;
+            more = to_follow > 0 && get_monotonic_time() < deadline;
 #if BENCHMARK
             var signal_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_IMPORTED_SIGNAL); signal_scope.start();
 #endif
-            imported(completed_object.source, user_preview, more ? display_imported_queue.size : 0);
+            imported(completed_object.source, user_preview, more ? to_follow : 0);
 #if BENCHMARK
             signal_scope = null;
 #endif
             // If we have a photo, use master size. For RAW import, we might end up with reporting
             // the size of the (much smaller) JPEG which will look like no progress at all
             if (completed_object.source is PhotoSource)
-                file_imported(((PhotoSource) completed_object.source).get_master_filesize());
+                file_done(((PhotoSource) completed_object.source).get_master_filesize());
             else
-                file_imported(completed_object.source.get_filesize());
+                file_done(completed_object.source.get_filesize());
         }
         
-        if (ready_sources.size >= READY_SOURCES_COUNT_OVERFLOW || cancellable.is_cancelled())
-            flush_ready_sources();
+        if (handed_over >= READY_SOURCES_COUNT_OVERFLOW || cancellable.is_cancelled())
+            flush_handed_over();
         
         return true;
     }
