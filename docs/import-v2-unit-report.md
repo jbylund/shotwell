@@ -116,7 +116,7 @@ The goal's fourth commit, the commit step, is in this one (read). After 3.3, `Ba
 
 ### 5. The item names its members through its source (`5bb356d8`)
 
-- **Why:** the report first left one copy besides `ImportCase`: `ImportItem` held its members' paths, which copied the request's member files. The design kept it, because the pipeline does not know `ImportRequest`. The measure allows no such copy, so the owner was asked, and decided to remove it (2026-12-04).
+- **Why:** the report first left one copy besides `ImportCase`: `ImportItem` held its members' paths, which copied the request's member files. The design kept it, because the pipeline does not know `ImportRequest`. The measure allows no such copy. A conflict between the design and the measure is the owner's to settle, but the first version of this report kept the copy on the design's word, without asking. A review pointed that out, the owner was asked, and decided to remove it (2026-12-04).
 - **What changed:**
   - `ImportStages` has `member_count(S source)` and `member_path(S source, int member)`. `LibraryImportStages` answers from the request (for a download, the paths the job has the files under), and the reader asks the stages.
   - `ImportItem` has no paths. `add_member()`, `path_of()`, `member_count` and `path` are gone, and an item is made from its source alone (`new ImportItem<...>(request)`).
@@ -267,7 +267,6 @@ The goal reports the lines and does not gate on them. For the record, the design
 - The goal's fourth commit of step 3 (the commit step) is not a commit of its own. It is in 3.3, because the commit step had no plumbing of the pair left (read).
 - The checks of `unit-4` were not run on their own. `unit-4` and `unit-end` differ only in comments and wrapping (read, `git diff 0e1be802 7a6ee9fb`), and the end's checks cover step 4.
 - The camera check was not run after 3.1 or 3.3 on their own, only after 2, 3.2, `7a6ee9fb` and `5bb356d8`, as the goal asks.
-- P8 after step 2 was not run again after step 5: step 5 changes how the reader finds a unit's paths, and P8 at step 5 was run against `unit-base`.
 - P8 was run with the machine loaded (load average 10 to 19 at night, 5.5 to 8.1 for step 5). The runs are interleaved, but a difference of less than about 5% in files/s would not show.
 - A unit of more than two members is not made or tested (not in this round).
 - The questions the owners round left open are not looked at (the B3 `DISK_FAILURE` abort, a download's report name, the camera page's pairing of a selected subset), and neither is the pair's date when the RAW file has no EXIF date.
