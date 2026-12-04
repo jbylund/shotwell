@@ -357,3 +357,11 @@ kept: /work/run.rEkkgi /work/run.QYn8NO
 
 - main ms/file median: own-base 0.661 (0.645-0.745), own-i5 0.671 (0.651-0.739); files/s median 1688 vs 1690. Mann-Whitney U = 36 of 100 (5% two-sided needs <= 23): no difference that the runs can see. Load was high at the start (25) and fell to ~4 by run 4; the order alternated.
 - Owner's decision 2026-12-03: item 6's names kept (pairs share one stem and the RAW file's folder).
+
+## Checks of items 5 and 6 (i56-checks.sh, 2026-12-03 20:13-20:26)
+
+- own-i5: invariants 17 of 17 HOLD; crash4.sh 5 of 5 exit 0, problems 0.
+- own-i6 matrix vs own-base (27 cases): SAME except ambiguous x2 (item 3, decided) and rawjpeg600. rawjpeg600 (rerun with both runs kept): 3815 differences, all the 545 camera JPEGs: each moved from its own date folder (2013/01/01 or 2013/01/02) to its RAW file's folder, same name, same bytes; the 545 RAW files in the same place; contents the same multiset; modes 644 in both. That is the decided folder rule (the corpus's JPEGs have another date than their RAW files).
+- own-i6 collide-pairs (default workers): IMG_0002_1.JPG and 2024/08/10/IMG_0004.JPG (14 differences, all of the two files; IMG_0001 order nondeterministic, paired by bytes). Lazy: IMG_0002_1.JPG only (7 differences).
+- own-i6: invariants 17 of 17 HOLD; crash4.sh 5 of 5 exit 0, problems 0.
+- Camera: cam-own-base vs cam-own-i5: 6 alternated 0 differences, 2 self 0. cam-own-base vs cam-own-i6: 6 alternated 0, 2 self 0. Each 99 photos, 198 files, 297 thumbnails. Modes the same: the downloads were 644 already (umask 022), so 0600 changes nothing here. The item 4 thumbnail difference did not come back (0 in 4 more self runs).
