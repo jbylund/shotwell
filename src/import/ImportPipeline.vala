@@ -31,7 +31,7 @@
 // One file of a folder import that is copied into the library, from its item to its row:
 //
 //   1. The listing makes an ImportRequest for it, which nothing changes after that; BatchImport gives the pipeline a
-//      plain ImportItem with its path and the request (ImportItem.source).
+//      plain ImportItem with the request (ImportItem.source), which names the unit's members.
 //   2. A reader reads and hashes it into a FileFacts (one for each member of its unit: the RAW file and its JPEG).
 //   3. A worker analyzes it (LibraryImportStages.analyze(): an ImportAnalysis of one of five kinds) and, if it is a
 //      photo or a video to import, writes its copy into the library, the copy of the camera JPEG of a pair, the
@@ -56,14 +56,14 @@
 // (TypeRegistration.register_types_used_by_threads()); a -Dbenchmark build stops the process if it is not.
 
 // Makes the files of a unit that does not exist yet, on the thread that gives the files their order (a camera gives
-// its files one at a time, in order): gives the item its members (ImportItem.add_member()) and may give it their
-// read (ImportItem.facts: the bytes of a download, which the reader hashes), or throws. See ImportItem.lazy().
+// its files one at a time, in order): may give the item the read of each member (ImportItem.facts: the bytes of a
+// download, which the reader hashes), or throws. See ImportItem.lazy().
 public delegate void ImportPrepareFunc<S, A, W>(ImportItem<S, A, W> item, Cancellable cancellable) throws Error;
 
 // One unit of an import, from the source that gives it to its outcome: the one record of it in flight. A unit is
 // one file, or a file and the files that go with it (the JPEG of a RAW+JPEG pair): its members, the first one
-// first. The source gives the members' paths and what it knows about the unit (`source`, of the type S of the
-// source); the stages add what they make of it, the read of each member (`facts`), the analysis (A), the record of
+// first. The source gives what it knows about the unit (`source`, of the type S of the source), which names its
+// members (ImportStages.member_count() and member_path()); the stages add what they make of it, the read of each member (`facts`), the analysis (A), the record of
 // what was written (W) or the error, and the committer is given the item when the unit is done.
 //
 // Each field is written by one stage, before the item is put in the queue of the next stage, and is read only after
@@ -72,11 +72,6 @@ public delegate void ImportPrepareFunc<S, A, W>(ImportItem<S, A, W> item, Cancel
 // read, and the dispatcher for one that cannot be prepared), and the committer only reads. The locks of the queues
 // and of the reorder buffer make the writes of one stage visible to the next.
 public class ImportItem<S, A, W> {
-    // the members' paths, in their order
-    private string[] paths = {};
-    public int member_count { get { return paths.length; } }
-    // the path of the first member; "" before a lazy item is prepared
-    public string path { get { return (paths.length > 0) ? paths[0] : ""; } }
     // for a unit that is made when its turn comes; null for one that is there
     public ImportPrepareFunc<S, A, W>? prepare = null;
     // the place of the unit in the enumeration; the pipeline sets it, and the outcomes come back in this order
@@ -93,8 +88,7 @@ public class ImportItem<S, A, W> {
     public W? written = null;
     public Error? error = null;
     
-    public ImportItem(string path, S source) {
-        this.paths = { path };
+    public ImportItem(S source) {
         this.source = source;
     }
     
@@ -104,15 +98,6 @@ public class ImportItem<S, A, W> {
     public ImportItem.lazy(owned ImportPrepareFunc<S, A, W> prepare, S source) {
         this.prepare = (owned) prepare;
         this.source = source;
-    }
-    
-    // Adds a member after the ones it has
-    public void add_member(string path) {
-        paths += path;
-    }
-    
-    public string path_of(int member) {
-        return paths[member];
     }
     
     // The read of a member; null if it has none
@@ -143,6 +128,11 @@ public delegate void ImportOutcomeFunc<S, A, W>(ImportItem<S, A, W> item);
 // write() are called from the worker threads, many at a time, and must not share anything that is not safe to
 // share. They are given the item with its read (ImportItem.facts).
 public abstract class ImportStages<S, A, W> : Object {
+    // The members of the unit that `source` names, in their order (at least one), and the path of each: the files
+    // that a reader reads, for a unit whose reads prepare did not make. Called from the reader threads.
+    public abstract int member_count(S source);
+    public abstract string member_path(S source, int member);
+    
     // Makes everything that is known from the file: a pure function of the facts. Throws for a file that
     // cannot be imported.
     public abstract A analyze(ImportItem<S, A, W> item) throws Error;
@@ -379,13 +369,15 @@ public class ImportPipeline<S, A, W> : Object {
                 break;
             
             try {
+                int members = stages.member_count(item.source);
                 if (item.facts.length == 0) {
                     // a unit that is there: the first member is read, with room in the budget for the others
                     int64 others = 0;
-                    for (int member = 1; member < item.member_count; member++)
-                        others += BufferedFileReader.size_of(item.path_of(member));
-                    FileFacts?[] reads = new FileFacts?[item.member_count];
-                    reads[0] = BufferedFileReader.read(item.path_of(0), with_md5, budget, cancellable, others);
+                    for (int member = 1; member < members; member++)
+                        others += BufferedFileReader.size_of(stages.member_path(item.source, member));
+                    FileFacts?[] reads = new FileFacts?[members];
+                    reads[0] = BufferedFileReader.read(stages.member_path(item.source, 0), with_md5, budget,
+                        cancellable, others);
                     item.facts = (owned) reads;
                 }
                 // a download's bytes are in its read already, held in the budget (ImportPrepareFunc): hashed here
@@ -393,9 +385,10 @@ public class ImportPipeline<S, A, W> : Object {
                     if (item.facts[member] != null && item.facts[member].hashes == null)
                         BufferedFileReader.hash(item.facts[member], with_md5 && member == 0);
                 }
-                for (int member = 1; member < item.member_count; member++) {
+                for (int member = 1; member < members; member++) {
                     if (item.facts[member] == null && stages.wants_member(item, member))
-                        item.facts[member] = BufferedFileReader.read_member(item.path_of(member), cancellable);
+                        item.facts[member] = BufferedFileReader.read_member(stages.member_path(item.source, member),
+                            cancellable);
                 }
             } catch (Error err) {
                 release_reads(item);
@@ -406,7 +399,7 @@ public class ImportPipeline<S, A, W> : Object {
             }
             
             // what the workers are given is hashed
-            assert(item.facts.length == item.member_count);
+            assert(item.facts.length == stages.member_count(item.source));
             foreach (FileFacts? read in item.facts)
                 assert(read == null || read.hashes != null);
             work_queue.put(item);

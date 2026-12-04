@@ -87,8 +87,7 @@ public class ImportRequest : Object {
     
     // Downloads the bytes of the members into their reads (FileFacts.downloaded(), which the readers hash), held in
     // the budget of the pipeline: called by the pipeline on the thread that orders the files, for one unit at a
-    // time, in the order of the files (a camera cannot give two at once). Gives the item its members and their
-    // reads.
+    // time, in the order of the files (a camera cannot give two at once). Gives the item its members' reads.
     public void prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable)
         throws Error {
         uint64 size = 0;
@@ -103,9 +102,6 @@ public class ImportRequest : Object {
         for (int member = 0; member < member_count; member++)
             reads[member] = new FileFacts.downloaded(member_jobs[member].download(cancellable),
                 (member == 0) ? hold : null);
-        
-        foreach (File member_file in member_files)
-            item.add_member(member_file.get_path());
         item.facts = (owned) reads;
     }
     
@@ -256,6 +252,15 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     }
 #endif
     
+    // a unit's members are the request's (for a download, the paths the job has them under)
+    public override int member_count(ImportRequest request) {
+        return request.member_count;
+    }
+    
+    public override string member_path(ImportRequest request, int member) {
+        return request.file_of(member).get_path();
+    }
+    
     // The JPEG of a pair whose RAW file the library has is not read: the RAW file is a duplicate, and nothing is
     // made of either
     public override bool wants_member(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, int member) {
@@ -303,7 +308,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? item.facts_of(1) : null;
         
         // the photo of a pair shows its camera JPEG if the developer is the camera's
-        PhotoAnalysis photo = PhotoAnalyzer.analyze(item.path, facts, import_id, camera_jpeg,
+        PhotoAnalysis photo = PhotoAnalyzer.analyze(request.get_path(), facts, import_id, camera_jpeg,
             RawDevelopment.choose(default_raw_developer, true, true) == RawDeveloper.CAMERA);
         if (photo.result != ImportResult.SUCCESS)
             return new ImportAnalysis.refused(photo.result, file);

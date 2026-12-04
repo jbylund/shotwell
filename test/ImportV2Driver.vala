@@ -57,13 +57,21 @@ void size_rule(int width, int height, out int[] widths, out int[] heights) {
     }
 }
 
-// the source and the record are not used: null
-class DriverStages : ImportStages<Object?, JpegAnalysis, Object?> {
-    public override JpegAnalysis analyze(ImportItem<Object?, JpegAnalysis, Object?> item) throws Error {
+// the source is the path of the one file of a unit; the record is not used: null
+class DriverStages : ImportStages<string, JpegAnalysis, Object?> {
+    public override int member_count(string path) {
+        return 1;
+    }
+
+    public override string member_path(string path, int member) {
+        return path;
+    }
+
+    public override JpegAnalysis analyze(ImportItem<string, JpegAnalysis, Object?> item) throws Error {
         return JpegAnalyzer.analyze(item.facts_of(0).contents, size_rule);
     }
 
-    public override Object? write(ImportItem<Object?, JpegAnalysis, Object?> item, JpegAnalysis analysis) throws Error {
+    public override Object? write(ImportItem<string, JpegAnalysis, Object?> item, JpegAnalysis analysis) throws Error {
         int64 sequence = item.sequence;
         if (!opt_write)
             return null;
@@ -101,13 +109,13 @@ int main(string[] args) {
     }
     out_dir = args[ai + 1];
 
-    var items = new Gee.ArrayList<ImportItem<Object?, JpegAnalysis, Object?>>();
+    var items = new Gee.ArrayList<ImportItem<string, JpegAnalysis, Object?>>();
     try {
         string list;
         FileUtils.get_contents(args[ai], out list);
         foreach (string line in list.split("\n"))
             if (line.length > 0)
-                items.add(new ImportItem<Object?, JpegAnalysis, Object?>(line, null));
+                items.add(new ImportItem<string, JpegAnalysis, Object?>(line));
     } catch (Error err) {
         stderr.printf("%s\n", err.message);
         return 1;
@@ -135,7 +143,7 @@ int main(string[] args) {
             "import_id,event_id,xxh3,thumbnail_xxh3,time_created,file_format,flags,rating) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", -1, out insert);
     }
 
-    ImportPipeline<Object?, JpegAnalysis, Object?> pipeline = new ImportPipeline<Object?, JpegAnalysis, Object?>(new DriverStages(), readers, workers, (int64) budget_mb << 20);
+    ImportPipeline<string, JpegAnalysis, Object?> pipeline = new ImportPipeline<string, JpegAnalysis, Object?>(new DriverStages(), readers, workers, (int64) budget_mb << 20);
     int64 t0 = get_monotonic_time();
     pipeline.start(items);
 
@@ -143,13 +151,13 @@ int main(string[] args) {
     int64 bytes = 0;
     try {
         for (;;) {
-            ImportItem<Object?, JpegAnalysis, Object?>? outcome = pipeline.take_outcome();
+            ImportItem<string, JpegAnalysis, Object?>? outcome = pipeline.take_outcome();
             if (outcome == null)
                 break;
 
             if (!outcome.is_success()) {
                 failed++;
-                stderr.printf("failed: %s: %s\n", outcome.path, outcome.error.message);
+                stderr.printf("failed: %s: %s\n", outcome.source, outcome.error.message);
                 continue;
             }
 
@@ -160,7 +168,7 @@ int main(string[] args) {
                 if (in_batch == 0)
                     db.exec("BEGIN");
                 insert.reset();
-                insert.bind_text(1, outcome.path);
+                insert.bind_text(1, outcome.source);
                 insert.bind_int(2, outcome.analysis.width);
                 insert.bind_int(3, outcome.analysis.height);
                 insert.bind_int64(4, facts.size);

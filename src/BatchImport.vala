@@ -694,10 +694,7 @@ public class BatchImport : Object {
                 ordered_prepare_count++;
 #endif
             } else {
-                ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item = new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request.file.get_path(), request);
-                for (int member = 1; member < request.member_count; member++)
-                    item.add_member(request.file_of(member).get_path());
-                items.add(item);
+                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request));
             }
         }
         
