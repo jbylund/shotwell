@@ -1,6 +1,6 @@
 # Report: the steps and the unit of an import
 
-The goal is `import-v2-unit-goal.md` (prompt `import-v2-unit-goal-prompt.md`), and the design is `import-v2-carriers-design.md`. The branch is `joe/import-v2-unit`, from `joe/import-v2-owners` at `fc8c7988`. Steps 1 to 4 are done. Every claim says whether it was measured, read from the code, or is a guess.
+The goal is `import-v2-unit-goal.md` (prompt `import-v2-unit-goal-prompt.md`), and the design is `import-v2-carriers-design.md`. The branch is `joe/import-v2-unit`, from `joe/import-v2-owners` at `fc8c7988`. Steps 1 to 4 are done, and one more commit (5) removes the last copy, by the owner's decision. Every claim says whether it was measured, read from the code, or is a guess.
 
 ## Summary
 
@@ -8,10 +8,11 @@ The goal is `import-v2-unit-goal.md` (prompt `import-v2-unit-goal-prompt.md`), a
 - The envelope `ImportItem<S, A, W>` is the one record of a unit in flight. The tuples `LoadedFile` and `ImportOutcome` are gone, and `FileFacts` no longer copies the envelope's order and path.
 - A download's bytes have one owner (`FileFacts`), and a unit's memory is given back in one way (`FileFacts.release()`). The reader hashes a download and asserts, at its exit, that every read has its hashes.
 - `VideoImportParams` and `ImportCase.source_identifier` are gone.
+- The only fact copied into a second type is `ImportCase`'s, as the measure allows. The item's copy of its members' paths, which the design kept, is gone too (the owner's decision, 2026-12-04): the stages name a unit's members from its source.
 - What an import gives is the same (measured): the matrix, the developer cases, `videos`, the invariants, the crash check and the camera check. `collide-pairs` is SAME once `equiv.py` follows a unit's collision rename to its other files (a harness fix, `e22ce612`, `build-aux` only); before that, it showed the accepted worker-order numbering as differences, on `unit-base` against itself too.
 - Step 2 at first kept every item until the import ended (P8: a peak of 2.65 GB instead of 0.94 GB, and the main thread +6.7%). That is fixed in the same commit, and a test now fails without the fix.
 - Speed: P8 shows no difference that the runs can see, after step 2 or at the end. The machine was loaded (load average 10 to 19 on 18 cores), and the runs say so. The other speed cases are the same or faster; `real3k` lazy, lower in 3 runs, is the same in 8.
-- Product code: code −22 lines, comments +34, blank lines −6 (+383, −377). The design guessed 150 to 250 fewer. That guess was wrong (see "Lines").
+- Product code: code −26 lines, comments +33, blank lines −6 (+382, −381). The design guessed 150 to 250 fewer. That guess was wrong (see "Lines").
 
 ## Where it started
 
@@ -111,11 +112,27 @@ The goal's fourth commit, the commit step, is in this one (read). After 3.3, `Ba
 
 - **First check (read):** nothing outside the import calls `VideoReader.prepare_for_import()` or `Video.import_create()`. Each has one caller, in `LibraryImportStages.vala` and `BatchImport.vala`.
 - **What changed:** `VideoReader.prepare_for_import()` takes the file in the library, the import id, the hash, the `VideoAnalysis` and the exposure time of the job. It gives out the `VideoRow` and the thumbnails of the preview frame. `Video.import_create()` takes the row. `ImportWritten` holds both. The type leaves `TypeRegistration` and the build.
-- **Check:** `synth-video` SAME, `videos` and `videos` lazy SAME, and the video invariant cases (`videos`, `videos` cancelled at 500 ms) HOLD, all at the end build. `unit-4` and `unit-end` differ only in comments and wrapping (`7a6ee9fb`).
+- **Check:** `synth-video` SAME, `videos` and `videos` lazy SAME, and the video invariant cases (`videos`, `videos` cancelled at 500 ms) HOLD, at `unit-end` and again at `unit-end2`. `unit-4` and `unit-end` differ only in comments and wrapping (`7a6ee9fb`).
+
+### 5. The item names its members through its source (`5bb356d8`)
+
+- **Why:** the report first left one copy besides `ImportCase`: `ImportItem` held its members' paths, which copied the request's member files. The design kept it, because the pipeline does not know `ImportRequest`. The measure allows no such copy, so the owner was asked, and decided to remove it (2026-12-04).
+- **What changed:**
+  - `ImportStages` has `member_count(S source)` and `member_path(S source, int member)`. `LibraryImportStages` answers from the request (for a download, the paths the job has the files under), and the reader asks the stages.
+  - `ImportItem` has no paths. `add_member()`, `path_of()`, `member_count` and `path` are gone, and an item is made from its source alone (`new ImportItem<...>(request)`).
+  - `BatchImport` no longer copies the members into a plain item, and `prepare()` no longer copies them into a download's. A lazy item has its request from the start, so the request names its members before `prepare()` runs (read).
+  - The pipeline still knows S only through the stages. Its tests give each unit a `TestUnit` with its members' paths, and the driver's source is the path of its one file.
+- **Check** (the build `unit-end2`, from the commit, measured):
+  - The tests: 24 of 24, with the same 4 compiler warnings as before, none new.
+  - Against `unit-base`: the 22 default cases SAME; `collide-pairs` 4 of 4 SAME (2 plain, 2 lazy); the 3 developer cases SAME; `videos` ×2 SAME. 17 invariants HOLD, 5 crash checks exit 0.
+  - The camera: 6 runs with the order alternated and 2 self runs, all 0 differences, no warnings.
+  - Against `own-base`: the same 3 decided differences, with the same counts (`rawjpeg600` 3,815, `ambiguous` 30 and 16); the rest SAME.
+  - P8 and the speed cases: see "Speed".
+- **Lines:** product code +33, −38 (−5); tests +94, −66 (measured).
 
 ## End
 
-At `7a6ee9fb`:
+The end is `5bb356d8` (`unit-end2`); its checks are under step 5. Before step 5, the end was `7a6ee9fb` (`unit-end`), with these checks:
 - **Against `unit-base`:** the table above. The tests give 24 of 24.
 - **Camera:** 6 runs with the order alternated and 2 self runs, all 0 differences, no warnings (measured).
 - **Against `own-base`:** 20 default cases SAME. `rawjpeg600` and `ambiguous` ×2 are DIFFERENT, and these are the differences the owners round decided (measured):
@@ -145,7 +162,7 @@ Before the fix, the differences at 3.1 and 3.2 were the same swap (read: 3.1 laz
 
 ## Speed
 
-The machine was not idle. The load average was 10 to 19 during the runs (18 cores), measured with each run. The runs are interleaved, so the load falls on both builds alike, but it widens the spread.
+The machine was not idle. The load average was 10 to 19 during the runs of the night (18 cores), and 5.5 to 16 during those of step 5 the next morning, measured with each run. The runs are interleaved, so the load falls on both builds alike, but it widens the spread.
 
 **P8** (`SEED=1 PAD=1 MONITOR=1`, 10 runs each, interleaved, medians; the tests are Mann-Whitney and a permutation test of the medians):
 
@@ -155,6 +172,8 @@ The machine was not idle. The load average was 10 to 19 during the runs (18 core
 | after step 2 | `unit-2` | 0.917 (+1.7%, p=1.00, p=0.90) | 1279 (+1.5%, p=0.94) | 937 MB | |
 | end | `unit-base` | 0.829 | 1397 | 928 MB | 13.3 to 19.0 |
 | end | `unit-end` | 0.820 (−1.0%, p=1.00, p=0.77) | 1334 (−4.5%, p=0.41, p=0.16) | 924 MB | |
+| step 5 | `unit-base` | 0.734 | 1602 | 917 MB | 5.5 to 8.1 |
+| step 5 | `unit-end2` | 0.735 (+0.2%, p=0.26, p=0.92) | 1612 (+0.6%, p=0.76, p=0.35) | 908 MB | |
 
 The runs:
 - after step 2, main thread: `unit-base` 1.079 0.861 0.998 1.049 0.765 0.926 1.030 0.877 0.802 0.806; `unit-2` 1.140 0.812 1.009 0.981 1.043 0.793 0.891 0.822 0.942 0.797.
@@ -172,23 +191,35 @@ No difference is one that the runs can see. The main thread's times are higher t
 | `real3k` | 456.9 (457 470 451) | 468.3 (468 496 459) | 0.427 / 0.473 |
 | `real3k` lazy | 427.1 (398 427 442) | 397.9 (392 398 404) | 0.226 / 0.220 |
 
+At step 5 (`unit-end2`, 3 runs each, interleaved, load 5.5 to 16):
+
+| Case | `unit-base` files/s (runs) | `unit-end2` files/s (runs) | Main thread ms/file, base / end |
+|---|---|---|---|
+| `raw600` | 116.4 (112 116 120) | 107.9 (108 106 114) | 0.900 / 0.824 |
+| `rawjpeg600` | 252.8 (318 247 253) | 316.5 (246 316 330) | 0.621 / 0.593 |
+| `rawjpeg600` lazy | 207.2 (207 212 206) | 222.5 (211 222 299) | 0.421 / 0.399 |
+| `real3k` | 526.7 (522 557 527) | 572.1 (582 518 572) | 0.399 / 0.400 |
+| `real3k` lazy | 497.8 (498 568 486) | 494.9 (487 495 497) | 0.245 / 0.254 |
+
+`raw600` was 7.3% lower at step 5 in 3 runs (and 7% higher at `unit-end`). Run again with 8 runs each, interleaved (load 9.6 to 12.0): `unit-base` 116.0 files/s (123 117 108 119 103 117 113 116), `unit-end2` 116.2 (107 110 116 116 120 108 122 122). The same (measured).
+
 `raw600` and `rawjpeg600` exit 1 on both builds, because 55 of their files are skipped by design.
 
 `real3k` lazy was 6.8% lower in files/s at the end, in 3 runs that overlap. It was run again with 8 runs each, interleaved (load 7.8 to 17.4): `unit-base` 425.0 files/s (426 434 378 424 379 459 450 414), `unit-end` 437.5 (475 434 468 426 432 425 441 466), main thread 0.257 against 0.255 ms per file. The end is 2.9% higher, which is not a difference the runs can see (Mann-Whitney U=49 of 64, permutation test of the medians p=0.26). The 3 runs were noise (measured).
 
 ## Measures, before and after
 
-| What | Before (`fc8c7988`) | After (`7a6ee9fb`) | How it was counted |
+| What | Before (`fc8c7988`) | After (`5bb356d8`) | How it was counted |
 |---|---|---|---|
 | Types of one file, by step | 14 | 13 (`VideoImportParams` gone) | read, the design's table |
 | Tuple types between the steps | 2 (`LoadedFile`, `ImportOutcome`) | 0 | grep: 0 uses |
 | Lines that name the paired file | 71, of which 58 are code, in 6 files | 24, of which 22 are code, in 3 files | the goal's grep |
 | Lines that name `associated` | 57 | 0 | the goal's grep |
-| Facts copied into a second type | 6 kinds | 1 (`ImportCase`), and one that the design keeps (below) | read |
+| Facts copied into a second type | 6 kinds | 1 (`ImportCase`) | read |
 | Homes of a download's bytes | 2 (the envelope, then `FileFacts`) | 1 (`FileFacts`) | read |
 | Ways to give back a file's memory | 2 (`ImportItem.release_contents()`, `FileFacts.release()`) | 1 (`FileFacts.release()`) | read |
-| Main thread at P8 | 0.829 ms per file (`unit-base`, this round's end run) | 0.820 (`unit-end`) | P8, 10 runs each |
-| Peak memory at P8 | 928 MB | 924 MB | P8 |
+| Main thread at P8 | 0.734 ms per file (`unit-base`, the step 5 run) | 0.735 (`unit-end2`) | P8, 10 runs each |
+| Peak memory at P8 | 917 MB | 908 MB | P8 |
 
 **The types by step, at the end** (read). These are the design's end table, with no type added:
 
@@ -206,26 +237,26 @@ No difference is one that the runs can see. The main thread's times are higher t
 
 **Each copy that is left** (read):
 - `ImportCase` copies its fields from the item, the request and the analysis, so that `decide()` stays pure. This is the one the measure allows.
-- `ImportItem`'s member paths copy the request's member files. The design keeps this ("`ImportItem` has the members' paths"): the pipeline is generic, and does not know `ImportRequest`, so it cannot read the files from it. The other way would be a path function the pipeline is given. That was not done, and is the owner's to decide.
+- `ImportItem`'s member paths, a copy of the request's member files, are gone (step 5). The stages name a unit's members from its source.
 - For a unit imported where it is, `ImportWritten.files` holds the same files as the request's members. This is not a copy of a fact: it is what the write did, which for that unit is nothing. It is the same as before (`final_file` was the source file).
 
 ## Lines
 
-Product code is `src/`, without tests, docs, `build-aux` and the benchmark-only files (measured, `git diff fc8c7988 7a6ee9fb -- src`):
+Product code is `src/`, without tests, docs, `build-aux` and the benchmark-only files (measured, `git diff fc8c7988 5bb356d8 -- src`):
 
 | | Added | Removed | Net |
 |---|---|---|---|
-| Code | 273 | 295 | −22 |
-| Comments | 99 | 65 | +34 |
-| Blank | 11 | 17 | −6 |
-| All | 383 | 377 | +6 |
+| Code | 271 | 297 | −26 |
+| Comments | 99 | 66 | +33 |
+| Blank | 12 | 18 | −6 |
+| All | 382 | 381 | +1 |
 
-By file: `ImportPipeline.vala` ±289, `LibraryImportStages.vala` ±198, `VideoReader.vala` ±68, `BatchImport.vala` ±55, `BufferedFileReader.vala` ±41, `PhotoAnalyzer.vala` ±38, `FileFacts.vala` ±29, `VideoImportParams.vala` −31, and 5 lines in 4 other files.
+By file: `ImportPipeline.vala` ±286, `LibraryImportStages.vala` ±205, `VideoReader.vala` ±68, `BatchImport.vala` ±54, `BufferedFileReader.vala` ±41, `PhotoAnalyzer.vala` ±38, `FileFacts.vala` ±29, `VideoImportParams.vala` −31, and 5 lines in 4 other files.
 
-Tests: +171, −70 (`testImportPipeline.vala`, `ImportV2Driver.vala`, `testBufferedFileReader.vala`, `testImportDecision.vala`).
+Tests: +212, −83 (`testImportPipeline.vala`, `ImportV2Driver.vala`, `testBufferedFileReader.vala`, `testImportDecision.vala`).
 
 The design guessed 150 to 250 fewer lines, most of them from the plumbing of the pair. The plumbing did go (36 of the 58 code lines that name the pair), but the code that replaces it is about as long:
-- the loops over members, and the accessors of the members (Vala does not allow `+=` on a public array, so `paths` is private, with `member_count` and `path_of()`);
+- the loops over members, and the accessors of the request's members (`member_count`, `file_of()`, `job_of()`) and of the reads (`facts_of()`);
 - the fix of the retention bug, and the dispatcher's assertion (about 12 lines);
 - the comments that give the envelope's rule and who writes which field (+34 net).
 
@@ -233,9 +264,9 @@ The design guessed 150 to 250 fewer lines, most of them from the plumbing of the
 
 - The goal's fourth commit of step 3 (the commit step) is not a commit of its own. It is in 3.3, because the commit step had no plumbing of the pair left (read).
 - The checks of `unit-4` were not run on their own. `unit-4` and `unit-end` differ only in comments and wrapping (read, `git diff 0e1be802 7a6ee9fb`), and the end's checks cover step 4.
-- The camera check was not run after 3.1 or 3.3 on their own, only after 2, 3.2 and the end, as the goal asks.
-- P8 was run with the machine loaded (load average 10 to 19). The runs are interleaved, but a difference of less than about 5% in files/s would not show.
-- `ImportItem`'s member paths copy the request's files. The design keeps this, and no other way was tried.
+- The camera check was not run after 3.1 or 3.3 on their own, only after 2, 3.2, `7a6ee9fb` and `5bb356d8`, as the goal asks.
+- P8 after step 2 was not run again after step 5: step 5 changes how the reader finds a unit's paths, and P8 at step 5 was run against `unit-base`.
+- P8 was run with the machine loaded (load average 10 to 19 at night, 5.5 to 8.1 for step 5). The runs are interleaved, but a difference of less than about 5% in files/s would not show.
 - A unit of more than two members is not made or tested (not in this round).
 - The questions the owners round left open are not looked at (the B3 `DISK_FAILURE` abort, a download's report name, the camera page's pairing of a selected subset), and neither is the pair's date when the RAW file has no EXIF date.
 - No pull request is opened.
