@@ -118,7 +118,9 @@ Making units of more than two members is **not** a goal of this design: for exam
    - The rule that makes this safe: each field is written by one stage, before the envelope is put in the next stage's queue, and only read after that. The dispatcher writes the order and what `prepare` makes; a reader writes the read; a worker writes the analysis, the effect and the error; the main thread only reads. The queues' locks make one stage's writes visible to the next. This is how the tuples are used now; the change only stops making a new one at each hand-off.
    - What it costs: the envelope has three type parameters (`new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(...)` in `BatchImport`). `testImportPipeline.vala` and `ImportV2Driver.vala` change with it.
    - The pipeline stays generic and pure: it does not know `ImportRequest`, and it compiles in its own test executable.
-3. **The bytes have one owner.** With A, the envelope holds the unit's one budget hold, and the read holds the bytes of each member. The bytes of a download go into the read when they are downloaded, not onto the envelope first. The reader hashes them, as it hashes a download now. The cost: a download's read has no hashes between the download and the reader, and nothing reads it in that time (read: the reader is the first to use the facts).
+3. **The bytes have one owner.** With A, the envelope holds the unit's one budget hold, and the read holds the bytes of each member. The bytes of a download go into the read when they are downloaded, not onto the envelope first. The reader hashes them, as it hashes a download now. The cost: a download's read has no hashes between the download and the reader, and nothing reads it in that time (read: the reader is the first to use the facts). To keep that window from becoming a trap, the reader asserts, at its one exit, that every `FileFacts` it hands on has its hashes. Two other ways were weighed:
+     - Keeping the bytes on the envelope until the reader moves them: two owners and two release paths (`item.release_contents()` and `facts.release()`), and with the list of members, a list of buffers on the envelope that mirrors the read.
+     - Hashing on the dispatcher: one owner, and never a `FileFacts` without hashes. But the dispatcher is the one thread that the camera's speed depends on (a guess, not measured: about 1% of a RAW file's download without MD5, and 5 to 10% with it).
 4. **`VideoImportParams` goes.** `VideoReader.prepare_for_import()` takes the written file, the import id, the hash, the `VideoAnalysis` and the thumbnails, and returns the `VideoRow`. `Video.import_create()` takes the row. The effect holds the row. Check first (not done): that nothing outside the import calls the two functions. The grep finds none in `src/`. Remove `typeof(VideoImportParams)` from `TypeRegistration`.
 5. **`ImportCase` stays.** `decide()` is pure: `testImportDecision` compiles `ImportDecision.vala` without the stages, and the analysis type is in `LibraryImportStages.vala`, which uses the library. A value made in one function (`case_of()`) is simpler than an interface that copies the same fields by another name.
 
@@ -163,11 +165,13 @@ One commit for each, each building and passing the checks:
 - P8, 10 runs interleaved. B2 changes what the main thread is given (one object less for each file). By the owner's stance (2026-12-03), a main-thread difference within the noise, with the same files/s, is acceptable.
 - A class that a thread is the first to use must be registered on the main thread (`TypeRegistration`). The pipeline's generic types are registered on the main thread today: `BatchImport` makes the envelopes there, and `start()` passes the tuple types as type arguments of the queues (read: Vala calls their `get_type()` there). A -Dbenchmark build stops at the first import if a type is missed, so run one before the matrix.
 
-## Questions for the owner
+## Decisions
 
-Decided 2026-12-03: the members are a list (A), and the measure is one type for each step with no fact copied except into the decision's input.
+All decided by the owner, 2026-12-03:
 
-1. B3: the bytes' one owner, at the cost of a download's read that has no hashes until the reader runs. Do it with A, or leave it?
+- The members of a unit are a list, master first (A).
+- The measure is one type for each step, with no fact copied into a second type except the decision's input.
+- B3: the bytes have one owner, `FileFacts`. `prepare` makes a download's `FileFacts` without hashes, and the reader fills in the hashes.
 
 ## Not in this design
 
