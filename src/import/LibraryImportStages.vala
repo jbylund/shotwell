@@ -89,7 +89,8 @@ public class ImportRequest : Object {
     // the budget of the pipeline: called by the pipeline on the thread that orders the files, for one unit at a
     // time, in the order of the files (a camera cannot give two at once). Gives the item its members and their
     // reads.
-    public void prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable) throws Error {
+    public void prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable)
+        throws Error {
         uint64 size = 0;
         foreach (BatchImportJob member_job in member_jobs)
             size += member_job.get_download_size();
@@ -100,7 +101,8 @@ public class ImportRequest : Object {
         // the hold goes with the first member's read; if a download throws, freeing the reads gives it back
         FileFacts?[] reads = new FileFacts?[member_count];
         for (int member = 0; member < member_count; member++)
-            reads[member] = new FileFacts.downloaded(member_jobs[member].download(cancellable), (member == 0) ? hold : null);
+            reads[member] = new FileFacts.downloaded(member_jobs[member].download(cancellable),
+                (member == 0) ? hold : null);
         
         foreach (File member_file in member_files)
             item.add_member(member_file.get_path());
@@ -295,8 +297,9 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         if (request.is_video)
             return new ImportAnalysis.of_video(VideoAnalysis.of(request));
         
-        // the JPEG that the camera made with a RAW file, read with it; if it could not be read it is copied from
-        // the disk, and associated, as it always was
+        // member 1, the JPEG that the camera made with a RAW file, read with it. One that could not be read has no
+        // row from its bytes: a unit that is copied then fails to write (write_files()), and one imported where it
+        // is gets the JPEG's row from its file (RawDevelopment.camera())
         FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? item.facts_of(1) : null;
         
         // the photo of a pair shows its camera JPEG if the developer is the camera's
@@ -310,7 +313,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     // Writes a photo or a video to import, and returns the record of it; null for any other file. A write that
     // fails undoes what it made, and throws.
-    public override ImportWritten write(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, ImportAnalysis analysis) throws Error {
+    public override ImportWritten write(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item,
+        ImportAnalysis analysis) throws Error {
         if (!analysis.is_kept())
             return null;
         
@@ -335,8 +339,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // of a download gives (BatchImportJob.get_download_metadata(), get_download_time() and
     // get_download_attributes()). The files go into the record before they are made under their names, and the
     // writer leaves them blacklisted. A file that is not copied is imported where it is, with its JPEG.
-    private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata, ImportWritten written)
-        throws Error {
+    private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata,
+        ImportWritten written) throws Error {
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         File[] members = new File[request.member_count];
@@ -382,8 +386,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             index.rename(facts.hashes.xxh3, item.sequence, written.file);
     }
     
-    private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo, ImportWritten written)
-        throws Error {
+    private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo,
+        ImportWritten written) throws Error {
         FileFacts facts = item.facts_of(0);
         write_files(item, photo.metadata, written);
         File final_file = written.file;
@@ -450,8 +454,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         }
     }
     
-    private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, VideoAnalysis video, ImportWritten written)
-        throws Error {
+    private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, VideoAnalysis video,
+        ImportWritten written) throws Error {
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses

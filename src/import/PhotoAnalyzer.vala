@@ -202,8 +202,9 @@ public class PhotoAnalyzer {
     }
     
     // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the import always gave for it.
-    // `path` is the file's, for the messages and the readers that need one. `camera_jpeg` is the JPEG that the camera made with a RAW file (a RAW+JPEG pair), read by the caller;
-    // `shows_camera_jpeg` is whether the photo shows it (the developer is not Shotwell's).
+    // `path` is the file's, for the messages and the readers that need one. `camera_jpeg` is the JPEG that the
+    // camera made with a RAW file (a RAW+JPEG pair), read by the caller; `shows_camera_jpeg` is whether the photo
+    // shows it (the developer is not Shotwell's).
     //
     // NOTE: This method is thread-safe.
     public static PhotoAnalysis analyze(string path, FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null,
