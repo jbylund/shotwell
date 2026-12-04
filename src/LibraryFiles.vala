@@ -22,16 +22,22 @@ public void select_copy_function() {
 
 // This method uses global::generate_unique_file_at in order to "claim" a file in the filesystem.
 // Thus, when the method returns success a file may exist already, and should be overwritten.
-// `named` is told of the name before the file is made under it (the import's record and journal: a process killed
-// after the file is made has the name in its journal).
 //
 // This function is thread safe.
-public File? generate_unique_file(string basename, MediaMetadata? metadata, DateTime ts, out bool collision,
-    ClaimFunc? named = null) throws Error {
-    // use exposure timestamp over the supplied one (which probably comes from the file's
-    // modified time, or is simply time()), unless it's zero, in which case use current time
+private File? generate_unique_file(string basename, MediaMetadata? metadata, DateTime ts, out bool collision)
+    throws Error {
+    File dir = make_folder_for(metadata, ts);
     
-    DateTime timestamp = ts;
+    // Optionally convert to lower-case.
+    string newbasename = convert_basename(basename);
+    
+    return global::generate_unique_file(dir, newbasename, out collision);
+}
+
+// The date folder of the library for a file, made if it is not there: by the creation time in `metadata`, else by
+// `ts` (which probably comes from the file's modified time), else by the current time.
+private File make_folder_for(MediaMetadata? metadata, DateTime? ts) throws Error {
+    DateTime? timestamp = ts;
     if (metadata != null) {
         MetadataDateTime? date_time = metadata.get_creation_date_time();
         if (date_time != null)
@@ -51,10 +57,7 @@ public File? generate_unique_file(string basename, MediaMetadata? metadata, Date
         // silently ignore not creating a directory that already exists
     }
     
-    // Optionally convert to lower-case.
-    string newbasename = convert_basename(basename);
-    
-    return global::generate_unique_file(dir, newbasename, out collision, null, named);
+    return dir;
 }
 
 // Create the basename for files in the library.
@@ -69,12 +72,10 @@ public string convert_basename(string basename) {
 }
 
 
-// With `keep_blacklisted`, a copy that is written stays blacklisted from the LibraryMonitor, for the caller to take
-// off (the import: when the photo is in the collections of the library).
+// A copy of a file of the library, for LibraryPhoto.duplicate().
 //
 // This function is thread-safe.
-private File duplicate(File src, FileProgressCallback? progress_callback, bool blacklist,
-    bool keep_blacklisted = false, ClaimFunc? named = null) throws Error {
+private File duplicate(File src, FileProgressCallback? progress_callback, bool blacklist) throws Error {
     DateTime? timestamp = null;
     try {
         timestamp = query_file_modified(src);
@@ -101,7 +102,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     }
     
     bool collision;
-    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision, named);
+    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision);
     if (dest == null)
         throw new FileError.FAILED("Unable to generate unique pathname for destination");
     
@@ -117,7 +118,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
         } else {
             src.copy(dest, FileCopyFlags.ALL_METADATA | FileCopyFlags.OVERWRITE, null, progress_callback);
         }
-        if (blacklist && !keep_blacklisted)
+        if (blacklist)
             LibraryMonitor.unblacklist_file(dest);
     } catch (Error err) {
         message("There was a problem copying %s: %s", src.get_path(), err.message);
@@ -125,138 +126,106 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
             LibraryMonitor.unblacklist_file(dest);
     }
     
-    // Make file writable by getting current Unix mode and or it with 600 (user read/write)
-    try {
-        FileInfo info = dest.query_info(FileAttribute.UNIX_MODE, FileQueryInfoFlags.NONE);
-        uint32 mode = info.get_attribute_uint32(FileAttribute.UNIX_MODE) | 0600;
-        if (!dest.set_attribute_uint32(FileAttribute.UNIX_MODE, mode, FileQueryInfoFlags.NONE)) {
-            warning("Could not make file writable");
-        }
-    } catch (Error err) {
-        warning("Could not make file writable: %s", err.message);
+    make_writable(dest);
+    
+    return dest;
+}
+
+// One file of a unit that the import writes into the library (write_unit()): its bytes, the name it has outside
+// the library, and the file whose attributes it is given (as File.copy() with ALL_METADATA gives them), or null: a
+// camera's file has none of its own.
+public class UnitFile {
+    public string basename;
+    public Bytes contents;
+    public File? attributes_of;
+    
+    public UnitFile(string basename, Bytes contents, File? attributes_of) {
+        this.basename = basename;
+        this.contents = contents;
+        this.attributes_of = attributes_of;
+    }
+}
+
+// Writes a unit of files (a master, and the files that go with it, such as the JPEG of a RAW+JPEG pair) from the
+// bytes in memory into the library, in one flow, whatever their source:
+//
+// 1. It names the unit. The master, the first of `files`, gets the date folder (make_folder_for(), from `metadata`
+//    and `time`) and its own name; every other file takes the master's stem with its own extension, next to it.
+//    The names are made lower-case if that is set (convert_basename()).
+// 2. It claims the names together (generate_unique_unit(), `named` told of each one first): a collision numbers the
+//    stem of the whole unit.
+// 3. It blacklists the files from the LibraryMonitor, where they stay for the caller to take off (the import: when
+//    the photo is in the collections of the library), and writes the bytes.
+// 4. It gives each file the attributes of its `attributes_of`, and adds 0600 (user read and write) to its mode.
+//
+// Returns the files in the order of `files`. If a file cannot be written, the files of the unit are deleted and
+// taken off the blacklist, and the error is thrown.
+//
+// This function is thread-safe.
+public File[] write_unit(UnitFile[] files, MediaMetadata? metadata, DateTime? time, ClaimFunc? named = null)
+    throws Error {
+    File dir = make_folder_for(metadata, time);
+    string stem, master_ext;
+    disassemble_filename(convert_basename(files[0].basename), out stem, out master_ext);
+    string?[] extensions = { master_ext };
+    for (int i = 1; i < files.length; i++) {
+        string name, ext;
+        disassemble_filename(convert_basename(files[i].basename), out name, out ext);
+        extensions += ext;
     }
     
-    return dest;
-}
-
-// Writes the bytes of a download (BatchImportJob.download()) into the library: under `basename` in the folder that
-// `metadata` and `time` pick, as generate_unique_file() takes them (`named` is told of the name, then it is claimed,
-// then the bytes are written), with the attributes of `attributes_of` if there is one (a camera's file has none of
-// its own). The file is blacklisted from the LibraryMonitor and stays so, for the caller to take off. On a failure
-// the file is deleted and taken off the blacklist.
-//
-// This function is thread-safe.
-public File write_download(string basename, MediaMetadata? metadata, DateTime? time, Bytes contents,
-    File? attributes_of, ClaimFunc? named = null) throws Error {
-    bool collision;
-    File? dest = generate_unique_file(basename, metadata, time, out collision, named);
-    if (dest == null)
-        throw new FileError.FAILED("Unable to generate a unique name for %s".printf(basename));
+    File[]? dests = global::generate_unique_unit(dir, stem, extensions, named);
+    if (dests == null)
+        throw new FileError.FAILED("Unable to generate a unique name for %s".printf(files[0].basename));
     
-    write_download_into(dest, contents, attributes_of);
+    foreach (File dest in dests)
+        LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_unit");
     
-    return dest;
-}
-
-// The same for the JPEG that a camera made with a RAW file: next to `master`, under its own name, as
-// RawDeveloper.create_backing_row_for_development() names it.
-//
-// This function is thread-safe.
-public File write_download_next_to(File master, string basename, Bytes contents, File? attributes_of,
-    ClaimFunc? named = null) throws Error {
-    File dest = File.new_for_path(RawDeveloper.CAMERA.create_backing_row_for_development(master.get_path(),
-        basename, named).filepath);
-    write_download_into(dest, contents, attributes_of);
-    
-    return dest;
-}
-
-private void write_download_into(File dest, Bytes contents, File? attributes_of) throws Error {
-    LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_download");
     try {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
-#endif
-        FileUtils.set_data(dest.get_path(), contents.get_data());
-        if (attributes_of != null) {
-            try {
-                FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
-                    FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-                dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-            } catch (Error err) {
-                if (!(err is IOError.NOT_SUPPORTED))
-                    warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
-                        dest.get_path(), err.message);
-            }
-        }
+        for (int i = 0; i < files.length; i++)
+            write_file(dests[i], files[i]);
     } catch (Error err) {
-        try {
-            dest.delete(null);
-        } catch (Error delete_err) {
-            // nothing more to do about it
+        message("There was a problem writing %s: %s", dests[0].get_path(), err.message);
+        foreach (File dest in dests) {
+            try {
+                dest.delete(null);
+            } catch (Error delete_err) {
+                // nothing more to do about it
+            }
+            LibraryMonitor.unblacklist_file(dest);
         }
-        LibraryMonitor.unblacklist_file(dest);
         
         throw err;
     }
+    
+    return dests;
 }
 
-// Writes a file whose bytes are in memory to the library, where duplicate() would have copied it from `src`: the
-// same choice of the folder (by the creation time in the metadata, else by the modification time of `src`) and
-// of the name, and the same attributes of `src` given to the copy (the ones File.copy() carries with
-// ALL_METADATA, which `src` is asked for here, without reading it). `contents` are the bytes of `src`, and the
-// metadata is what the caller has read from them already; null if there is none. With `blacklist` the copy is
-// blacklisted from the LibraryMonitor, and stays so when it is written: the import takes it off when the photo is
-// in the collections of the library.
-//
-// This function is thread-safe.
-public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool blacklist,
-    ClaimFunc? named = null) throws Error {
-    DateTime? timestamp = null;
-    try {
-        timestamp = query_file_modified(src);
-    } catch (Error err) {
-        critical("Unable to access file modification for %s: %s", src.get_path(), err.message);
-    }
+private void write_file(File dest, UnitFile file) throws Error {
+#if BENCHMARK
+    var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
+#endif
+    FileUtils.set_data(dest.get_path(), file.contents.get_data());
     
-    bool collision;
-    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision, named);
-    if (dest == null)
-        throw new FileError.FAILED("Unable to generate unique pathname for destination");
-    
-    if (blacklist)
-        LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_bytes");
-    
-    try {
-        FileUtils.set_data(dest.get_path(), contents.get_data());
-        
+    if (file.attributes_of != null) {
         try {
-            FileInfo info = src.query_info(dest.build_attribute_list_for_copy(FileCopyFlags.ALL_METADATA,
-                null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+            FileInfo info = file.attributes_of.query_info(dest.build_attribute_list_for_copy(
+                FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
             dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
         } catch (Error err) {
             // File.copy() does not fail for the attributes either. An attribute that the file system cannot
             // set (the list has a few like that) is reported after all the others have been set.
             if (!(err is IOError.NOT_SUPPORTED))
-                warning("Could not give the attributes of %s to %s: %s", src.get_path(), dest.get_path(),
-                    err.message);
+                warning("Could not give the attributes of %s to %s: %s", file.attributes_of.get_path(),
+                    dest.get_path(), err.message);
         }
-    } catch (Error err) {
-        message("There was a problem writing %s: %s", dest.get_path(), err.message);
-        try {
-            dest.delete(null);
-        } catch (Error delete_err) {
-            // nothing more to do about it
-        }
-        if (blacklist)
-            LibraryMonitor.unblacklist_file(dest);
-        
-        throw err;
     }
     
-    // the copy stays blacklisted, for the caller (the import) to take off when the photo is in the collections
-    
-    // Make file writable by getting current Unix mode and or it with 600 (user read/write)
+    make_writable(dest);
+}
+
+// Adds 0600 (user read and write) to the mode of a file
+private void make_writable(File dest) {
     try {
         FileInfo info = dest.query_info(FileAttribute.UNIX_MODE, FileQueryInfoFlags.NONE);
         uint32 mode = info.get_attribute_uint32(FileAttribute.UNIX_MODE) | 0600;
@@ -266,8 +235,6 @@ public File write_bytes(File src, MediaMetadata? metadata, Bytes contents, bool 
     } catch (Error err) {
         warning("Could not make file writable: %s", err.message);
     }
-    
-    return dest;
 }
 
 public void fallback_copy(File? src, File? dst, FileProgressCallback? callback) throws Error {

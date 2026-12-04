@@ -306,58 +306,68 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         return written;
     }
     
-    // The file in the library: the copy is made from the bytes that were read, not by reading the file again, and
-    // so is a download, named from what its job gives (BatchImportJob.get_download_metadata() and
-    // get_download_time()). What is written goes into the record before the file is made under its name, and the
-    // writer leaves it blacklisted. A file that is not copied is imported where it is.
-    private File write_file(ImportRequest request, FileFacts facts, MediaMetadata? metadata, ImportWritten written)
+    // The files of the request in the library, its unit (the file, and the camera JPEG of a pair), written by
+    // LibraryFiles.write_unit() from the bytes that were read, not by reading the files again. A copy and a
+    // download differ only in what names the unit and gives it its attributes: the source file, or what the job
+    // of a download gives (BatchImportJob.get_download_metadata(), get_download_time() and
+    // get_download_attributes()). The files go into the record before they are made under their names, and the
+    // writer leaves them blacklisted. A file that is not copied is imported where it is, with its JPEG.
+    private void write_files(ImportRequest request, FileFacts facts, MediaMetadata? metadata, ImportWritten written)
         throws Error {
-        File final_file = request.file;
-        if (request.job.downloads()) {
-            final_file = LibraryFiles.write_download(request.job.get_basename(),
-                request.job.get_download_metadata(), request.job.get_download_time(), facts.contents,
-                request.job.get_download_attributes(), written.made.add);
-            written.made.hold(final_file);
-            // the reports name a download by its copy (BatchImport.reported_file())
-            index.rename(facts.hashes.xxh3, facts.sequence, final_file);
-        } else if (request.copies_file()) {
-            final_file = LibraryFiles.write_bytes(request.file, metadata, facts.contents, true, written.made.add);
-            written.made.hold(final_file);
+        written.final_file = request.file;
+        written.final_associated_file = request.associated;
+        bool downloads = request.job.downloads();
+        if (!downloads && !request.copies_file())
+            return;
+        
+        LibraryFiles.UnitFile[] unit = { downloads
+            ? new LibraryFiles.UnitFile(request.job.get_basename(), facts.contents, request.job.get_download_attributes())
+            : new LibraryFiles.UnitFile(request.file.get_basename(), facts.contents, request.file) };
+        if (request.associated != null) {
+            if (facts.associated == null)
+                throw new FileError.FAILED("The JPEG %s has no bytes".printf(request.associated.get_path()));
+            unit += downloads
+                ? new LibraryFiles.UnitFile(request.associated_job.get_basename(), facts.associated.contents,
+                    request.associated_job.get_download_attributes())
+                : new LibraryFiles.UnitFile(request.associated.get_basename(), facts.associated.contents, request.associated);
         }
         
-        written.final_file = final_file;
+        File[] files;
+        if (downloads) {
+            files = LibraryFiles.write_unit(unit, request.job.get_download_metadata(),
+                request.job.get_download_time(), written.made.add);
+        } else {
+            DateTime? time = null;
+            try {
+                time = query_file_modified(request.file);
+            } catch (Error err) {
+                critical("Unable to access file modification for %s: %s", request.file.get_path(), err.message);
+            }
+            files = LibraryFiles.write_unit(unit, metadata, time, written.made.add);
+        }
+        foreach (File file in files)
+            written.made.hold(file);
         
-        return final_file;
+        written.final_file = files[0];
+        if (files.length > 1)
+            written.final_associated_file = files[1];
+        // the reports name a download by its copy (BatchImport.reported_file())
+        if (downloads)
+            index.rename(facts.hashes.xxh3, facts.sequence, written.final_file);
     }
     
     private void write_photo(ImportRequest request, FileFacts facts, PhotoAnalysis photo, ImportWritten written)
         throws Error {
-        File final_file = write_file(request, facts, photo.metadata, written);
+        write_files(request, facts, photo.metadata, written);
+        File final_file = written.final_file;
         // the row has the modification time of the file in the library, whatever the copy gave it
         written.final_timestamp = query_file_modified(final_file);
         
-        // the camera JPEG of a pair, the same way
-        if (request.associated != null) {
-            File camera_file = request.associated;
-            if (request.job.downloads()) {
-                if (facts.associated == null)
-                    throw new FileError.FAILED("The download of %s has no bytes".printf(request.associated.get_path()));
-                camera_file = LibraryFiles.write_download_next_to(final_file, request.associated_job.get_basename(),
-                    facts.associated.contents, request.associated_job.get_download_attributes(), written.made.add);
-                written.made.hold(camera_file);
-            } else if (request.copies_file()) {
-                camera_file = (photo.camera_contents != null)
-                    ? LibraryFiles.write_bytes(request.associated, photo.camera_metadata, photo.camera_contents, true,
-                        written.made.add)
-                    : LibraryFiles.duplicate(request.associated, null, true, true, written.made.add);
-                written.made.hold(camera_file);
-            }
-            
-            written.final_associated_file = camera_file;
-            // its row from what its bytes told, or else read from the copy
-            written.camera_development = RawDevelopment.camera(photo.camera_backing, camera_file,
-                (photo.camera_backing != null) ? query_file_modified(camera_file) : null);
-        }
+        // the camera JPEG of a pair is its CAMERA development: its row from what its bytes told, or else read from
+        // the copy
+        if (written.final_associated_file != null)
+            written.camera_development = RawDevelopment.camera(photo.camera_backing, written.final_associated_file,
+                (photo.camera_backing != null) ? query_file_modified(written.final_associated_file) : null);
         
         // a RAW file is developed here, with the metadata and the bytes that are at hand, and not by the main
         // thread: the default developer, and what the file has, decide what is made
@@ -417,7 +427,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
         // it (without metadata, by the modification time of the file); GStreamer then reads what it needs of the
         // copy (the preview frame, the duration)
-        File final_file = write_file(request, facts, video.metadata, written);
+        write_files(request, facts, video.metadata, written);
+        File final_file = written.final_file;
         
         written.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
             request.job.get_exposure_time_override());

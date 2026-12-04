@@ -364,23 +364,14 @@ public enum RawDeveloper {
     // Creates a backing JPEG.
     // raw_filepath is the full path of the imported RAW file.
     // `named` is told of the name before the file is made (ClaimFunc).
-    public BackingPhotoRow create_backing_row_for_development(string raw_filepath,
-        string? camera_development_filename = null, ClaimFunc? named = null) throws Error {
+    public BackingPhotoRow create_backing_row_for_development(string raw_filepath, ClaimFunc? named = null)
+        throws Error {
         BackingPhotoRow ns = new BackingPhotoRow();
         File master = File.new_for_path(raw_filepath);
         string name, ext;
         disassemble_filename(master.get_basename(), out name, out ext);
         
-        string basename;
-        
-        // If this image is coming in with an existing development, use its existing
-        // filename instead.
-        if (camera_development_filename == null) {
-            basename = name + "_" + ext +
-                (this != CAMERA ? ("_" + this.to_string().down()) : "") + ".jpg";
-        } else {
-            basename = camera_development_filename;
-        }
+        string basename = name + "_" + ext + (this != CAMERA ? ("_" + this.to_string().down()) : "") + ".jpg";
         
         string newbasename = LibraryFiles.convert_basename(basename);
 
@@ -415,7 +406,7 @@ public enum RawDeveloper {
             case SHOTWELL:
                 try {
                     // Create file and prep.
-                    bps = create_backing_row_for_development(master_reader.get_filepath(), null, named);
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), named);
                     // Don't rotate this pixbuf before writing it out. We don't
                     // need to because we'll display it using the orientation
                     // from the parent raw file, so rotating it here would cause
@@ -475,7 +466,7 @@ public enum RawDeveloper {
                     }
 
                     // Write out file.
-                    bps = create_backing_row_for_development(master_reader.get_filepath(), null, named);
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), named);
 
                     // Peek at data. If we really have a JPEG image, just use it,
                     // otherwise do GdkPixbuf roundtrip

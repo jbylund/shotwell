@@ -61,7 +61,7 @@ public abstract class BatchImportJob {
         return 0;
     }
     
-    // What the name of a download in the library is made from, as LibraryFiles.generate_unique_file() takes it:
+    // What the name of a download in the library is made from, as LibraryFiles.write_unit() takes it:
     // get_basename(), and the metadata and the time that pick its folder
     public virtual MediaMetadata? get_download_metadata() {
         return null;

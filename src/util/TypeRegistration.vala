@@ -49,7 +49,8 @@ public void register_types_used_by_threads() {
         typeof(VideoAnalysis),
         typeof(AVIMetadataLoader),
         typeof(ImportMadeFiles),
-        typeof(ImportIndex)
+        typeof(ImportIndex),
+        typeof(LibraryFiles.UnitFile)
     };
     
     QuickTimeMetadataLoader.register_types();

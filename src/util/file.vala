@@ -91,6 +91,38 @@ public File? generate_unique_file(File dir, string basename, out bool collision,
     return null;
 }
 
+// Claims the names of a unit of files in `dir` together: `stem` with each of `extensions` (null: no extension). A
+// stem is free only if every name of it is free; if one is taken, the names claimed for that stem are given back
+// and the next stem is tried, numbered as generate_unique_file() numbers a name (STEM_1, STEM_2, ...).
+// `before_claim` is told of each name before it is claimed. Returns the files in the order of `extensions`, or null
+// if no stem could be claimed.
+public File[]? generate_unique_unit(File dir, string stem, string?[] extensions, ClaimFunc? before_claim = null)
+    throws Error {
+    for (int ctr = 0; ctr < int.MAX; ctr++) {
+        string unit_stem = (ctr == 0) ? stem : "%s_%d".printf(stem, ctr);
+        File[] claimed = {};
+        bool free = true;
+        foreach (string? ext in extensions) {
+            File file = dir.get_child((ext != null) ? "%s.%s".printf(unit_stem, ext) : unit_stem);
+            if (!claim_telling(file, before_claim)) {
+                free = false;
+                
+                break;
+            }
+            claimed += file;
+        }
+        if (free)
+            return claimed;
+        
+        foreach (File file in claimed)
+            file.delete(null);
+    }
+    
+    warning("generate_unique_unit %s for %s: unable to claim the files", dir.get_path(), stem);
+    
+    return null;
+}
+
 public void disassemble_filename(string basename, out string name, out string ext) {
     long offset = find_last_offset(basename, '.');
     if (offset <= 0) {
