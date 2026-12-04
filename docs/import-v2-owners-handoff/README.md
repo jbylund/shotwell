@@ -1,4 +1,4 @@
-# Handoff: the owners round, paused 2026-12-03 17:45
+# Handoff: the owners round (paused 2026-12-03 17:45, resumed; updated after item 6's commit)
 
 The goal is `docs/import-v2-owners-goal.md` (prompt: `docs/import-v2-owners-goal-prompt.md`). This file says where the work stopped and what to do next. `notes.md` here has the numbers, per item, for the report. The scripts here are copies of the ones that made them. They have the scratchpad of the session that wrote them hard-coded in them (`S=/private/tmp/claude-502/.../scratchpad`), so change `S` before you run them. `locked.py LOG CMD...` runs a command under the shared bench lock `/tmp/shotwell-bench.lock`.
 
@@ -18,6 +18,12 @@ The goal is `docs/import-v2-owners-goal.md` (prompt: `docs/import-v2-owners-goal
 | (this commit) | docs: this handoff | |
 
 Push only after item 5's commit is final (the goal allows a normal push to `origin`; no force-push, no PR, issue or comment).
+
+## Where it is now (latest)
+
+- Item 5's open checks: the one-thread SHOTWELL cases are SAME, and P8 shows no difference (notes.md). Left: the invariants, `crash4.sh` and the camera check, queued in `i56-checks.sh` (scratchpad `own/`).
+- Item 6: the owner kept the names (2026-12-03); committed as `a4101ca3` (built as `own-i6`). Left: the full matrix with modes, `collide-pairs`, the invariants, `crash4.sh` and the camera check, in the same queued job.
+- After those: amend `1bc33b7d`'s message with the numbers (temporary branch + cherry-pick of everything above it), push, write the report.
 
 ## Item 5 (committed, checks mostly done)
 
