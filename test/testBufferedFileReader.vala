@@ -31,10 +31,8 @@ void check_read(string name, size_t size) throws Error {
     string path = write_file(name, content);
     ByteBudget budget = new ByteBudget(1 << 30);
 
-    FileFacts facts = BufferedFileReader.read(7, path, false, budget);
+    FileFacts facts = BufferedFileReader.read(path, false, budget);
 
-    assert(facts.sequence == 7);
-    assert(facts.path == path);
     assert(facts.size == (int64) size);
     assert(facts.contents.get_size() == size);
     assert(Memory.cmp(facts.contents.get_data(), content, size) == 0 || size == 0);
@@ -60,8 +58,8 @@ void reads_files_of_every_size_around_a_block() throws Error {
 
 void the_md5_is_made_when_asked() throws Error {
     string path = write_file("md5", make_content(100000));
-    FileFacts without = BufferedFileReader.read(0, path, false);
-    FileFacts with = BufferedFileReader.read(0, path, true);
+    FileFacts without = BufferedFileReader.read(path, false);
+    FileFacts with = BufferedFileReader.read(path, true);
 
     assert(without.hashes.md5 == null);
     assert(with.hashes.md5 != null);
@@ -72,14 +70,14 @@ void a_file_that_cannot_be_read_holds_nothing() throws Error {
     ByteBudget budget = new ByteBudget(1 << 30);
 
     try {
-        BufferedFileReader.read(0, Path.build_filename(temp_dir, "does-not-exist"), false, budget);
+        BufferedFileReader.read(Path.build_filename(temp_dir, "does-not-exist"), false, budget);
         assert_not_reached();
     } catch (Error err) {
         assert(err is IOError);
     }
 
     try {
-        BufferedFileReader.read(0, temp_dir, false, budget);
+        BufferedFileReader.read(temp_dir, false, budget);
         assert_not_reached();
     } catch (Error err) {
         assert(err is IOError.NOT_REGULAR_FILE);
@@ -95,7 +93,7 @@ void a_cancelled_read_holds_nothing() throws Error {
     cancellable.cancel();
 
     try {
-        BufferedFileReader.read(0, path, false, budget, cancellable);
+        BufferedFileReader.read(path, false, budget, cancellable);
         assert_not_reached();
     } catch (Error err) {
         assert(err is IOError.CANCELLED);
@@ -108,13 +106,13 @@ void a_cancelled_read_holds_nothing() throws Error {
 void waits_for_room_in_the_budget() throws Error {
     string path = write_file("waits", make_content(1000));
     ByteBudget budget = new ByteBudget(1500);
-    FileFacts first = BufferedFileReader.read(0, path, false, budget);
+    FileFacts first = BufferedFileReader.read(path, false, budget);
     assert(budget.get_held() == 1000);
 
     bool second_done = false;
     Thread<bool> reader = new Thread<bool>("second", () => {
         try {
-            FileFacts second = BufferedFileReader.read(1, path, false, budget);
+            FileFacts second = BufferedFileReader.read(path, false, budget);
             AtomicInt.set(ref second_done_flag, 1);
             second.release();
         } catch (Error err) {

@@ -16,7 +16,7 @@ public class BufferedFileReader {
     //
     // `extra_bytes` are held in the budget with the file, for a file that may be read with it
     // (read_associated()), so that a reader never holds one file and waits for room for the other.
-    public static FileFacts read(int64 sequence, string path, bool with_md5, ByteBudget? budget = null,
+    public static FileFacts read(string path, bool with_md5, ByteBudget? budget = null,
         Cancellable? cancellable = null, int64 extra_bytes = 0) throws Error {
         Posix.Stat info;
         if (Posix.stat(path, out info) != 0)
@@ -55,18 +55,17 @@ public class BufferedFileReader {
             throw err;
         }
         
-        return new FileFacts(sequence, path, size, (int64) info.st_mtime, builder.get_hashes(),
-            new Bytes.take((owned) data), hold);
+        return new FileFacts(size, (int64) info.st_mtime, builder.get_hashes(), new Bytes.take((owned) data), hold);
     }
     
     // The facts of a file whose bytes are in memory already (a download), hashed as read() hashes them; `hold` is
     // what they hold in the budget. An associated file with its bytes goes into `associated`.
-    public static FileFacts from_memory(int64 sequence, string path, Bytes contents, bool with_md5,
-        BudgetHold? hold, string? associated_path = null, Bytes? associated_contents = null) {
-        FileFacts facts = new FileFacts(sequence, path, contents.length, 0, hash(contents, with_md5), contents, hold);
+    public static FileFacts from_memory(Bytes contents, bool with_md5, BudgetHold? hold,
+        string? associated_path = null, Bytes? associated_contents = null) {
+        FileFacts facts = new FileFacts(contents.length, 0, hash(contents, with_md5), contents, hold);
         if (associated_path != null && associated_contents != null)
-            facts.associated = new FileFacts(sequence, associated_path, associated_contents.length, 0,
-                hash(associated_contents, false), associated_contents);
+            facts.associated = new FileFacts(associated_contents.length, 0, hash(associated_contents, false),
+                associated_contents);
         
         return facts;
     }
@@ -105,13 +104,12 @@ public class BufferedFileReader {
             if (read != size)
                 throw new IOError.FAILED("%s: %s bytes were read of %s", path, read.to_string(), size.to_string());
             
-            facts.associated = new FileFacts(facts.sequence, path, size, 0, builder.get_hashes(),
-                new Bytes.take((owned) data));
+            facts.associated = new FileFacts(size, 0, builder.get_hashes(), new Bytes.take((owned) data));
         } catch (Error err) {
             if (err is IOError.CANCELLED)
                 throw err;
             
-            debug("Not reading %s with %s: %s", path, facts.path, err.message);
+            debug("Not reading %s with the file it goes with: %s", path, err.message);
         }
     }
 }

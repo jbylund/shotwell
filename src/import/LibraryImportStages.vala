@@ -79,7 +79,7 @@ public class ImportRequest : Object {
     // pipeline: called by the pipeline on the thread that orders the files, for one file at a time, in the order
     // of the files (a camera cannot give two at once). The readers take the bytes from the item, and the stages
     // write them. Returns the path of the file, and gives the item the path of the associated file.
-    public string prepare(ImportItem<ImportRequest> item, Cancellable cancellable) throws Error {
+    public string prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable) throws Error {
         uint64 size = job.get_download_size() + ((associated_job != null) ? associated_job.get_download_size() : 0);
         if (size > 0 && !item.reserve((int64) size, cancellable))
             throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
@@ -234,13 +234,15 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     // The JPEG of a pair whose RAW file the library has is not read: the RAW file is a duplicate, and nothing is
     // made of either
-    public override bool wants_associated(ImportRequest request, FileFacts facts) {
-        return !index.in_library(facts.hashes.xxh3);
+    public override bool wants_associated(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item) {
+        return !index.in_library(item.facts.hashes.xxh3);
     }
     
     // The analyzer of the file's kind: a photo's from its bytes (PhotoAnalyzer, which takes the format that the
     // bytes have), a video's (VideoAnalysis), or none for a file refused by its name
-    public override ImportAnalysis analyze(ImportRequest request, FileFacts facts) throws Error {
+    public override ImportAnalysis analyze(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item) throws Error {
+        ImportRequest request = item.source;
+        FileFacts facts = item.facts;
         File file = request.file;
         
         switch (request.kind) {
@@ -258,14 +260,14 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         
 #if BENCHMARK
         // the test variables count the files, in the order of the files
-        int64 count = facts.sequence + 1;
+        int64 count = item.sequence + 1;
         if (fail_every > 0 && count % fail_every == 0)
             return new ImportAnalysis.refused_by_name(ImportResult.FILE_ERROR);
         if (skip_every > 0 && count % skip_every == 0)
             return new ImportAnalysis.refused_by_name(ImportResult.NOT_A_FILE);
 #endif
         
-        if (index.is_duplicate(facts.hashes.xxh3, facts.sequence, file))
+        if (index.is_duplicate(facts.hashes.xxh3, item.sequence, file))
             return new ImportAnalysis.skipped();
         
         if (request.is_video)
@@ -276,7 +278,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? facts.associated : null;
         
         // the photo of a pair shows its camera JPEG if the developer is the camera's
-        PhotoAnalysis photo = PhotoAnalyzer.analyze(facts, import_id, camera_jpeg,
+        PhotoAnalysis photo = PhotoAnalyzer.analyze(item.path, facts, import_id, camera_jpeg,
             RawDevelopment.choose(default_raw_developer, true, true) == RawDeveloper.CAMERA);
         if (photo.result != ImportResult.SUCCESS)
             return new ImportAnalysis.refused(photo.result, file);
@@ -286,17 +288,16 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     // Writes a photo or a video to import, and returns the record of it; null for any other file. A write that
     // fails undoes what it made, and throws.
-    public override ImportWritten write(ImportRequest request, FileFacts facts, ImportAnalysis analysis)
-        throws Error {
+    public override ImportWritten write(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, ImportAnalysis analysis) throws Error {
         if (!analysis.is_kept())
             return null;
         
         ImportWritten written = new ImportWritten(new ImportMadeFiles(journal.add, LibraryMonitor.unblacklist_file));
         try {
-            if (request.is_video)
-                write_video(request, facts, analysis.video, written);
+            if (item.source.is_video)
+                write_video(item, analysis.video, written);
             else
-                write_photo(request, facts, analysis.photo, written);
+                write_photo(item, analysis.photo, written);
         } catch (Error err) {
             written.made.undo();
             
@@ -312,8 +313,9 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // of a download gives (BatchImportJob.get_download_metadata(), get_download_time() and
     // get_download_attributes()). The files go into the record before they are made under their names, and the
     // writer leaves them blacklisted. A file that is not copied is imported where it is, with its JPEG.
-    private void write_files(ImportRequest request, FileFacts facts, MediaMetadata? metadata, ImportWritten written)
-        throws Error {
+    private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata, ImportWritten written) throws Error {
+        ImportRequest request = item.source;
+        FileFacts facts = item.facts;
         written.final_file = request.file;
         written.final_associated_file = request.associated;
         bool downloads = request.job.downloads();
@@ -353,12 +355,12 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             written.final_associated_file = files[1];
         // the reports name a download by its copy (BatchImport.reported_file())
         if (downloads)
-            index.rename(facts.hashes.xxh3, facts.sequence, written.final_file);
+            index.rename(facts.hashes.xxh3, item.sequence, written.final_file);
     }
     
-    private void write_photo(ImportRequest request, FileFacts facts, PhotoAnalysis photo, ImportWritten written)
-        throws Error {
-        write_files(request, facts, photo.metadata, written);
+    private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo, ImportWritten written) throws Error {
+        FileFacts facts = item.facts;
+        write_files(item, photo.metadata, written);
         File final_file = written.final_file;
         // the row has the modification time of the file in the library, whatever the copy gave it
         written.final_timestamp = query_file_modified(final_file);
@@ -392,7 +394,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
                     final_file.get_path(), development.row, development.developer);
         }
         
-        write_thumbnails(request, photo.row.master.file_format, written);
+        write_thumbnails(item.source, photo.row.master.file_format, written);
     }
     
     // The row of the photo or the video gets its id now, and its thumbnails are written under it, as the thumbnail
@@ -422,12 +424,13 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         }
     }
     
-    private void write_video(ImportRequest request, FileFacts facts, VideoAnalysis video, ImportWritten written)
-        throws Error {
+    private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, VideoAnalysis video, ImportWritten written) throws Error {
+        ImportRequest request = item.source;
+        FileFacts facts = item.facts;
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
         // it (without metadata, by the modification time of the file); GStreamer then reads what it needs of the
         // copy (the preview frame, the duration)
-        write_files(request, facts, video.metadata, written);
+        write_files(item, video.metadata, written);
         File final_file = written.final_file;
         
         written.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),

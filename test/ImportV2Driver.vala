@@ -59,22 +59,23 @@ void size_rule(int width, int height, out int[] widths, out int[] heights) {
 
 // the source and the record are not used: null
 class DriverStages : ImportStages<Object?, JpegAnalysis, Object?> {
-    public override JpegAnalysis analyze(Object? source, FileFacts facts) throws Error {
-        return JpegAnalyzer.analyze(facts.contents, size_rule);
+    public override JpegAnalysis analyze(ImportItem<Object?, JpegAnalysis, Object?> item) throws Error {
+        return JpegAnalyzer.analyze(item.facts.contents, size_rule);
     }
 
-    public override Object? write(Object? source, FileFacts facts, JpegAnalysis analysis) throws Error {
+    public override Object? write(ImportItem<Object?, JpegAnalysis, Object?> item, JpegAnalysis analysis) throws Error {
+        int64 sequence = item.sequence;
         if (!opt_write)
             return null;
 
         int[] sizes = { 512, 360, 128 };
         for (int k = 0; k < analysis.thumbnails.length; k++) {
-            string path = "%s/thumbs%d/%02x/%08lld.jpg".printf(out_dir, sizes[k], (int) (facts.sequence & 0xff), facts.sequence);
+            string path = "%s/thumbs%d/%02x/%08lld.jpg".printf(out_dir, sizes[k], (int) (sequence & 0xff), sequence);
             FileUtils.set_data(path, analysis.thumbnails[k].jpeg.get_data());
         }
 
         if (opt_copy)
-            FileUtils.set_data("%s/library/%02x/IMG_%08lld.JPG".printf(out_dir, (int) (facts.sequence & 0xff), facts.sequence), facts.contents.get_data());
+            FileUtils.set_data("%s/library/%02x/IMG_%08lld.JPG".printf(out_dir, (int) (sequence & 0xff), sequence), item.facts.contents.get_data());
 
         return null;
     }
@@ -100,13 +101,13 @@ int main(string[] args) {
     }
     out_dir = args[ai + 1];
 
-    var items = new Gee.ArrayList<ImportItem<Object?>>();
+    var items = new Gee.ArrayList<ImportItem<Object?, JpegAnalysis, Object?>>();
     try {
         string list;
         FileUtils.get_contents(args[ai], out list);
         foreach (string line in list.split("\n"))
             if (line.length > 0)
-                items.add(new ImportItem<Object?>(line, null));
+                items.add(new ImportItem<Object?, JpegAnalysis, Object?>(line, null));
     } catch (Error err) {
         stderr.printf("%s\n", err.message);
         return 1;
@@ -142,13 +143,13 @@ int main(string[] args) {
     int64 bytes = 0;
     try {
         for (;;) {
-            ImportOutcome<Object?, JpegAnalysis, Object?>? outcome = pipeline.take_outcome();
+            ImportItem<Object?, JpegAnalysis, Object?>? outcome = pipeline.take_outcome();
             if (outcome == null)
                 break;
 
             if (!outcome.is_success()) {
                 failed++;
-                stderr.printf("failed: %s: %s\n", outcome.item.path, outcome.error.message);
+                stderr.printf("failed: %s: %s\n", outcome.path, outcome.error.message);
                 continue;
             }
 
@@ -158,7 +159,7 @@ int main(string[] args) {
                 if (in_batch == 0)
                     db.exec("BEGIN");
                 insert.reset();
-                insert.bind_text(1, outcome.item.path);
+                insert.bind_text(1, outcome.path);
                 insert.bind_int(2, outcome.analysis.width);
                 insert.bind_int(3, outcome.analysis.height);
                 insert.bind_int64(4, outcome.facts.size);

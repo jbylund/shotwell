@@ -399,20 +399,20 @@ public class BatchImport : Object {
     
     // The file that the reports of an outcome name: its source, but for a download that was written, its copy in
     // the library (the source is a path on the camera)
-    private static File reported_file(ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        ImportRequest request = outcome.item.source;
+    private static File reported_file(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        ImportRequest request = outcome.source;
         
         return (request.job.downloads() && outcome.written != null) ? outcome.written.final_file : request.file;
     }
     
     // What decide() needs to know about an outcome
     private static ImportCase<ImportRequest> case_of(
-        ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        ImportRequest request = outcome.item.source;
+        ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        ImportRequest request = outcome.source;
         ImportCase<ImportRequest> file = new ImportCase<ImportRequest>();
         file.file = reported_file(outcome);
         file.source = request;
-        file.sequence = outcome.item.sequence;
+        file.sequence = outcome.sequence;
         file.path = file.file.get_path();
         file.is_video = request.is_video;
         file.hashes = (outcome.facts != null) ? outcome.facts.hashes : null;
@@ -438,8 +438,8 @@ public class BatchImport : Object {
     // Does what ImportDecision.decide() said about the file of an outcome. Every file that is not imported is
     // reported here, after what the import made for it is undone; one that is imported goes on to its thumbnails.
     private void apply(ImportDecision decision, ImportCase<ImportRequest> case_,
-        ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        ImportRequest request = outcome.item.source;
+        ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        ImportRequest request = outcome.source;
         ImportWritten? written = outcome.written;
         BatchImportJob job = request.job;
         File file = case_.file;
@@ -477,8 +477,8 @@ public class BatchImport : Object {
     
     // The report of a file that is not imported, as decide() says it is named
     private static BatchImportResult failure_of(ImportDecision decision, ImportCase<ImportRequest> case_,
-        ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        BatchImportJob job = outcome.item.source.job;
+        ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        BatchImportJob job = outcome.source.job;
         File file = case_.file;
         string path = case_.path;
         
@@ -685,15 +685,15 @@ public class BatchImport : Object {
     private void start_import(Gee.List<ImportRequest> requests) {
         // a file that is there is given as it is; a download is made when its turn comes, in the order of the
         // files, on the thread that hands them out (a camera gives one at a time)
-        var items = new Gee.ArrayList<ImportItem<ImportRequest>>();
+        var items = new Gee.ArrayList<ImportItem<ImportRequest, ImportAnalysis, ImportWritten>>();
         foreach (ImportRequest request in requests) {
             if (request.needs_prepare()) {
-                items.add(new ImportItem<ImportRequest>.lazy(request.prepare, request));
+                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>.lazy(request.prepare, request));
 #if BENCHMARK
                 ordered_prepare_count++;
 #endif
             } else {
-                ImportItem<ImportRequest> item = new ImportItem<ImportRequest>(request.file.get_path(), request);
+                ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item = new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request.file.get_path(), request);
                 item.associated_path = (request.associated != null) ? request.associated.get_path() : null;
                 items.add(item);
             }
@@ -742,7 +742,7 @@ public class BatchImport : Object {
         }
     }
     
-    private void process_outcome(ImportOutcome<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+    private void process_outcome(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
 #endif

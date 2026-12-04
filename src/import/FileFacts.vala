@@ -11,10 +11,9 @@
 // metadata, the decode and the copy into the library are all made from the one read of the file. They
 // are counted in a ByteBudget through `hold`, which is why a file must be dropped with release(), or
 // by freeing the object: the budget is given back exactly once either way.
+//
+// The path and the place of the file in the order of the import are the item's (ImportItem), which holds the facts.
 public class FileFacts {
-    // the position of the file in the enumeration of the import; the results are put back in this order
-    public int64 sequence;
-    public string path;
     public int64 size;
     // the modification time in seconds since the epoch, as stat() has it
     public int64 mtime;
@@ -25,10 +24,7 @@ public class FileFacts {
     // the file that goes with it, read with it (the JPEG of a RAW+JPEG pair); its bytes are in `hold` too
     public FileFacts? associated = null;
     
-    public FileFacts(int64 sequence, string path, int64 size, int64 mtime, ContentHashes hashes,
-        Bytes contents, BudgetHold? hold = null) {
-        this.sequence = sequence;
-        this.path = path;
+    public FileFacts(int64 size, int64 mtime, ContentHashes hashes, Bytes contents, BudgetHold? hold = null) {
         this.size = size;
         this.mtime = mtime;
         this.hashes = hashes;

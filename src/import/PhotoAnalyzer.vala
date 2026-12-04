@@ -166,7 +166,7 @@ public class PhotoAnalyzer {
     // When the JPEG is what the photo shows (its developer is the camera's) the thumbnails are made from it; if they
     // cannot be made that way they are the RAW file's. A JPEG whose size the bytes do not tell has no row here: the
     // writer reads it from the copy (RawDevelopment.camera()).
-    private static void add_camera_jpeg(PhotoAnalysis analysis, FileFacts jpeg, bool shows_it) {
+    private static void add_camera_jpeg(PhotoAnalysis analysis, string path, FileFacts jpeg, bool shows_it) {
         int width = 0, height = 0;
         if (!JpegScaled.dimensions(jpeg.contents.get_data(), out width, out height))
             return;
@@ -192,7 +192,7 @@ public class PhotoAnalyzer {
             analysis.thumbnails.encoded = JpegAnalyzer.analyze(jpeg.contents, thumbnail_sizes_of_image,
                 (int) orientation).thumbnails;
         } catch (Error err) {
-            debug("Not making the thumbnails of the camera JPEG %s from its bytes: %s", jpeg.path, err.message);
+            debug("Not making the thumbnails of the camera JPEG of %s from its bytes: %s", path, err.message);
             
             return;
         }
@@ -202,21 +202,21 @@ public class PhotoAnalyzer {
     }
     
     // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the import always gave for it.
-    // `camera_jpeg` is the JPEG that the camera made with a RAW file (a RAW+JPEG pair), read by the caller;
+    // `path` is the file's, for the messages and the readers that need one. `camera_jpeg` is the JPEG that the camera made with a RAW file (a RAW+JPEG pair), read by the caller;
     // `shows_camera_jpeg` is whether the photo shows it (the developer is not Shotwell's).
     //
     // NOTE: This method is thread-safe.
-    public static PhotoAnalysis analyze(FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null,
+    public static PhotoAnalysis analyze(string path, FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null,
         bool shows_camera_jpeg = true) {
         PhotoAnalysis analysis = new PhotoAnalysis();
         
-        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(File.new_for_path(facts.path),
+        PhotoFileInterrogator interrogator = new PhotoFileInterrogator(File.new_for_path(path),
             PhotoFileSniffer.Options.NO_MD5, facts.contents);
         interrogator.keep_decoded = true;
         try {
             interrogator.interrogate();
         } catch (Error err) {
-            warning("Unable to interrogate photo file %s: %s", facts.path, err.message);
+            warning("Unable to interrogate photo file %s: %s", path, err.message);
             analysis.result = ImportResult.DECODE_ERROR;
             
             return analysis;
@@ -237,7 +237,7 @@ public class PhotoAnalyzer {
         
         // verify basic mechanics of photo: RGB 8-bit encoding
         if (detected.colorspace != Gdk.Colorspace.RGB || detected.channels < 3 || detected.bits_per_channel != 8) {
-            message("Not importing %s: Unsupported color format", facts.path);
+            message("Not importing %s: Unsupported color format", path);
             analysis.result = ImportResult.UNSUPPORTED_FORMAT;
             
             return analysis;
@@ -247,22 +247,22 @@ public class PhotoAnalyzer {
         describe(analysis, facts, import_id, detected.metadata, detected.image_dim, format);
         
         if (camera_jpeg != null && format == PhotoFileFormat.RAW)
-            add_camera_jpeg(analysis, camera_jpeg, shows_camera_jpeg);
+            add_camera_jpeg(analysis, path, camera_jpeg, shows_camera_jpeg);
         
         // the thumbnails by the format that the bytes have, which is the row's (a file whose name says another
         // format is imported as what it is)
         if (analysis.thumbnails.encoded == null && analysis.thumbnails.pixbufs == null) {
             switch (format) {
                 case PhotoFileFormat.JFIF:
-                    make_jpeg_thumbnails(analysis, facts, detected);
+                    make_jpeg_thumbnails(analysis, path, facts, detected);
                     break;
                 
                 case PhotoFileFormat.RAW:
-                    make_raw_thumbnails(analysis, facts);
+                    make_raw_thumbnails(analysis, path, facts);
                     break;
                 
                 default:
-                    make_thumbnails(analysis, new DecodedPictureReader(facts.path, format, detected.decoded), format);
+                    make_thumbnails(analysis, new DecodedPictureReader(path, format, detected.decoded), format);
                     break;
             }
         }
@@ -272,14 +272,15 @@ public class PhotoAnalyzer {
     
     // The thumbnails of a JPEG: at the DCT scale of the first one, or, for a picture that is smaller than its
     // thumbnails (they are scaled up) or that libjpeg cannot make RGB of, decoded whole.
-    private static void make_jpeg_thumbnails(PhotoAnalysis analysis, FileFacts facts, DetectedPhotoInformation detected) {
+    private static void make_jpeg_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts,
+        DetectedPhotoInformation detected) {
         try {
             JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) analysis.row.orientation);
             analysis.thumbnails.encoded = jpeg.thumbnails;
             
             return;
         } catch (Error err) {
-            debug("Not making the thumbnails of %s at the DCT scale: %s", facts.path, err.message);
+            debug("Not making the thumbnails of %s at the DCT scale: %s", path, err.message);
         }
         
         Dimensions dim = detected.image_dim;
@@ -309,12 +310,12 @@ public class PhotoAnalyzer {
             }
         }
         
-        make_thumbnails(analysis, new DecodedPictureReader(facts.path, PhotoFileFormat.JFIF, pixbuf), PhotoFileFormat.JFIF);
+        make_thumbnails(analysis, new DecodedPictureReader(path, PhotoFileFormat.JFIF, pixbuf), PhotoFileFormat.JFIF);
     }
     
     // The thumbnails of a RAW file: from the JPEG that the camera embeds, as a JPEG's are; any other preview, or none,
     // by the RAW reader as it always did.
-    private static void make_raw_thumbnails(PhotoAnalysis analysis, FileFacts facts) {
+    private static void make_raw_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
             GRaw.Processor processor = new GRaw.Processor();
             processor.output_params->user_flip = GRaw.Flip.NONE;
@@ -337,10 +338,10 @@ public class PhotoAnalyzer {
                 }
             }
         } catch (Error err) {
-            debug("No thumbnail of %s from its embedded JPEG: %s", facts.path, err.message);
+            debug("No thumbnail of %s from its embedded JPEG: %s", path, err.message);
         }
         
-        RawReader reader = new RawReader(facts.path);
+        RawReader reader = new RawReader(path);
         reader.use_contents(facts.contents);
         reader.set_role(PhotoFileReader.Role.THUMBNAIL);
         make_thumbnails(analysis, reader, PhotoFileFormat.RAW);
