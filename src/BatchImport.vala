@@ -579,7 +579,7 @@ public class BatchImport : Object {
         ImportResult result;
         bool regenerate_thumbnails = false;
         if (request.is_video) {
-            result = Video.import_create(written.video, out source, written.video_id);
+            result = Video.import_create(written.video_row, out source, written.video_id);
         } else {
             // the row is the analysis's, with the file that was written
             PhotoRow row = photo_analysis.row;
@@ -651,7 +651,7 @@ public class BatchImport : Object {
             ((LibraryPhoto) source).notify_altered(new Alteration("image", "developer"));
         }
         
-        Gdk.Pixbuf? preview = request.is_video ? written.video.thumbnails.get(ThumbnailCache.Size.LARGEST)
+        Gdk.Pixbuf? preview = request.is_video ? written.video_thumbnails.get(ThumbnailCache.Size.LARGEST)
             : written.thumbnails.get_preview();
         display_imported_queue.add(new CompletedImportObject(source, request.job, imported, preview, written.made));
     }

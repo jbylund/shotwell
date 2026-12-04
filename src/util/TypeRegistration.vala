@@ -45,7 +45,6 @@ public void register_types_used_by_threads() {
         typeof(GRaw.ProcessedImage),
         typeof(VideoReader),
         typeof(QuickTimeMetadataLoader),
-        typeof(VideoImportParams),
         typeof(VideoAnalysis),
         typeof(AVIMetadataLoader),
         typeof(ImportMadeFiles),

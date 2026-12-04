@@ -305,7 +305,6 @@ executable(
         'Profiles.vala',
         'ProfileBrowser.vala',
         'video-support/VideoReader.vala',
-        'video-support/VideoImportParams.vala',
         'video-support/Video.vala',
         'video-support/VideoSourceCollection.vala',
         'video-support/VideoMetadata.vala'

@@ -189,7 +189,7 @@ public class VideoAnalysis {
 
 // What the workers wrote for a photo or a video (LibraryImportStages.write()): its file in the library and its
 // modification time, the copy of the camera JPEG of a pair and the development that it is, the development of a RAW
-// file, the thumbnails and the id they are written under, the video made ready, and the record of it all, which is
+// file, the thumbnails and the id they are written under, the row of a video, and the record of it all, which is
 // undone if the file is not imported. A file that was written and then could not be imported (a video that cannot be made
 // ready, thumbnails that cannot be written) is `refused`, and its report names `file`.
 public class ImportWritten {
@@ -208,7 +208,9 @@ public class ImportWritten {
     public RawDevelopment? raw_development = null;
     // the thumbnails that were written for a photo
     public PhotoThumbnails? thumbnails = null;
-    public VideoImportParams? video = null;
+    // the row of a video and the thumbnails of its preview frame (VideoReader.prepare_for_import())
+    public VideoRow? video_row = null;
+    public Thumbnails? video_thumbnails = null;
     // the id the row of the photo or the video is to have: the thumbnails are written under it
     public PhotoID photo_id = PhotoID();
     public VideoID video_id = VideoID();
@@ -333,7 +335,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // of a download gives (BatchImportJob.get_download_metadata(), get_download_time() and
     // get_download_attributes()). The files go into the record before they are made under their names, and the
     // writer leaves them blacklisted. A file that is not copied is imported where it is, with its JPEG.
-    private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata, ImportWritten written) throws Error {
+    private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata, ImportWritten written)
+        throws Error {
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         File[] members = new File[request.member_count];
@@ -379,7 +382,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             index.rename(facts.hashes.xxh3, item.sequence, written.file);
     }
     
-    private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo, ImportWritten written) throws Error {
+    private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo, ImportWritten written)
+        throws Error {
         FileFacts facts = item.facts_of(0);
         write_files(item, photo.metadata, written);
         File final_file = written.file;
@@ -425,10 +429,10 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // not imported, with the result of the error.
     private void write_thumbnails(ImportRequest request, PhotoFileFormat format, ImportWritten written) {
         try {
-            if (written.video != null) {
+            if (written.video_row != null) {
                 written.video_id = VideoTable.get_instance().reserve_id();
                 ThumbnailCache.write_pixbufs_for(Video.thumbnail_name_for(written.video_id),
-                    written.video.thumbnails, PhotoFileFormat.get_system_default_format(), written.made.add);
+                    written.video_thumbnails, PhotoFileFormat.get_system_default_format(), written.made.add);
             } else {
                 written.photo_id = PhotoTable.get_instance().reserve_id();
                 string name = Photo.thumbnail_name_for(written.photo_id);
@@ -446,7 +450,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         }
     }
     
-    private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, VideoAnalysis video, ImportWritten written) throws Error {
+    private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, VideoAnalysis video, ImportWritten written)
+        throws Error {
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
@@ -455,13 +460,9 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         write_files(item, video.metadata, written);
         File final_file = written.file;
         
-        written.video = new VideoImportParams(final_file, import_id, facts.hashes.xxh3, new Thumbnails(),
-            request.job.get_exposure_time_override());
-        written.video.metadata_read = video.read;
-        written.video.metadata = video.metadata;
-        written.video.metadata_error = video.error;
         // a video that cannot be made ready is refused, and what was written for it is undone with the others
-        ImportResult ready = VideoReader.prepare_for_import(written.video);
+        ImportResult ready = VideoReader.prepare_for_import(final_file, import_id, facts.hashes.xxh3, video,
+            request.job.get_exposure_time_override(), out written.video_row, out written.video_thumbnails);
         if (ready != ImportResult.SUCCESS) {
             written.refused = ready;
             

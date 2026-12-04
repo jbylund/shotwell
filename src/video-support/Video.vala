@@ -214,20 +214,20 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
     }
 
     // `reserved`: the id the row is to have (VideoTable.reserve_id()), or none for the next one
-    public static ImportResult import_create(VideoImportParams params, out Video video,
+    public static ImportResult import_create(VideoRow row, out Video video,
         VideoID reserved = VideoID()) {
         video = null;
 
         // add to the database
         try {
-            if (VideoTable.get_instance().add(params.row, reserved).is_invalid())
+            if (VideoTable.get_instance().add(row, reserved).is_invalid())
                 return ImportResult.DATABASE_ERROR;
         } catch (DatabaseError err) {
             return ImportResult.DATABASE_ERROR;
         }
 
         // create local object but don't add to global until thumbnails generated
-        video = new Video(params.row);
+        video = new Video(row);
 
         return ImportResult.SUCCESS;
     }
