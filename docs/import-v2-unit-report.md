@@ -45,7 +45,7 @@ The checks of steps 2 and 3 were run again after the fix of step 2 was put into 
 | 3.3 `60e5d59a` | 22 SAME | SAME, SAME | 3 SAME | 17 HOLD | 5 exit 0 |
 | end `7a6ee9fb` | 22 SAME, and `videos` ×2 SAME | DIFFERENT (order), SAME | 3 SAME | 17 HOLD | 5 exit 0 |
 
-"(order)" is the order in which two colliding units take their names. See "`collide-pairs`" below. With the harness fix, the end gives 22 default cases SAME and `collide-pairs` 4 of 4 SAME.
+"(order)" is the order in which two colliding units take their names. See "`collide-pairs`" below. With the harness fix (measured): 3.1 and 3.2 give `collide-pairs` 4 of 4 SAME each (2 plain, 2 lazy; 2 of 3.2's plain runs had a swap), and the end gives 22 default cases SAME and `collide-pairs` 4 of 4 SAME. So every commit passes the matrix.
 
 ### 1. `ImportCase.source_identifier` is gone (`dfdc1910`)
 
@@ -139,7 +139,9 @@ In the checks above, `collide-pairs` was DIFFERENT 4 times in 12. Each time, the
 - `unit-end` against `unit-base`: the 22 default cases SAME again, and `collide-pairs` 4 of 4 SAME (2 plain, 2 lazy).
 - `unit-end` against `own-base`: the same 3 DIFFERENT cases as before, with the same counts (`rawjpeg600` 3,815, `ambiguous` 30 and 16), and the rest SAME.
 
-The commits before the end were not checked again with the fix. Their `collide-pairs` differences were read and are the same swap (3.1 lazy: the ORF pair against the single JPEG; 3.2: the CR2 pair, both variants).
+- `unit-3a` (3.1) and `unit-3b` (3.2) against `unit-base`: `collide-pairs` 4 of 4 SAME each, 2 plain and 2 lazy. At 3.2, 2 of the plain runs had a swap of the CR2 pair, and were SAME.
+
+Before the fix, the differences at 3.1 and 3.2 were the same swap (read: 3.1 lazy, the ORF pair against the single JPEG; 3.2, the CR2 pair, both variants).
 
 ## Speed
 
@@ -229,7 +231,6 @@ The design guessed 150 to 250 fewer lines, most of them from the plumbing of the
 
 ## Not done, or not checked
 
-- `collide-pairs` at 3.1 and 3.2 was not run again with the harness fix; its differences there were read, and are the same swap as at the end.
 - The goal's fourth commit of step 3 (the commit step) is not a commit of its own. It is in 3.3, because the commit step had no plumbing of the pair left (read).
 - The checks of `unit-4` were not run on their own. `unit-4` and `unit-end` differ only in comments and wrapping (read, `git diff 0e1be802 7a6ee9fb`), and the end's checks cover step 4.
 - The camera check was not run after 3.1 or 3.3 on their own, only after 2, 3.2 and the end, as the goal asks.
