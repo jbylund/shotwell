@@ -168,14 +168,14 @@ The machine was not idle. The load average was 10 to 19 during the runs of the n
 
 | Run | Build | Main thread ms/file | Files/s | Peak memory | Load (1 min) |
 |---|---|---|---|---|---|
-| after step 2 | `unit-base` | 0.902 | 1260 | 937 MB | 10.3 to 13.2 |
-| after step 2 | `unit-2` | 0.917 (+1.7%, p=1.00, p=0.90) | 1279 (+1.5%, p=0.94) | 937 MB | |
+| after step 2, with the fix | `unit-base` | 0.902 | 1260 | 937 MB | 10.3 to 13.2 |
+| after step 2, with the fix | `unit-2` | 0.917 (+1.7%, p=1.00, p=0.90) | 1279 (+1.5%, p=0.94) | 937 MB | |
 | end | `unit-base` | 0.829 | 1397 | 928 MB | 13.3 to 19.0 |
 | end | `unit-end` | 0.820 (−1.0%, p=1.00, p=0.77) | 1334 (−4.5%, p=0.41, p=0.16) | 924 MB | |
 | step 5 | `unit-base` | 0.734 | 1602 | 917 MB | 5.5 to 8.1 |
 | step 5 | `unit-end2` | 0.735 (+0.2%, p=0.26, p=0.92) | 1612 (+0.6%, p=0.76, p=0.35) | 908 MB | |
 
-The runs:
+The step 2 rows are the build of `1cedb294` as committed, with the retention fix, run after the fix (the runs before the fix are under step 2). The runs:
 - after step 2, main thread: `unit-base` 1.079 0.861 0.998 1.049 0.765 0.926 1.030 0.877 0.802 0.806; `unit-2` 1.140 0.812 1.009 0.981 1.043 0.793 0.891 0.822 0.942 0.797.
 - end, files/s: `unit-base` 1496 1390 1119 1391 1379 1404 1258 1436 1409 1457; `unit-end` 1418 1325 1255 1332 1399 1336 1452 1251 1331 1466.
 
@@ -252,6 +252,8 @@ Product code is `src/`, without tests, docs, `build-aux` and the benchmark-only 
 | Comments | 99 | 66 | +33 |
 | Blank | 12 | 18 | −6 |
 | All | 382 | 381 | +1 |
+
+Against the measured baseline: the 12 product files that the round changes have 4,120 lines at `fc8c7988` and 4,121 at `5bb356d8` (measured, `wc -l` of each file at each commit).
 
 By file: `ImportPipeline.vala` ±286, `LibraryImportStages.vala` ±205, `VideoReader.vala` ±68, `BatchImport.vala` ±54, `BufferedFileReader.vala` ±41, `PhotoAnalyzer.vala` ±38, `FileFacts.vala` ±29, `VideoImportParams.vala` −31, and 5 lines in 4 other files.
 
