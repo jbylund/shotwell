@@ -365,3 +365,8 @@ kept: /work/run.rEkkgi /work/run.QYn8NO
 - own-i6 collide-pairs (default workers): IMG_0002_1.JPG and 2024/08/10/IMG_0004.JPG (14 differences, all of the two files; IMG_0001 order nondeterministic, paired by bytes). Lazy: IMG_0002_1.JPG only (7 differences).
 - own-i6: invariants 17 of 17 HOLD; crash4.sh 5 of 5 exit 0, problems 0.
 - Camera: cam-own-base vs cam-own-i5: 6 alternated 0 differences, 2 self 0. cam-own-base vs cam-own-i6: 6 alternated 0, 2 self 0. Each 99 photos, 198 files, 297 thumbnails. Modes the same: the downloads were 644 already (umask 022), so 0600 changes nothing here. The item 4 thumbnail difference did not come back (0 in 4 more self runs).
+
+## Final speed, own-base vs own-i6 (final-speed.sh, 2026-12-03 20:15-20:36)
+
+- P8 10 runs: main 0.690 vs 0.702 ms/file, files/s 1645 vs 1645; U 41 of 100; permutation p 0.42; pooled with the item 5 batch p 0.33.
+- 3 runs each, load 8-11: raw600 124.6 vs 120.0 files/s (main 1.018 vs 0.798); rawjpeg600 274.6 vs 292.7 (1.457 vs 0.605); rawjpeg600 lazy 216.6 vs 240.4 (1.303 vs 0.420); real3k 603.0 vs 594.8 (0.311 vs 0.297); real3k lazy 543.1 vs 567.3 (0.240 vs 0.269). RAW runs exit 1 in both builds: 55 skipped files, the same as the matrix.
