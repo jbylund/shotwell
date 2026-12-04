@@ -512,6 +512,7 @@ public void start(string dir) {
     string? cancel_after = Environment.get_variable("SHOTWELL_BENCHMARK_CANCEL_AFTER_MS");
     if (cancel_after != null && cancel_after != "") {
         Timeout.add((uint) int.parse(cancel_after), () => {
+            observe("cancel");
             batch_import.user_halt();
 
             return false;

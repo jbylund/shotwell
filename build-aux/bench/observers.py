@@ -15,11 +15,14 @@
 # The rules, in each record:
 #   - in one iteration, every "imported" but the last has to_follow > 0, and at least as many follow it there;
 #     the last has 0;
-#   - the sources are added to the collections (in one iteration, photos and then videos: one flush) in the
-#     iteration of the last "imported" of the flush, after it: each flush has the sources signalled since the
-#     flush before it, and has at least 10 of them unless it is the one at the end;
-#   - "complete" comes in the iteration of the last flush, after it, and says that every source it reports
-#     imported is in its collection; nothing is signalled or added after it;
+#   - the sources are added to the collections (in one iteration, photos and then videos: one flush) after they
+#     are signalled: each flush has the sources signalled since the flush before it; it is in the iteration of the
+#     last "imported" of the flush (the end of that tick) and has at least 10 of them (or any number once the
+#     import is cancelled: "cancel", SHOTWELL_BENCHMARK_CANCEL_AFTER_MS), or it is the last flush and
+#     comes in the iteration of "complete" (the end of the import, which can come after the last tick when the
+#     last files are not imported);
+#   - "complete" says that every source it reports imported is in its collection, and nothing is signalled or
+#     added after it;
 #   - progress: the total does not change, and the bytes done do not go down or above the total.
 # The last line is SAME or DIFFERENT.
 import statistics
@@ -73,6 +76,9 @@ class Record:
                     bad("iteration %d: to_follow %d with %d more in the tick" % (it, value, after))
         # each flush has the sources since the one before it, in the iteration of the last of them
         import_lines = [(n, it, f[0]) for it, kind, f, n in self.events if kind == "imported"]
+        end_iteration = self.complete[0][0] if len(self.complete) == 1 else None
+        cancels = [n for _, kind, _, n in self.events if kind == "cancel"]
+        cancel_line = cancels[0] if cancels else None
         start = 0
         for k, (it, line, paths) in enumerate(self.flushes):
             signalled = [p for n, i, p in import_lines if n < line][start:]
@@ -81,10 +87,14 @@ class Record:
             if sorted(signalled) != sorted(paths):
                 bad("flush %d (line %d): %d sources added, %d signalled since the flush before"
                     % (k + 1, line, len(paths), len(signalled)))
-            if signalled and [i for n, i, p in import_lines if n < line][-1] != it:
-                bad("flush %d (line %d) is not in the iteration of its last imported" % (k + 1, line))
-            if not last and len(paths) < FLUSH_MIN:
-                bad("flush %d (line %d) has %d sources, fewer than %d, and is not the last"
+            at_tick_end = bool(signalled) and [i for n, i, p in import_lines if n < line][-1] == it
+            at_end = last and it == end_iteration
+            if not at_tick_end and not at_end:
+                bad("flush %d (line %d) is neither in the iteration of its last imported nor at the end"
+                    % (k + 1, line))
+            cancelled = cancel_line is not None and line > cancel_line
+            if not at_end and not cancelled and len(paths) < FLUSH_MIN:
+                bad("flush %d (line %d) has %d sources, fewer than %d, and is not at the end"
                     % (k + 1, line, len(paths), FLUSH_MIN))
         if start != len(self.imported):
             bad("%d sources signalled after the last flush" % (len(self.imported) - start))
@@ -97,8 +107,6 @@ class Record:
                 bad("complete: %d imported, %d of them in their collection" % (imported, in_collection))
             if imported != len(self.imported):
                 bad("complete: %d imported, %d imported signals" % (imported, len(self.imported)))
-            if self.flushes and self.flushes[-1][0] != it:
-                bad("complete is not in the iteration of the last flush")
             later = [kind for _, kind, _, n in self.events if n > number and kind in ("imported", "added", "failed")]
             if later:
                 bad("after complete: %s" % ", ".join(sorted(set(later))))
