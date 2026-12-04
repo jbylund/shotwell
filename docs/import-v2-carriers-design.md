@@ -106,7 +106,7 @@ The plumbing becomes loops over the members: prepare, read, write (`write_unit()
 - **A. A list of members**, master first. This is the shape that `write_unit()` already has.
 - **B. A master and an optional companion** of the same type at each step.
 
-B is closer to the code today. But it keeps an `if (companion != null)` in each piece of plumbing, where A has a loop. I propose A.
+B is closer to the code today. But it keeps an `if (companion != null)` in each piece of plumbing, where A has a loop. **The owner chose A, a list of members (2026-12-03).**
 
 Making units of more than two members is **not** a goal of this design: for example, a sidecar `.xmp`, or the video of a live photo. A has room for them, but nothing is added for them.
 
@@ -144,7 +144,7 @@ Making units of more than two members is **not** a goal of this design: for exam
 - **Copied:** only into `ImportCase`.
 - **Lines:** a guess of 150 to 250 fewer in `src/`, most of it from the plumbing of the pair.
 
-The limit of four types in `import-v2-goal.md` is not the measure. Its four (`FileFacts`, the analysis, the item with the request, the result) are four of the steps above. I propose this measure instead: one type for each step, and no fact copied into a second type except the decision's input.
+The limit of four types in `import-v2-goal.md` is not the measure. Its four (`FileFacts`, the analysis, the item with the request, the result) are four of the steps above. **The measure (the owner's decision, 2026-12-03):** one type for each step, and no fact copied into a second type except the decision's input.
 
 ## Order
 
@@ -165,9 +165,9 @@ One commit for each, each building and passing the checks:
 
 ## Questions for the owner
 
-1. The shape of a member: a list (A, proposed), or a master and an optional companion (B)?
-2. The measure: replace the limit of four types with "one type for each step, and no fact copied except into the decision's input"?
-3. B3: the bytes' one owner, at the cost of a download's read that has no hashes until the reader runs. Do it with A, or leave it?
+Decided 2026-12-03: the members are a list (A), and the measure is one type for each step with no fact copied except into the decision's input.
+
+1. B3: the bytes' one owner, at the cost of a download's read that has no hashes until the reader runs. Do it with A, or leave it?
 
 ## Not in this design
 
