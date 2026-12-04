@@ -14,7 +14,7 @@ class FakeStages : ImportStages<Object?, string, Object?> {
     public int max_at_once = 0;
 
     public override string analyze(ImportItem<Object?, string, Object?> item) throws Error {
-        FileFacts facts = item.facts;
+        FileFacts facts = item.facts_of(0);
         int now = AtomicInt.add(ref analyze_calls_at_once, 1) + 1;
         int seen;
         while (now > (seen = AtomicInt.get(ref max_at_once)))
@@ -37,7 +37,7 @@ class FakeStages : ImportStages<Object?, string, Object?> {
         if (Path.get_basename(item.path).has_prefix("unwritable"))
             throw new IOError.NO_SPACE("no room for %s", item.path);
 
-        assert(item.facts.contents != null);
+        assert(item.facts_of(0).contents != null);
 
         return null;
     }
@@ -57,6 +57,19 @@ Gee.ArrayList<ImportItem<Object?, string, Object?>> make_files(int count, int ba
     }
 
     return items;
+}
+
+// New items for the same files: an item is the record of one unit in one run of the pipeline
+Gee.ArrayList<ImportItem<Object?, string, Object?>> copies(Gee.ArrayList<ImportItem<Object?, string, Object?>> items) {
+    var again = new Gee.ArrayList<ImportItem<Object?, string, Object?>>();
+    foreach (var item in items) {
+        var copy = new ImportItem<Object?, string, Object?>(item.path, null);
+        for (int member = 1; member < item.member_count; member++)
+            copy.add_member(item.path_of(member));
+        again.add(copy);
+    }
+    
+    return again;
 }
 
 // every outcome, in the order of the files
@@ -103,7 +116,7 @@ void lazy_files_are_made_in_order_one_at_a_time() throws Error {
             string path = Path.build_filename(temp_dir, "lazy-%03d".printf(number));
             FileUtils.set_data(path, "file number %d".data);
 
-            return path;
+            item.add_member(path);
         }, null));
     }
 
@@ -112,7 +125,7 @@ void lazy_files_are_made_in_order_one_at_a_time() throws Error {
     for (int i = 0; i < 60; i++) {
         assert(outcomes[i] == items[i]);
         if (i % 10 == 9) {
-            assert(!outcomes[i].is_success() && outcomes[i].facts == null);
+            assert(!outcomes[i].is_success() && outcomes[i].facts_of(0) == null);
             assert(outcomes[i].error is IOError.FAILED);
         } else {
             assert(outcomes[i].is_success());
@@ -136,7 +149,7 @@ void gives_every_file_an_outcome_in_order() throws Error {
         assert(outcomes[i].sequence == i);
         assert(outcomes[i].is_success());
         assert(outcomes[i].analysis != null);
-        assert(outcomes[i].facts.contents == null);
+        assert(outcomes[i].facts_of(0).contents == null);
     }
     assert(stages.analyzed == 300 && stages.written == 300);
 }
@@ -147,7 +160,7 @@ void does_not_depend_on_the_number_of_threads() throws Error {
     string[] expected = null;
     int[] counts = { 1, 4, 16 };
     foreach (int count in counts) {
-        var outcomes = run(items, new FakeStages(), count, count, 1 << 20);
+        var outcomes = run(copies(items), new FakeStages(), count, count, 1 << 20);
         string[] lines = new string[outcomes.size];
         for (int i = 0; i < outcomes.size; i++)
             lines[i] = outcomes[i].is_success() ? outcomes[i].analysis : "error:" + outcomes[i].error.message;
@@ -186,7 +199,7 @@ void a_file_that_is_not_there_is_a_failure() throws Error {
     var outcomes = run(items, new FakeStages(), 2, 2, 1 << 20);
 
     assert(outcomes.size == 6);
-    assert(!outcomes[2].is_success() && outcomes[2].facts == null);
+    assert(!outcomes[2].is_success() && outcomes[2].facts_of(0) == null);
     assert(outcomes[3].is_success());
 }
 
@@ -241,19 +254,19 @@ void a_slow_first_file_does_not_stop_the_others() throws Error {
     FileUtils.remove(big);
 }
 
-// the stages see the associated file of a file in its facts, unless they do not want it
+// the stages see the read of each member of a unit, unless they do not want a member after the first
 class PairStages : FakeStages {
     public bool want = true;
     public int with_associated = 0;
     
-    public override bool wants_associated(ImportItem<Object?, string, Object?> item) {
+    public override bool wants_member(ImportItem<Object?, string, Object?> item, int member) {
         return want;
     }
     
     public override string analyze(ImportItem<Object?, string, Object?> item) throws Error {
-        FileFacts facts = item.facts;
-        if (facts.associated != null) {
-            assert(facts.associated.contents != null && facts.associated.size == 7);
+        FileFacts? jpeg = item.facts_of(1);
+        if (jpeg != null) {
+            assert(jpeg.contents != null && jpeg.size == 7 && jpeg.hashes != null);
             AtomicInt.add(ref with_associated, 1);
         }
         
@@ -261,15 +274,15 @@ class PairStages : FakeStages {
     }
 }
 
-void an_associated_file_is_read_with_its_file() throws Error {
+void the_members_of_a_unit_are_read_with_it() throws Error {
     var items = make_files(50, 0, 0);
-    for (int i = 0; i < items.size; i += 2) {
+    for (int i = 0; i < 48; i += 2) {
         string path = items[i].path + ".jpg";
         FileUtils.set_data(path, "a JPEG?".data);
-        items[i].associated_path = path;
+        items[i].add_member(path);
     }
     // one that is not there: the file is read without it
-    items[48].associated_path = Path.build_filename(temp_dir, "missing.jpg");
+    items[48].add_member(Path.build_filename(temp_dir, "missing.jpg"));
     
     PairStages stages = new PairStages();
     var outcomes = run(items, stages, 3, 2, 1 << 20);
@@ -280,14 +293,7 @@ void an_associated_file_is_read_with_its_file() throws Error {
     
     PairStages refusing = new PairStages();
     refusing.want = false;
-    // new items: an item is the record of one file in one run of the pipeline
-    var again = new Gee.ArrayList<ImportItem<Object?, string, Object?>>();
-    foreach (var item in items) {
-        var copy = new ImportItem<Object?, string, Object?>(item.path, null);
-        copy.associated_path = item.associated_path;
-        again.add(copy);
-    }
-    run(again, refusing, 3, 2, 1 << 20);
+    run(copies(items), refusing, 3, 2, 1 << 20);
     assert(refusing.with_associated == 0);
 }
 
@@ -337,6 +343,43 @@ void an_item_that_is_taken_is_let_go_of() throws Error {
     if (most > pipeline.get_outcome_window() + 2)
         error("%d records were alive at once, with a window of %s", most, pipeline.get_outcome_window().to_string());
     assert(AtomicInt.get(ref Tracked.alive) == 0);
+}
+
+// A download (a lazy unit whose prepare function makes the reads, with their bytes and without hashes) is hashed by
+// the readers as the same files read from the disk are, every member, and its hold goes back to the budget
+void a_download_is_hashed_as_a_read_is() throws Error {
+    var files = make_files(40, 0, 0);
+    var downloads = new Gee.ArrayList<ImportItem<Object?, string, Object?>>();
+    var reads = new Gee.ArrayList<ImportItem<Object?, string, Object?>>();
+    foreach (var file in files) {
+        string path = file.path;
+        string jpeg = path + ".jpg";
+        FileUtils.set_data(jpeg, "a JPEG?".data);
+        downloads.add(new ImportItem<Object?, string, Object?>.lazy((item, cancellable) => {
+            uint8[] data, jpeg_data;
+            FileUtils.get_data(path, out data);
+            FileUtils.get_data(jpeg, out jpeg_data);
+            BudgetHold? hold = item.reserve(data.length + jpeg_data.length, cancellable);
+            assert(hold != null);
+            item.facts = { new FileFacts.downloaded(new Bytes(data), hold), new FileFacts.downloaded(new Bytes(jpeg_data), null) };
+            item.add_member(path);
+            item.add_member(jpeg);
+        }, null));
+        var read = new ImportItem<Object?, string, Object?>(path, null);
+        read.add_member(jpeg);
+        reads.add(read);
+    }
+    
+    PairStages download_stages = new PairStages();
+    var downloaded = run(downloads, download_stages, 3, 2, 1 << 20);
+    PairStages read_stages = new PairStages();
+    var read_outcomes = run(reads, read_stages, 3, 2, 1 << 20);
+    assert(downloaded.size == 40 && read_outcomes.size == 40);
+    for (int i = 0; i < 40; i++) {
+        assert(downloaded[i].is_success() && read_outcomes[i].is_success());
+        assert(downloaded[i].analysis == read_outcomes[i].analysis);
+    }
+    assert(download_stages.with_associated == 40 && read_stages.with_associated == 40);
 }
 
 // deliver(): every outcome on the thread of the main context, in the order of the files, and the outcomes that
@@ -418,7 +461,8 @@ void main(string[] args) {
     Test.add_func("/import-pipeline/cancel", () => { try { cancelling_leaves_an_outcome_for_every_file_and_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/empty", () => { try { an_empty_import_ends(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/slow-first-file", () => { try { a_slow_first_file_does_not_stop_the_others(); } catch (Error err) { error("%s", err.message); } });
-    Test.add_func("/import-pipeline/associated", () => { try { an_associated_file_is_read_with_its_file(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/members", () => { try { the_members_of_a_unit_are_read_with_it(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/download", () => { try { a_download_is_hashed_as_a_read_is(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/let-go", () => { try { an_item_that_is_taken_is_let_go_of(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/deliver", () => { try { delivers_on_the_main_context_in_order(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/deliver-window", () => { try { a_slow_main_context_holds_at_most_the_window(); } catch (Error err) { error("%s", err.message); } });

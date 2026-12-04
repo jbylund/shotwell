@@ -12,10 +12,11 @@
 //
 //   dispatcher, 1 thread    Numbers the items in their order. Waits while an item is `window` or more ahead of the
 //                           next outcome to be taken. Runs the prepare function of a lazy item: a camera downloads its
-//                           file there, one at a time and in order. A plain item, a file that is there, needs nothing.
-//   readers, N threads      Read each file once into memory and hash it, and the file that goes with it (the JPEG of
-//                           a pair) if the stages want it. The bytes are held in the ByteBudget. The bytes of a
-//                           download are hashed and not read.
+//                           files there, one unit at a time and in order. A plain item, files that are there, needs
+//                           nothing.
+//   readers, N threads      Read each member of a unit once into memory and hash it: the first, and the others (the
+//                           JPEG of a pair) if the stages want them. The bytes are held in the ByteBudget. The bytes
+//                           of a download are hashed and not read.
 //   workers, M threads      ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(), which
 //                           writes the files of the import (the copy into the library, the development of a RAW
 //                           file). Neither may use the collections of the library, its database, or anything else
@@ -31,7 +32,7 @@
 //
 //   1. The listing makes an ImportRequest for it, which nothing changes after that; BatchImport gives the pipeline a
 //      plain ImportItem with its path and the request (ImportItem.source).
-//   2. A reader reads and hashes it into a FileFacts.
+//   2. A reader reads and hashes it into a FileFacts (one for each member of its unit: the RAW file and its JPEG).
 //   3. A worker analyzes it (LibraryImportStages.analyze(): an ImportAnalysis of one of five kinds) and, if it is a
 //      photo or a video to import, writes its copy into the library, the copy of the camera JPEG of a pair, the
 //      development of a RAW file, and its thumbnails, under the id its row is to have (PhotoTable.reserve_id(): the
@@ -48,85 +49,85 @@
 //
 // The dispatcher orders only lazy items, which is what a camera needs. A source whose files take long to make but
 // can be made at the same time would not be lazy: its items would carry what the readers need to make the bytes
-// (as ImportItem.contents carries a download), or the readers would run a prepare function of a second kind.
+// (as the reads that the prepare function of a download makes carry its bytes), or the readers would run a prepare
+// function of a second kind.
 //
 // A class with no base class that a thread is the first to use must be registered on the main thread first
 // (TypeRegistration.register_types_used_by_threads()); a -Dbenchmark build stops the process if it is not.
 
-// Makes a file that does not exist yet, on the thread that gives the files their order (a camera gives its
-// files one at a time, in order): returns its path, or throws. It may set what else the item has (its
-// associated_path). See ImportItem.lazy().
-public delegate string ImportPrepareFunc<S, A, W>(ImportItem<S, A, W> item, Cancellable cancellable) throws Error;
+// Makes the files of a unit that does not exist yet, on the thread that gives the files their order (a camera gives
+// its files one at a time, in order): gives the item its members (ImportItem.add_member()) and may give it their
+// read (ImportItem.facts: the bytes of a download, which the reader hashes), or throws. See ImportItem.lazy().
+public delegate void ImportPrepareFunc<S, A, W>(ImportItem<S, A, W> item, Cancellable cancellable) throws Error;
 
-// One file of an import, from the source that gives it to its outcome: the one record of the file in flight. The
-// source gives the path and what it knows about the file (`source`, of the type S of the source); the stages add
-// what they make of it, the read (`facts`), the analysis (A), the record of what was written (W) or the error, and
-// the committer is given the item when the file is done.
+// One unit of an import, from the source that gives it to its outcome: the one record of it in flight. A unit is
+// one file, or a file and the files that go with it (the JPEG of a RAW+JPEG pair): its members, the first one
+// first. The source gives the members' paths and what it knows about the unit (`source`, of the type S of the
+// source); the stages add what they make of it, the read of each member (`facts`), the analysis (A), the record of
+// what was written (W) or the error, and the committer is given the item when the unit is done.
 //
 // Each field is written by one stage, before the item is put in the queue of the next stage, and is read only after
-// that: the dispatcher writes `sequence` and what `prepare` makes, a reader writes `facts`, a worker writes
-// `analysis`, `written` and `error` (a reader writes `error` for a file it cannot read, and the dispatcher for one
-// that cannot be prepared), and the committer only reads. The locks of the queues and of the reorder buffer make the
-// writes of one stage visible to the next.
+// that: the dispatcher writes `sequence` and what `prepare` makes, a reader writes `facts` (or hashes the read that
+// `prepare` made), a worker writes `analysis`, `written` and `error` (a reader writes `error` for a unit it cannot
+// read, and the dispatcher for one that cannot be prepared), and the committer only reads. The locks of the queues
+// and of the reorder buffer make the writes of one stage visible to the next.
 public class ImportItem<S, A, W> {
-    public string path;
-    // for a file that is made when its turn comes; null for a file that is there
+    // the members' paths, in their order
+    private string[] paths = {};
+    public int member_count { get { return paths.length; } }
+    // the path of the first member; "" before a lazy item is prepared
+    public string path { get { return (paths.length > 0) ? paths[0] : ""; } }
+    // for a unit that is made when its turn comes; null for one that is there
     public ImportPrepareFunc<S, A, W>? prepare = null;
-    // the place of the file in the enumeration; the pipeline sets it, and the outcomes come back in this order
+    // the place of the unit in the enumeration; the pipeline sets it, and the outcomes come back in this order
     public int64 sequence = -1;
-    // a file that goes with it and is read with it (the JPEG of a RAW+JPEG pair): FileFacts.associated
-    public string? associated_path = null;
-    // The bytes of the file (and of the associated file), when its source has them in memory already (a
-    // download): the readers hash them and do not read the file. Counted in the budget by `hold` (reserve()).
-    public Bytes? contents = null;
-    public Bytes? associated_contents = null;
-    public BudgetHold? hold = null;
     // the budget of the pipeline, while the item is prepared
     internal ByteBudget? budget = null;
     public S source;
-    // The read of the file; null if it could not be read. Its bytes are let go of as soon as the file has been
-    // analyzed and written.
-    public FileFacts? facts = null;
-    // what the stages made of the file (ImportStages), or why nothing was made
+    // The read of each member, in the members' order; a member after the first that is not read has none (the
+    // stages did not want it, or it could not be read), and a unit that could not be read has no read at all. The
+    // bytes are let go of (FileFacts.release()) as soon as the unit has been analyzed and written.
+    public FileFacts?[] facts = {};
+    // what the stages made of the unit (ImportStages), or why nothing was made
     public A? analysis = null;
     public W? written = null;
     public Error? error = null;
     
-    // For prepare: holds `bytes` in the budget of the pipeline for the contents it is about to make, and waits
-    // for room. False if the cancellable was cancelled first. The hold goes with the contents to the facts.
-    public bool reserve(int64 bytes, Cancellable cancellable) {
-        assert(budget != null && hold == null);
-        
-        BudgetHold reserved = new BudgetHold(budget, bytes);
-        if (!reserved.acquire(cancellable))
-            return false;
-        
-        hold = reserved;
-        
-        return true;
-    }
-    
-    // Gives back what reserve() holds, and the contents
-    public void release_contents() {
-        contents = null;
-        associated_contents = null;
-        if (hold != null)
-            hold.release();
-        hold = null;
-    }
-    
     public ImportItem(string path, S source) {
-        this.path = path;
+        this.paths = { path };
         this.source = source;
     }
     
-    // A file that is made by `prepare` when the files before it have been given: the files are prepared one at
-    // a time, in order, and the pipeline reads, analyzes and writes the ones prepared while it prepares the next.
-    // If prepare throws, the file has an outcome with that error, in its place.
+    // A unit that is made by `prepare` when the ones before it have been given: they are prepared one at a time,
+    // in order, and the pipeline reads, analyzes and writes the ones prepared while it prepares the next. If
+    // prepare throws, the unit has an outcome with that error, in its place.
     public ImportItem.lazy(owned ImportPrepareFunc<S, A, W> prepare, S source) {
-        this.path = "";
         this.prepare = (owned) prepare;
         this.source = source;
+    }
+    
+    // Adds a member after the ones it has
+    public void add_member(string path) {
+        paths += path;
+    }
+    
+    public string path_of(int member) {
+        return paths[member];
+    }
+    
+    // The read of a member; null if it has none
+    public FileFacts? facts_of(int member) {
+        return (member < facts.length) ? facts[member] : null;
+    }
+    
+    // For prepare: a hold of `bytes` in the budget of the pipeline, for the contents it is about to make, once
+    // there is room; null if the cancellable was cancelled first. The hold goes with the read of the first member.
+    public BudgetHold? reserve(int64 bytes, Cancellable cancellable) {
+        assert(budget != null);
+        
+        BudgetHold hold = new BudgetHold(budget, bytes);
+        
+        return hold.acquire(cancellable) ? hold : null;
     }
     
     public bool is_success() {
@@ -146,9 +147,9 @@ public abstract class ImportStages<S, A, W> : Object {
     // cannot be imported.
     public abstract A analyze(ImportItem<S, A, W> item) throws Error;
     
-    // Whether the file that goes with this one (ImportItem.associated_path) is to be read too: asked by a reader
-    // when it has read and hashed the file. Called from the reader threads.
-    public virtual bool wants_associated(ImportItem<S, A, W> item) {
+    // Whether a member after the first (the JPEG of a pair) is to be read too: asked by a reader when it has read
+    // and hashed the first member. Called from the reader threads.
+    public virtual bool wants_member(ImportItem<S, A, W> item, int member) {
         return true;
     }
     
@@ -334,6 +335,8 @@ public class ImportPipeline<S, A, W> : Object {
         int64 count = 0;
         for (int ctr = 0; ctr < to_dispatch.length; ctr++) {
             ImportItem<S, A, W> item = (owned) to_dispatch[ctr];
+            // an item is the record of one unit in one run: what the stages write into it is not there yet
+            assert(item.sequence < 0 && item.facts.length == 0 && item.error == null);
             item.sequence = count++;
             results.wait_for_room(item.sequence, window);
             
@@ -341,9 +344,9 @@ public class ImportPipeline<S, A, W> : Object {
                 try {
                     cancellable.set_error_if_cancelled();
                     item.budget = budget;
-                    item.path = item.prepare(item, cancellable);
+                    item.prepare(item, cancellable);
                 } catch (Error err) {
-                    item.release_contents();
+                    release_reads(item);
                     item.error = err;
                     results.put(item.sequence, item);
                     
@@ -360,44 +363,52 @@ public class ImportPipeline<S, A, W> : Object {
         return true;
     }
     
+    // Lets go of the reads of a unit that is not analyzed: it has no read
+    private void release_reads(ImportItem<S, A, W> item) {
+        foreach (FileFacts? read in item.facts) {
+            if (read != null)
+                read.release();
+        }
+        item.facts = {};
+    }
+    
     private bool read_loop() {
         for (;;) {
             ImportItem<S, A, W>? item = read_queue.take();
             if (item == null)
                 break;
             
-            FileFacts facts;
             try {
-                if (item.contents != null) {
-                    // a download: the bytes are here, and held in the budget already
-                    facts = BufferedFileReader.from_memory(item.contents, with_md5, item.hold,
-                        item.associated_path, item.associated_contents);
-                    item.contents = null;
-                    item.associated_contents = null;
-                    item.hold = null;
-                } else {
-                    int64 extra = (item.associated_path != null)
-                        ? BufferedFileReader.size_of(item.associated_path) : 0;
-                    facts = BufferedFileReader.read(item.path, with_md5, budget, cancellable, extra);
+                if (item.facts.length == 0) {
+                    // a unit that is there: the first member is read, with room in the budget for the others
+                    int64 others = 0;
+                    for (int member = 1; member < item.member_count; member++)
+                        others += BufferedFileReader.size_of(item.path_of(member));
+                    FileFacts?[] reads = new FileFacts?[item.member_count];
+                    reads[0] = BufferedFileReader.read(item.path_of(0), with_md5, budget, cancellable, others);
+                    item.facts = (owned) reads;
                 }
-                item.facts = facts;
-                if (facts.associated == null && item.associated_path != null && stages.wants_associated(item)) {
-                    try {
-                        BufferedFileReader.read_associated(facts, item.associated_path, cancellable);
-                    } catch (Error err) {
-                        facts.release();
-                        item.facts = null;
-                        
-                        throw err;
-                    }
+                // a download's bytes are in its read already, held in the budget (ImportPrepareFunc): hashed here
+                for (int member = 0; member < item.facts.length; member++) {
+                    if (item.facts[member] != null && item.facts[member].hashes == null)
+                        BufferedFileReader.hash(item.facts[member], with_md5 && member == 0);
+                }
+                for (int member = 1; member < item.member_count; member++) {
+                    if (item.facts[member] == null && stages.wants_member(item, member))
+                        item.facts[member] = BufferedFileReader.read_member(item.path_of(member), cancellable);
                 }
             } catch (Error err) {
+                release_reads(item);
                 item.error = err;
                 results.put(item.sequence, item);
                 
                 continue;
             }
             
+            // what the workers are given is hashed
+            assert(item.facts.length == item.member_count);
+            foreach (FileFacts? read in item.facts)
+                assert(read == null || read.hashes != null);
             work_queue.put(item);
         }
         
@@ -425,8 +436,11 @@ public class ImportPipeline<S, A, W> : Object {
                 item.error = err;
             }
             
-            // what the budget holds is the bytes of the file: they are not needed after this
-            item.facts.release();
+            // what the budget holds is the bytes of the unit: they are not needed after this
+            foreach (FileFacts? read in item.facts) {
+                if (read != null)
+                    read.release();
+            }
             results.put(item.sequence, item);
         }
         

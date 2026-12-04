@@ -85,24 +85,26 @@ public class ImportRequest : Object {
         return job.downloads();
     }
     
-    // Downloads the bytes of the members into the item, held in the budget of the pipeline: called by the pipeline
-    // on the thread that orders the files, for one unit at a time, in the order of the files (a camera cannot give
-    // two at once). The readers take the bytes from the item, and the stages write them. Returns the path of the
-    // file, and gives the item the path of the associated file.
-    public string prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable) throws Error {
+    // Downloads the bytes of the members into their reads (FileFacts.downloaded(), which the readers hash), held in
+    // the budget of the pipeline: called by the pipeline on the thread that orders the files, for one unit at a
+    // time, in the order of the files (a camera cannot give two at once). Gives the item its members and their
+    // reads.
+    public void prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable) throws Error {
         uint64 size = 0;
         foreach (BatchImportJob member_job in member_jobs)
             size += member_job.get_download_size();
-        if (size > 0 && !item.reserve((int64) size, cancellable))
+        BudgetHold? hold = null;
+        if (size > 0 && (hold = item.reserve((int64) size, cancellable)) == null)
             throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
         
-        item.contents = job.download(cancellable);
-        if (member_count > 1) {
-            item.associated_contents = member_jobs[1].download(cancellable);
-            item.associated_path = member_files[1].get_path();
-        }
+        // the hold goes with the first member's read; if a download throws, freeing the reads gives it back
+        FileFacts?[] reads = new FileFacts?[member_count];
+        for (int member = 0; member < member_count; member++)
+            reads[member] = new FileFacts.downloaded(member_jobs[member].download(cancellable), (member == 0) ? hold : null);
         
-        return file.get_path();
+        foreach (File member_file in member_files)
+            item.add_member(member_file.get_path());
+        item.facts = (owned) reads;
     }
     
     public string get_path() {
@@ -247,15 +249,15 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     // The JPEG of a pair whose RAW file the library has is not read: the RAW file is a duplicate, and nothing is
     // made of either
-    public override bool wants_associated(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item) {
-        return !index.in_library(item.facts.hashes.xxh3);
+    public override bool wants_member(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, int member) {
+        return !index.in_library(item.facts_of(0).hashes.xxh3);
     }
     
     // The analyzer of the file's kind: a photo's from its bytes (PhotoAnalyzer, which takes the format that the
     // bytes have), a video's (VideoAnalysis), or none for a file refused by its name
     public override ImportAnalysis analyze(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item) throws Error {
         ImportRequest request = item.source;
-        FileFacts facts = item.facts;
+        FileFacts facts = item.facts_of(0);
         File file = request.file;
         
         switch (request.kind) {
@@ -288,7 +290,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         
         // the JPEG that the camera made with a RAW file, read with it; if it could not be read it is copied from
         // the disk, and associated, as it always was
-        FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? facts.associated : null;
+        FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? item.facts_of(1) : null;
         
         // the photo of a pair shows its camera JPEG if the developer is the camera's
         PhotoAnalysis photo = PhotoAnalyzer.analyze(item.path, facts, import_id, camera_jpeg,
@@ -328,25 +330,24 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // writer leaves them blacklisted. A file that is not copied is imported where it is, with its JPEG.
     private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata, ImportWritten written) throws Error {
         ImportRequest request = item.source;
-        FileFacts facts = item.facts;
+        FileFacts facts = item.facts_of(0);
         written.final_file = request.file;
         written.final_associated_file = (request.member_count > 1) ? request.file_of(1) : null;
         bool downloads = request.job.downloads();
         if (!downloads && !request.copies_file())
             return;
         
-        LibraryFiles.UnitFile[] unit = { downloads
-            ? new LibraryFiles.UnitFile(request.job.get_basename(), facts.contents, request.job.get_download_attributes())
-            : new LibraryFiles.UnitFile(request.file.get_basename(), facts.contents, request.file) };
-        if (request.member_count > 1) {
-            File jpeg = request.file_of(1);
-            BatchImportJob jpeg_job = request.job_of(1);
-            if (facts.associated == null)
-                throw new FileError.FAILED("The JPEG %s has no bytes".printf(jpeg.get_path()));
+        LibraryFiles.UnitFile[] unit = {};
+        for (int member = 0; member < request.member_count; member++) {
+            File file = request.file_of(member);
+            BatchImportJob job = request.job_of(member);
+            FileFacts? read = item.facts_of(member);
+            // only a member after the first can be without a read: the camera JPEG
+            if (read == null)
+                throw new FileError.FAILED("The JPEG %s has no bytes".printf(file.get_path()));
             unit += downloads
-                ? new LibraryFiles.UnitFile(jpeg_job.get_basename(), facts.associated.contents,
-                    jpeg_job.get_download_attributes())
-                : new LibraryFiles.UnitFile(jpeg.get_basename(), facts.associated.contents, jpeg);
+                ? new LibraryFiles.UnitFile(job.get_basename(), read.contents, job.get_download_attributes())
+                : new LibraryFiles.UnitFile(file.get_basename(), read.contents, file);
         }
         
         File[] files;
@@ -374,7 +375,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     }
     
     private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo, ImportWritten written) throws Error {
-        FileFacts facts = item.facts;
+        FileFacts facts = item.facts_of(0);
         write_files(item, photo.metadata, written);
         File final_file = written.final_file;
         // the row has the modification time of the file in the library, whatever the copy gave it
@@ -441,7 +442,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, VideoAnalysis video, ImportWritten written) throws Error {
         ImportRequest request = item.source;
-        FileFacts facts = item.facts;
+        FileFacts facts = item.facts_of(0);
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
         // it (without metadata, by the modification time of the file); GStreamer then reads what it needs of the
         // copy (the preview frame, the duration)

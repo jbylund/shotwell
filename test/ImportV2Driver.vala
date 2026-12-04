@@ -60,7 +60,7 @@ void size_rule(int width, int height, out int[] widths, out int[] heights) {
 // the source and the record are not used: null
 class DriverStages : ImportStages<Object?, JpegAnalysis, Object?> {
     public override JpegAnalysis analyze(ImportItem<Object?, JpegAnalysis, Object?> item) throws Error {
-        return JpegAnalyzer.analyze(item.facts.contents, size_rule);
+        return JpegAnalyzer.analyze(item.facts_of(0).contents, size_rule);
     }
 
     public override Object? write(ImportItem<Object?, JpegAnalysis, Object?> item, JpegAnalysis analysis) throws Error {
@@ -75,7 +75,7 @@ class DriverStages : ImportStages<Object?, JpegAnalysis, Object?> {
         }
 
         if (opt_copy)
-            FileUtils.set_data("%s/library/%02x/IMG_%08lld.JPG".printf(out_dir, (int) (sequence & 0xff), sequence), item.facts.contents.get_data());
+            FileUtils.set_data("%s/library/%02x/IMG_%08lld.JPG".printf(out_dir, (int) (sequence & 0xff), sequence), item.facts_of(0).contents.get_data());
 
         return null;
     }
@@ -154,7 +154,8 @@ int main(string[] args) {
             }
 
             ok++;
-            bytes += outcome.facts.size;
+            FileFacts facts = outcome.facts_of(0);
+            bytes += facts.size;
             if (db != null) {
                 if (in_batch == 0)
                     db.exec("BEGIN");
@@ -162,14 +163,14 @@ int main(string[] args) {
                 insert.bind_text(1, outcome.path);
                 insert.bind_int(2, outcome.analysis.width);
                 insert.bind_int(3, outcome.analysis.height);
-                insert.bind_int64(4, outcome.facts.size);
-                insert.bind_int64(5, outcome.facts.mtime);
-                insert.bind_int64(6, outcome.facts.mtime);
+                insert.bind_int64(4, facts.size);
+                insert.bind_int64(5, facts.mtime);
+                insert.bind_int64(6, facts.mtime);
                 insert.bind_int(7, 1);
                 insert.bind_int(8, 1);
                 insert.bind_int(9, 1);
                 insert.bind_int(10, 1);
-                insert.bind_text(11, outcome.facts.hashes.xxh3);
+                insert.bind_text(11, facts.hashes.xxh3);
                 insert.bind_text(12, "");
                 insert.bind_int64(13, (int64) time_t());
                 insert.bind_int(14, 0);

@@ -415,7 +415,8 @@ public class BatchImport : Object {
         file.sequence = outcome.sequence;
         file.path = file.file.get_path();
         file.is_video = request.is_video;
-        file.hashes = (outcome.facts != null) ? outcome.facts.hashes : null;
+        FileFacts? read = outcome.facts_of(0);
+        file.hashes = (read != null) ? read.hashes : null;
         file.error = outcome.error;
         ImportAnalysis? analysis = outcome.analysis;
         if (analysis != null) {
@@ -694,7 +695,8 @@ public class BatchImport : Object {
 #endif
             } else {
                 ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item = new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request.file.get_path(), request);
-                item.associated_path = (request.member_count > 1) ? request.file_of(1).get_path() : null;
+                for (int member = 1; member < request.member_count; member++)
+                    item.add_member(request.file_of(member).get_path());
                 items.add(item);
             }
         }
