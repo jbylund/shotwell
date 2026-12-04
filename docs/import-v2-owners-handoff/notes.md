@@ -370,3 +370,7 @@ kept: /work/run.rEkkgi /work/run.QYn8NO
 
 - P8 10 runs: main 0.690 vs 0.702 ms/file, files/s 1645 vs 1645; U 41 of 100; permutation p 0.42; pooled with the item 5 batch p 0.33.
 - 3 runs each, load 8-11: raw600 124.6 vs 120.0 files/s (main 1.018 vs 0.798); rawjpeg600 274.6 vs 292.7 (1.457 vs 0.605); rawjpeg600 lazy 216.6 vs 240.4 (1.303 vs 0.420); real3k 603.0 vs 594.8 (0.311 vs 0.297); real3k lazy 543.1 vs 567.3 (0.240 vs 0.269). RAW runs exit 1 in both builds: 55 skipped files, the same as the matrix.
+
+## P8, 30 more runs each (2026-12-03 21:09-21:21, load 4.4-7.0)
+
+- main 0.675 (own-base) vs 0.686 (own-i6) ms/file, U 519/900, permutation p 0.42; paired by run index i6 higher in 20/30 (sign p ~0.10). files/s 1649 vs 1705 (p 0.47). Owner: keep (not chasing ~1.5% main-thread time with the same throughput and simpler code).
