@@ -60,6 +60,7 @@
 - Counters after (own-i5): MAIN_RAW_DEVELOPMENT_READ 0 in all 9 (before 0/545/99 per developer); LIBRARY_PHOTO_GENERATE_THUMBNAILS 0 in all 9 (before 0). Wall times not comparable (other jobs ran at the same time).
 - Grep: RawDeveloper.develop() is called only in RawDevelopment; RawDevelopment.choose() is the only choice, called by Photo.set_raw_developer, RawDevelopment.make (worker), and LibraryImportStages.analyze (shows the camera JPEG?).
 
+- SHOTWELL with OMP_NUM_THREADS=1, own-base vs own-i5: raw600 SAME (545 photos, 545 backing, 0 differences), rawjpeg600 SAME (545 photos, 1090 backing, 0 differences).
 - Developer changed by hand (SHOTWELL_BENCHMARK_SET_DEVELOPER, own-base-dev vs own-i5d, OMP_NUM_THREADS=1, settle 8 s): 5/5 SAME: s1-n99-pairs CAMERA->SHOTWELL (198 backing rows each), SHOTWELL->EMBEDDED, SHOTWELL->CAMERA; raw600 EMBEDDED->CAMERA (436 backing), SHOTWELL->EMBEDDED (545 backing).
 
 ## Item 6 names, own-base side (names.sh run 2026-12-03 17:46, own-i6 aborted, see README)
@@ -205,3 +206,154 @@ Kept runs to delete (literal paths, in the work volume):
 - /work/run.y0zl6e /work/run.RU2XJ8
 - /work/run.r7bCcy /work/run.Q29d5S
 - /work/run.N6SMaf /work/run.ZoQnuw
+
+## Item 6 names listing, own-base vs own-i6 (after the TypeRegistration fix)
+
+```
+##### collide-pairs workers=1
+13 files in own-base, 13 in own-i6
+6d5
+< ./2024/08/08/IMG_0002.JPG 644
+7a7
+> ./2024/08/08/IMG_0002_1.JPG 644
+10d9
+< ./2024/08/08/IMG_0003.ORF 644
+12c11
+< ./2024/08/08/IMG_0004.JPG 644
+---
+> ./2024/08/08/IMG_0003_1.ORF 644
+13a13
+> ./2024/08/10/IMG_0004.JPG 644
+-- own-i6:
+./2024/08/08/IMG_0001.CR2 644
+./2024/08/08/IMG_0001.JPG 644
+./2024/08/08/IMG_0001_1.CR2 644
+./2024/08/08/IMG_0001_1.JPG 644
+./2024/08/08/IMG_0002.CR2 644
+./2024/08/08/IMG_0002_1.CR2 644
+./2024/08/08/IMG_0002_1.JPG 644
+./2024/08/08/IMG_0002_CR2_embedded.jpg 644
+./2024/08/08/IMG_0003.JPG 644
+./2024/08/08/IMG_0003_1.JPG 644
+./2024/08/08/IMG_0003_1.ORF 644
+./2024/08/10/IMG_0004.CR2 644
+./2024/08/10/IMG_0004.JPG 644
+kept: /work/run.8qJehw /work/run.Bx4o02
+##### collide-pairs workers=default
+13 files in own-base, 13 in own-i6
+6d5
+< ./2024/08/08/IMG_0002.JPG 644
+7a7
+> ./2024/08/08/IMG_0002_1.JPG 644
+12d11
+< ./2024/08/08/IMG_0004.JPG 644
+13a13
+> ./2024/08/10/IMG_0004.JPG 644
+-- own-i6:
+./2024/08/08/IMG_0001.CR2 644
+./2024/08/08/IMG_0001.JPG 644
+./2024/08/08/IMG_0001_1.CR2 644
+./2024/08/08/IMG_0001_1.JPG 644
+./2024/08/08/IMG_0002.CR2 644
+./2024/08/08/IMG_0002_1.CR2 644
+./2024/08/08/IMG_0002_1.JPG 644
+./2024/08/08/IMG_0002_CR2_embedded.jpg 644
+./2024/08/08/IMG_0003.JPG 644
+./2024/08/08/IMG_0003.ORF 644
+./2024/08/08/IMG_0003_1.JPG 644
+./2024/08/10/IMG_0004.CR2 644
+./2024/08/10/IMG_0004.JPG 644
+kept: /work/run.cyLxVZ /work/run.uQ8SYZ
+##### collide-pairs:SHOTWELL_BENCHMARK_LAZY_JOBS=1 workers=1
+13 files in own-base, 13 in own-i6
+6d5
+< ./2026/11/06/IMG_0002.JPG 644
+7a7
+> ./2026/11/06/IMG_0002_1.JPG 644
+10d9
+< ./2026/11/06/IMG_0003.ORF 644
+11a11
+> ./2026/11/06/IMG_0003_1.ORF 644
+-- own-i6:
+./2026/11/06/IMG_0001.CR2 644
+./2026/11/06/IMG_0001.JPG 644
+./2026/11/06/IMG_0001_1.CR2 644
+./2026/11/06/IMG_0001_1.JPG 644
+./2026/11/06/IMG_0002.CR2 644
+./2026/11/06/IMG_0002_1.CR2 644
+./2026/11/06/IMG_0002_1.JPG 644
+./2026/11/06/IMG_0002_CR2_embedded.jpg 644
+./2026/11/06/IMG_0003.JPG 644
+./2026/11/06/IMG_0003_1.JPG 644
+./2026/11/06/IMG_0003_1.ORF 644
+./2026/11/06/IMG_0004.CR2 644
+./2026/11/06/IMG_0004.JPG 644
+kept: /work/run.7p68iS /work/run.Xs4KxA
+##### collide-pairs:SHOTWELL_BENCHMARK_LAZY_JOBS=1 workers=default
+13 files in own-base, 13 in own-i6
+6d5
+< ./2026/11/06/IMG_0002.JPG 644
+7a7
+> ./2026/11/06/IMG_0002_1.JPG 644
+-- own-i6:
+./2026/11/06/IMG_0001.CR2 644
+./2026/11/06/IMG_0001.JPG 644
+./2026/11/06/IMG_0001_1.CR2 644
+./2026/11/06/IMG_0001_1.JPG 644
+./2026/11/06/IMG_0002.CR2 644
+./2026/11/06/IMG_0002_1.CR2 644
+./2026/11/06/IMG_0002_1.JPG 644
+./2026/11/06/IMG_0002_CR2_embedded.jpg 644
+./2026/11/06/IMG_0003.JPG 644
+./2026/11/06/IMG_0003.ORF 644
+./2026/11/06/IMG_0003_1.JPG 644
+./2026/11/06/IMG_0004.CR2 644
+./2026/11/06/IMG_0004.JPG 644
+kept: /work/run.tQIYUX /work/run.eMFBaz
+##### ambiguous workers=1
+9 files in own-base, 11 in own-i6
+3a4
+> ./2024/08/08/IMG_1_CR2_embedded.jpg 644
+6a8
+> ./2024/08/08/IMG_2_CR2_embedded.jpg 644
+kept: /work/run.em3Xwf /work/run.LVqIDe
+##### ambiguous workers=default
+9 files in own-base, 11 in own-i6
+3a4
+> ./2024/08/08/IMG_1_CR2_embedded.jpg 644
+6a8
+> ./2024/08/08/IMG_2_CR2_embedded.jpg 644
+kept: /work/run.xLw8qO /work/run.NHPbwe
+##### ambiguous:SHOTWELL_BENCHMARK_LAZY_JOBS=1 workers=1
+11 files in own-base, 11 in own-i6
+names and modes: the same
+kept: /work/run.zm8hhV /work/run.sQML13
+##### ambiguous:SHOTWELL_BENCHMARK_LAZY_JOBS=1 workers=default
+11 files in own-base, 11 in own-i6
+names and modes: the same
+kept: /work/run.84A3tt /work/run.Mz6jJx
+##### collide workers=1
+5 files in own-base, 5 in own-i6
+names and modes: the same
+kept: /work/run.bQv7tq /work/run.jFGwr4
+##### collide workers=default
+5 files in own-base, 5 in own-i6
+names and modes: the same
+kept: /work/run.eb4eII /work/run.U9Z1G7
+##### collide:SHOTWELL_BENCHMARK_LAZY_JOBS=1 workers=1
+5 files in own-base, 5 in own-i6
+names and modes: the same
+kept: /work/run.vxy6Zs /work/run.KonXdh
+##### collide:SHOTWELL_BENCHMARK_LAZY_JOBS=1 workers=default
+5 files in own-base, 5 in own-i6
+names and modes: the same
+kept: /work/run.rEkkgi /work/run.QYn8NO
+```
+
+- ambiguous, own-i5 vs own-i6, workers 1 and default: names and modes the same (11 files each). So the 2 extra *_CR2_embedded.jpg against own-base come from item 3 (decided), not item 6.
+- collide-pairs default workers, checksums: IMG_0003.ORF+IMG_0003.JPG are b's pair (c5f7.., 283d..), IMG_0003_1.JPG is a's lone JPEG (b715..): b's pair was written first, and its two names are claimed together.
+
+## Item 5, P8 (10 runs each, alternated, own-base vs own-i5)
+
+- main ms/file median: own-base 0.661 (0.645-0.745), own-i5 0.671 (0.651-0.739); files/s median 1688 vs 1690. Mann-Whitney U = 36 of 100 (5% two-sided needs <= 23): no difference that the runs can see. Load was high at the start (25) and fell to ~4 by run 4; the order alternated.
+- Owner's decision 2026-12-03: item 6's names kept (pairs share one stem and the RAW file's folder).
