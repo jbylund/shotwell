@@ -104,7 +104,7 @@ The cancelled case is not compared, only checked by its rules: in it, how many f
 **What changed** (read):
 - BatchImport's nested class `Library`, which `decide()` asks about the library, is now `LibraryImportView`, in `src/import/LibraryImportView.vala`.
 - It makes the index of the import when it is made: from the contents the library has (`get_known_hashes()`, which moves with it), or an empty one in a build without the detection of duplicates. BatchImport makes it when the import starts, where it made the index before.
-- The name follows `LibraryImportStages` (the library's `ImportStages`). It is close to its interface's, `ImportLibraryView`, which is a reason to choose another name if the owner wants one.
+- The name follows `LibraryImportStages` (the library's `ImportStages`). It is close to its interface's, `ImportLibraryView`; the owner kept it.
 - `decide()` and its test do not change.
 
 **Done when** (measured): the class is not in `BatchImport.vala` (grep), and the checks pass.
@@ -274,7 +274,7 @@ The benchmark hooks of step 0 are +46 lines, each in `#if BENCHMARK`. Step 2's +
 - **The same flush sizes in two builds** (step 3's last criterion) cannot be shown: the sizes depend on the workers' speed, and differ between two runs of one build. What is checked instead is that every flush follows the rule (step 3).
 - **The import by hand in the real app was not done.** I cannot use a GUI. The app ran headless in every check: the matrix's folder imports go through BatchImport as the library window's do, and the camera check goes through the camera page's code with the stand-in camera. What no check covers is the dialogs and the window as a person sees them. The owner waived it for this round (2026-12-04). It can be done later in the bench container with GTK's Broadway backend (`gtk4-broadwayd`, from `libgtk-4-bin`, not in the image yet), which shows the window in a browser on the Mac.
 - **The timers are counted as before.** Step 3 makes the queues 3 → 2 and keeps the timers at 2 while importing. The tick was already the only timer after the outcome, so there is no timer less.
-- **Names the owner may want to change:** `LibraryImportView` (close to its interface's name, `ImportLibraryView`) and `ImportListedFunc`.
+- **The names `LibraryImportView` and `ImportListedFunc`:** the owner kept them (2026-12-04).
 - **A change in what is counted:** the files that the listing cannot import now count as files of the import (step 3). What the observers see does not change (the progress totals are the same in the record), but `file_imports_to_perform` is larger by the number of those files.
 - **The start of an import stays in BatchImport** (step 4): the owner's decision, 2026-12-04.
 - **The speed cases were measured on a loaded machine.** With a gate on the load, P8, raw600 and rawjpeg600 lazy started their runs under a load of 5, and real3k's last 5 pairs and step 1's second 10 pairs under 8. None shows a difference. A quieter machine would give tighter numbers.
