@@ -215,7 +215,7 @@ void the_library_decides_in_its_order() {
         f.analyzed = false;
     });
 
-    // 2. not read, refused by its name
+    // 2. not read
     row("not read: cancelled", "FAILED USER_ABORT BY_SOURCE", (f, l, o) => {
         f.error = new IOError.CANCELLED("cancelled");
         f.hashes = null;
@@ -236,12 +236,6 @@ void the_library_decides_in_its_order() {
         f.error = new IOError.FAILED("Input/output error");
         f.hashes = null;
         f.analyzed = false;
-    });
-    row("refused by its name, before the library and without noting it", "FAILED NOT_AN_IMAGE BY_SOURCE",
-        (f, l, o) => {
-        f.kind = ImportAnalysisKind.REFUSED_BY_NAME;
-        f.analysis_result = ImportResult.NOT_AN_IMAGE;
-        l.photo = p;
     });
 
     // 3. what the library has: a file it has registered

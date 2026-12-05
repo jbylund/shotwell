@@ -52,6 +52,9 @@ public class ImportList {
         }
         
         pair_files();
+#if BENCHMARK
+        refuse_test_requests();
+#endif
     }
     
     // A job or a file that the listing does not import, for `err` if it is one. The first abort is the result of
@@ -126,9 +129,50 @@ public class ImportList {
                 
                 return;
             }
-            requests.add(new ImportRequest(job, file, copy_to_library, size));
+            
+            // a file that is not a photo or a video by its name is refused, and not read
+            ImportRequest request = new ImportRequest(job, file, copy_to_library, size);
+            if (!request.kind.is_imported()) {
+                if (request.kind == ImportFileKind.UNSUPPORTED)
+                    warning("Skipping %s: unrecognized file extension", file.get_path());
+                refuse(request, request.kind.refusal());
+                
+                return;
+            }
+            requests.add(request);
         }
     }
+    
+    // A request that is not imported, with `result`: it is reported as a failure of the listing, and its bytes are
+    // not in the total of the progress
+    private void refuse(ImportRequest request, ImportResult result) {
+        total_bytes -= request.listed_size;
+        fail(new BatchImportResult(request.job, request.file, request.job.get_source_identifier(),
+            request.file.get_path(), null, result));
+    }
+    
+#if BENCHMARK
+    // For the equivalence matrix: every n-th request fails (SHOTWELL_FAIL_EVERY), or is skipped as a file that is not
+    // one (SHOTWELL_SKIP_EVERY), counted in the order of the files, without being read
+    private void refuse_test_requests() {
+        int fail_every = LibraryImportStages.get_test_variable("SHOTWELL_FAIL_EVERY");
+        int skip_every = LibraryImportStages.get_test_variable("SHOTWELL_SKIP_EVERY");
+        if (fail_every <= 0 && skip_every <= 0)
+            return;
+        
+        Gee.List<ImportRequest> kept = new Gee.ArrayList<ImportRequest>();
+        for (int i = 0; i < requests.size; i++) {
+            int count = i + 1;
+            if (fail_every > 0 && count % fail_every == 0)
+                refuse(requests.get(i), ImportResult.FILE_ERROR);
+            else if (skip_every > 0 && count % skip_every == 0)
+                refuse(requests.get(i), ImportResult.NOT_A_FILE);
+            else
+                kept.add(requests.get(i));
+        }
+        requests = kept;
+    }
+#endif
     
     // The pairs of RAW files and JPEGs among `paths` (RawJpegPairing), with the extensions of the formats that
     // Shotwell knows: what the import pairs, and what the camera's page shows as pairs. The names that are

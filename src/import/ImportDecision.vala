@@ -9,9 +9,6 @@
 
 // What the workers of an import found a file to be
 public enum ImportAnalysisKind {
-    // not imported for a reason found before the file was looked into (what it is called, the test variables):
-    // the report names the job
-    REFUSED_BY_NAME,
     // not imported for a reason found in the file, or because a video that was written could not be made
     // ready: the report names the refused file
     REFUSED,
@@ -169,7 +166,7 @@ public class ImportDecision {
     // What the library decides about a file, in this order:
     //   1. the import was stopped by a failure: every file left that has no error, or that the stop cancelled, is
     //      a failure of it
-    //   2. a file that could not be read (or made), and a file refused by its name, is a failure
+    //   2. a file that could not be read (or made) is a failure
     //   3. what the library has to say about the contents: a duplicate is reported as one, whatever else is
     //      wrong with it, and a photo or a video in the trash or offline is brought back
     //   4. the analysis or the write failed
@@ -189,9 +186,6 @@ public class ImportDecision {
 
             return unread;
         }
-
-        if (file.analyzed && file.kind == ImportAnalysisKind.REFUSED_BY_NAME)
-            return failed(file.analysis_result, ImportReportNaming.BY_SOURCE);
 
         ImportDecision? known = ask_library(file, library, untrash_duplicates, mark_duplicates_online);
         if (known != null)

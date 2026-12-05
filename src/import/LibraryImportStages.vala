@@ -8,7 +8,8 @@
 // (ImportWritten). What the library decides about the outcomes is in BatchImport.
 
 // The kind of a file of an import, by its name: a photo of a format that Shotwell reads, a video, or a file that is
-// refused by its name. of() decides it, once, when the listing makes the request of the file.
+// refused by its name. of() decides it, once, when the listing makes the request of the file; the listing refuses
+// the others, which are not read (ImportList).
 public enum ImportFileKind {
     PHOTO,
     VIDEO,
@@ -29,9 +30,15 @@ public enum ImportFileKind {
         return Photo.is_file_image(file) ? UNSUPPORTED : NOT_AN_IMAGE;
     }
     
-    // what the walk of a folder gives to the import; a file given by itself is reported if it is refused
+    // what the listing gives to the import; a file given by itself that is not is reported as refused (refusal()),
+    // and the walk of a folder leaves it out
     public bool is_imported() {
         return this == PHOTO || this == VIDEO;
+    }
+    
+    // the result of a file that is refused by its name
+    public ImportResult refusal() {
+        return (this == UNSUPPORTED) ? ImportResult.UNSUPPORTED_FORMAT : ImportResult.NOT_AN_IMAGE;
     }
 }
 
@@ -120,8 +127,8 @@ public class ImportRequest : Object {
 }
 
 // What the workers of an import know of a file from its bytes (ImportAnalysisKind, in ImportDecision.vala). Each
-// kind has the fields that are set for it: `result` for the two kinds that are refused, `refused_file` for
-// REFUSED, `photo` for PHOTO, `video` for VIDEO. It is the one record of a refusal: analyze() refuses a file, and
+// kind has the fields that are set for it: `result` and `refused_file` for REFUSED, `photo` for PHOTO, `video` for
+// VIDEO. It is the one record of a refusal: analyze() refuses a file, and
 // the write refuses one that was written and then cannot be imported (refuse()); nothing else changes it.
 public class ImportAnalysis {
     public ImportAnalysisKind kind;
@@ -132,11 +139,6 @@ public class ImportAnalysis {
     
     private ImportAnalysis(ImportAnalysisKind kind) {
         this.kind = kind;
-    }
-    
-    public ImportAnalysis.refused_by_name(ImportResult result) {
-        this(ImportAnalysisKind.REFUSED_BY_NAME);
-        this.result = result;
     }
     
     public ImportAnalysis.refused(ImportResult result, File refused_file) {
@@ -246,9 +248,6 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     private ImportIndex index;
     private ImportJournal journal;
 #if BENCHMARK
-    // for the equivalence matrix: every n-th file fails, or is skipped
-    private int fail_every = 0;
-    private int skip_every = 0;
     // every n-th file that is written fails to be written (SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY)
     private int fail_write_every = 0;
 #endif
@@ -260,8 +259,6 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         this.index = index;
         this.journal = journal;
 #if BENCHMARK
-        fail_every = get_test_variable("SHOTWELL_FAIL_EVERY");
-        skip_every = get_test_variable("SHOTWELL_SKIP_EVERY");
         fail_write_every = get_test_variable("SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY");
 #endif
     }
@@ -309,7 +306,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     }
     
 #if BENCHMARK
-    private static int get_test_variable(string name) {
+    public static int get_test_variable(string name) {
         string value = Environment.get_variable(name);
         
         return (value == null || value.length == 0) ? 0 : int.parse(value);
@@ -332,33 +329,11 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     }
     
     // The analyzer of the file's kind: a photo's from its bytes (PhotoAnalyzer, which takes the format that the
-    // bytes have), a video's (VideoAnalysis), or none for a file refused by its name
+    // bytes have), or a video's (VideoAnalysis). The listing gives only photos and videos (ImportList).
     public override ImportAnalysis analyze(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item) throws Error {
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         File file = request.file;
-        
-        switch (request.kind) {
-            case ImportFileKind.NOT_AN_IMAGE:
-                return new ImportAnalysis.refused_by_name(ImportResult.NOT_AN_IMAGE);
-            
-            case ImportFileKind.UNSUPPORTED:
-                warning("Skipping %s: unrecognized file extension", file.get_path());
-                
-                return new ImportAnalysis.refused_by_name(ImportResult.UNSUPPORTED_FORMAT);
-            
-            default:
-                break;
-        }
-        
-#if BENCHMARK
-        // the test variables count the files, in the order of the files
-        int64 count = item.sequence + 1;
-        if (fail_every > 0 && count % fail_every == 0)
-            return new ImportAnalysis.refused_by_name(ImportResult.FILE_ERROR);
-        if (skip_every > 0 && count % skip_every == 0)
-            return new ImportAnalysis.refused_by_name(ImportResult.NOT_A_FILE);
-#endif
         
         if (index.is_duplicate(facts.hashes.xxh3, item.sequence, file))
             return new ImportAnalysis.skipped();
