@@ -125,7 +125,7 @@ So no file refused by its name is read at step 5. `layers.xcf` is `NOT_AN_IMAGE`
 
 ## Step 6: the design notes (`1744a3e9`)
 
-`import-v2-design.md` has an "As built (2026-12-05)" note at P6, P10, P12, P15, P16, section 4 and section 7, and section 5's note is new. P15 (pairing the camera files once) is not built: it was out of this round. The comment of `ImportIndex` no longer names tombstones, which it does not have.
+`import-pipeline-design.md` has an "As built (2026-12-05)" note at P6, P10, P12, P15, P16, section 4 and section 7, and section 5's note is new. P15 (pairing the camera files once) is not built: it was out of this round. The comment of `ImportIndex` no longer names tombstones, which it does not have.
 
 ## Speed
 
