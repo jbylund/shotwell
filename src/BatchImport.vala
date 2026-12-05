@@ -282,12 +282,11 @@ public class BatchImport : Object {
     }
     
     // What decide() needs to know about an outcome
-    private static ImportCase<ImportRequest> case_of(
+    private static ImportCase case_of(
         ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         ImportRequest request = outcome.source;
-        ImportCase<ImportRequest> file = new ImportCase<ImportRequest>();
+        ImportCase file = new ImportCase();
         file.file = reported_file(outcome);
-        file.source = request;
         file.sequence = outcome.sequence;
         file.path = file.file.get_path();
         file.is_video = request.is_video;
@@ -316,7 +315,7 @@ public class BatchImport : Object {
     
     // Does what ImportDecision.decide() said about the file of an outcome. Every file that is not imported is
     // reported here, after what the import made for it is undone; one that is imported goes on to its thumbnails.
-    private void apply(ImportDecision decision, ImportCase<ImportRequest> case_,
+    private void apply(ImportDecision decision, ImportCase case_,
         ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         ImportRequest request = outcome.source;
         ImportWritten? written = outcome.written;
@@ -361,7 +360,7 @@ public class BatchImport : Object {
     }
     
     // The report of a file that is not imported, as decide() says it is named
-    private static BatchImportResult failure_of(ImportDecision decision, ImportCase<ImportRequest> case_,
+    private static BatchImportResult failure_of(ImportDecision decision, ImportCase case_,
         ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         BatchImportJob job = outcome.source.job;
         File file = case_.file;
@@ -590,7 +589,7 @@ public class BatchImport : Object {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
 #endif
-        ImportCase<ImportRequest> case_ = case_of(outcome);
+        ImportCase case_ = case_of(outcome);
         apply(ImportDecision.decide(case_, library, abort_result, untrash_duplicates, mark_duplicates_online),
             case_, outcome);
     }

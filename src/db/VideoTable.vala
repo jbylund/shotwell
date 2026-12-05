@@ -438,63 +438,13 @@ public class VideoTable : DatabaseTable {
         return video_ids;
     }
     
-    // A row is matched on the hash of the algorithm that it has: by its XXH3 if it has one, and
-    // otherwise by its MD5 (a legacy row, see LegacyHashes).
-    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? hashes) {
-        bool have_hashes = hashes != null && !hashes.is_empty();
-        assert(file != null || have_hashes);
-        
-        string sql = "SELECT id FROM VideoTable WHERE";
-        bool first = true;
-        
-        if (file != null) {
-            sql += " filename=?";
-            first = false;
-        }
-        
-        if (have_hashes && hashes.xxh3 != null) {
-            sql += first ? " xxh3=?" : " OR xxh3=?";
-            first = false;
-        }
-        
-        if (have_hashes && hashes.md5 != null)
-            sql += first ? " (xxh3 IS NULL AND md5=?)" : " OR (xxh3 IS NULL AND md5=?)";
-        
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2(sql, -1, out stmt);
-        assert(res == Sqlite.OK);
-        
-        int col = 1;
-        
-        if (file != null) {
-            res = stmt.bind_text(col++, file.get_path());
-            assert(res == Sqlite.OK);
-        }
-        
-        if (have_hashes && hashes.xxh3 != null) {
-            res = stmt.bind_text(col++, hashes.xxh3);
-            assert(res == Sqlite.OK);
-        }
-        
-        if (have_hashes && hashes.md5 != null) {
-            res = stmt.bind_text(col++, hashes.md5);
-            assert(res == Sqlite.OK);
-        }
-        
-        return stmt;
-    }
-
+    // The videos whose file is `file`, or whose contents are `hashes` (DatabaseTable.get_duplicate_row_ids())
     public VideoID[] get_duplicate_ids(File? file, ContentHashes? hashes) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, hashes);
+        VideoID[] ids = {};
+        foreach (int64 id in get_duplicate_row_ids(file != null ? file.get_path() : null,
+            hashes != null ? hashes.xxh3 : null, hashes != null ? hashes.md5 : null))
+            ids += VideoID(id);
         
-        VideoID[] ids = new VideoID[0];
-
-        int res = stmt.step();
-        while (res == Sqlite.ROW) {
-            ids += VideoID(stmt.column_int64(0));
-            res = stmt.step();
-        }
-
         return ids;
     }
 

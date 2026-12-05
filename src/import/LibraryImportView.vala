@@ -4,7 +4,7 @@
 
 // What the library has, for ImportDecision.decide(): its collections and tables, and the contents of the files of
 // this import seen so far
-public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
+public class LibraryImportView : Object, ImportLibraryView {
     // the index of the workers: the contents the library had when the import started, and the first file of each
     // contents in this import
     public ImportIndex index { get; private set; }
@@ -92,11 +92,11 @@ public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
 #endif
     }
     
-    public int64 duplicate_photo_id(ImportRequest source, ContentHashes hashes) {
+    public int64 duplicate_photo_id(File file, ContentHashes hashes) {
 #if NO_DUPE_DETECTION
         return -1;
 #else
-        PhotoID[] ids = PhotoTable.get_instance().get_duplicate_ids(source.file, hashes, source.format);
+        PhotoID[] ids = PhotoTable.get_instance().get_duplicate_ids(file, hashes);
         
         return (ids.length > 0) ? ids[0].id : -1;
 #endif

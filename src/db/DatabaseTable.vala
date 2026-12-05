@@ -168,6 +168,46 @@ public abstract class DatabaseTable {
         this.table_name = table_name;
     }
     
+    // The ids of the rows of the table (of photos or of videos) whose file is at `path`, or whose contents have the
+    // hash `xxh3` or `md5`. Contents are the same when their hash is the row's: by the row's XXH3 if it has one, and
+    // otherwise by its MD5 (a legacy row, see LegacyHashes), as ContentHashes.matches() compares two hashes; the name
+    // of the file and its format do not count. So `md5` is only needed when a legacy row could be the same file.
+    protected int64[] get_duplicate_row_ids(string? path, string? xxh3, string? md5) {
+        assert(path != null || xxh3 != null || md5 != null);
+        
+        string[] terms = {};
+        string[] values = {};
+        if (path != null) {
+            terms += "filename=?";
+            values += path;
+        }
+        if (xxh3 != null) {
+            terms += "xxh3=?";
+            values += xxh3;
+        }
+        if (md5 != null) {
+            terms += "(xxh3 IS NULL AND md5=?)";
+            values += md5;
+        }
+        
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT id FROM %s WHERE %s".printf(table_name, string.joinv(" OR ", terms)), -1,
+            out stmt);
+        assert(res == Sqlite.OK);
+        for (int i = 0; i < values.length; i++) {
+            res = stmt.bind_text(i + 1, values[i]);
+            assert(res == Sqlite.OK);
+        }
+        
+        int64[] ids = {};
+        while ((res = stmt.step()) == Sqlite.ROW)
+            ids += stmt.column_int64(0);
+        if (res != Sqlite.DONE)
+            fatal("get_duplicate_row_ids %s".printf(table_name), res);
+        
+        return ids;
+    }
+    
     // This method will throw an error on an SQLite return code unless it's OK, DONE, or ROW, which
     // are considered normal results.
     protected static void throw_error(string method, int res) throws DatabaseError {

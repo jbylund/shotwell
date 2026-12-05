@@ -1092,87 +1092,13 @@ public class PhotoTable : DatabaseTable {
         return update_text_by_id(photo_id.id, "transformations", "");
     }
     
-    // Use PhotoFileFormat.UNKNOWN if not to search for matching file format; it's only used if
-    // searching for hash duplicates.
-    //
-    // A row is matched on the hash of the algorithm that it has: by its XXH3 if it has one, and
-    // otherwise by its MD5 (a legacy row, see LegacyHashes). So the MD5 in the hashes is only
-    // needed when a legacy row could be the same file. (Thumbnails are matched by the same rule:
-    // get_thumbnail_duplicates().)
-    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? full, PhotoFileFormat file_format) {
-        bool have_full = full != null && !full.is_empty();
-        assert(file != null || have_full);
+    // The photos whose file is `file`, or whose contents are `hashes` (DatabaseTable.get_duplicate_row_ids())
+    public PhotoID[] get_duplicate_ids(File? file, ContentHashes? hashes) {
+        PhotoID[] ids = {};
+        foreach (int64 id in get_duplicate_row_ids(file != null ? file.get_path() : null,
+            hashes != null ? hashes.xxh3 : null, hashes != null ? hashes.md5 : null))
+            ids += PhotoID(id);
         
-        Gee.ArrayList<string> values = new Gee.ArrayList<string>();
-        Gee.ArrayList<string> terms = new Gee.ArrayList<string>();
-        
-        if (have_full) {
-            if (full.xxh3 != null) {
-                terms.add("xxh3=?");
-                values.add(full.xxh3);
-            }
-            
-            if (full.md5 != null) {
-                terms.add("(xxh3 IS NULL AND md5=?)");
-                values.add(full.md5);
-            }
-        }
-        
-        string sql = "SELECT id FROM PhotoTable WHERE";
-        bool first = true;
-        
-        if (file != null) {
-            sql += " filename=?";
-            first = false;
-        }
-        
-        if (terms.size > 0) {
-            sql += first ? " ((" : " OR ((";
-            sql += string.joinv(" OR ", terms.to_array());
-            sql += ")";
-            
-            if (file_format != PhotoFileFormat.UNKNOWN)
-                sql += " AND file_format=?";
-            
-            sql += ")";
-        }
-        
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2(sql, -1, out stmt);
-        assert(res == Sqlite.OK);
-        
-        int col = 1;
-        
-        if (file != null) {
-            res = stmt.bind_text(col++, file.get_path());
-            assert(res == Sqlite.OK);
-        }
-        
-        // the values were added in the order of the terms
-        foreach (string value in values) {
-            res = stmt.bind_text(col++, value);
-            assert(res == Sqlite.OK);
-        }
-        
-        if (terms.size > 0 && file_format != PhotoFileFormat.UNKNOWN) {
-            res = stmt.bind_int(col++, file_format.serialize());
-            assert(res == Sqlite.OK);
-        }
-
-        return stmt;
-    }
-
-    public PhotoID[] get_duplicate_ids(File? file, ContentHashes? full, PhotoFileFormat file_format) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, full, file_format);
-        
-        PhotoID[] ids = new PhotoID[0];
-
-        int res = stmt.step();
-        while (res == Sqlite.ROW) {
-            ids += PhotoID(stmt.column_int64(0));
-            res = stmt.step();
-        }
-
         return ids;
     }
     

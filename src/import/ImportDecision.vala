@@ -34,15 +34,15 @@ public enum ImportLibraryState {
 }
 
 // What decide() asks the library. The photos and the videos are opaque to it: it gives them back in the decision.
-public interface ImportLibraryView<S> : Object {
+public interface ImportLibraryView : Object {
     // The photo, or the video, that has `file`, and how; null if there is none
     public abstract Object? photo_of_file(File file, out ImportLibraryState state);
     public abstract Object? video_of_file(File file, out ImportLibraryState state);
 
-    // The id of the first video, or photo, of the library with this file or these contents, or -1 if there is none;
-    // a photo by the source of the file (ImportCase.source), which knows its format
+    // The id of the first video, or photo, of the library with this file or these contents, or -1 if there is none
+    // (DatabaseTable.get_duplicate_row_ids(): the same contents whatever the file is named)
     public abstract int64 duplicate_video_id(File file, ContentHashes hashes);
-    public abstract int64 duplicate_photo_id(S source, ContentHashes hashes);
+    public abstract int64 duplicate_photo_id(File file, ContentHashes hashes);
 
     // Whether the master file of a photo or a video of the library is on the disk, and is not `copy`: the file
     // that this import wrote, which can have the name of a master that is gone
@@ -61,10 +61,9 @@ public interface ImportLibraryView<S> : Object {
 }
 
 // What decide() knows about one outcome of the pipeline
-public class ImportCase<S> {
-    // the file, its source (what the source of the import knows about it), and its place in the order of the files
+public class ImportCase {
+    // the file, and its place in the order of the files
     public File? file = null;
-    public S source;
     public int64 sequence = -1;
     // how the report names the file otherwise: its path (or the job's destination)
     public string path = "";
@@ -177,7 +176,7 @@ public class ImportDecision {
     //   5. a file refused for what is in it (or a video that could not be made ready), or one that the workers
     //      took for a duplicate that the library no longer has
     //   6. the file is imported
-    public static ImportDecision decide<S>(ImportCase<S> file, ImportLibraryView<S> library, ImportResult abort_result,
+    public static ImportDecision decide(ImportCase file, ImportLibraryView library, ImportResult abort_result,
         bool untrash_duplicates, bool mark_duplicates_online) {
         if (abort_result != ImportResult.SUCCESS && (file.error == null || file.error is IOError.CANCELLED))
             return failed(abort_result, ImportReportNaming.BY_SOURCE);
@@ -226,7 +225,7 @@ public class ImportDecision {
     }
 
     // Step 3: null if the library has nothing to say about the file
-    private static ImportDecision? ask_library<S>(ImportCase<S> file, ImportLibraryView<S> library,
+    private static ImportDecision? ask_library(ImportCase file, ImportLibraryView library,
         bool untrash_duplicates, bool mark_duplicates_online) {
         File path = file.file;
         ContentHashes hashes = file.hashes;
@@ -271,7 +270,7 @@ public class ImportDecision {
             return duplicate;
         }
 
-        int64 photo_id = library.duplicate_photo_id(file.source, hashes);
+        int64 photo_id = library.duplicate_photo_id(path, hashes);
         if (photo_id < 0)
             return null;
 
@@ -304,7 +303,7 @@ public class ImportDecision {
 
     // A file that is copied into the library brings back a photo or a video whose master is still there in place:
     // nothing of the copy is kept
-    private static ImportDecision revive_from<S>(ImportCase<S> file, ImportLibraryView<S> library, Object source,
+    private static ImportDecision revive_from(ImportCase file, ImportLibraryView library, Object source,
         bool is_video, ImportRevival revival) {
         ImportDecision decision = revive(source, is_video, revival);
         decision.in_place = file.copied && library.has_master_file(source, file.copy);
