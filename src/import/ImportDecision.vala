@@ -39,11 +39,9 @@ public interface ImportLibraryView<S> : Object {
     public abstract Object? photo_of_file(File file, out ImportLibraryState state);
     public abstract Object? video_of_file(File file, out ImportLibraryState state);
 
-    // Whether the library has a video, or a photo, with this file or these contents, and the id of the first
-    public abstract bool is_duplicate_video(File file, ContentHashes hashes);
+    // The id of the first video, or photo, of the library with this file or these contents, or -1 if there is none;
+    // a photo by the source of the file (ImportCase.source), which knows its format
     public abstract int64 duplicate_video_id(File file, ContentHashes hashes);
-    // by the source of the file (ImportCase.source), which knows its format
-    public abstract bool is_duplicate_photo(S source, ContentHashes hashes);
     public abstract int64 duplicate_photo_id(S source, ContentHashes hashes);
 
     // Whether the master file of a photo or a video of the library is on the disk, and is not `copy`: the file
@@ -246,7 +244,8 @@ public class ImportDecision {
         }
 
         // a video with these contents: brought back if it is offline
-        if (file.is_video && library.is_duplicate_video(path, hashes)) {
+        int64 video_id = file.is_video ? library.duplicate_video_id(path, hashes) : -1;
+        if (video_id >= 0) {
             if (mark_duplicates_online) {
                 Object? offline = library.offline_video_of_file(path);
                 if (offline == null)
@@ -256,7 +255,7 @@ public class ImportDecision {
             }
 
             ImportDecision duplicate = exists();
-            duplicate.duplicate_video_id = library.duplicate_video_id(path, hashes);
+            duplicate.duplicate_video_id = video_id;
 
             return duplicate;
         }
@@ -270,7 +269,8 @@ public class ImportDecision {
             return duplicate;
         }
 
-        if (!library.is_duplicate_photo(file.source, hashes))
+        int64 photo_id = library.duplicate_photo_id(file.source, hashes);
+        if (photo_id < 0)
             return null;
 
         // a photo with these contents: brought back if it is in the trash or offline. A photo in the trash whose
@@ -295,7 +295,7 @@ public class ImportDecision {
             return revive_from(file, library, revived, false, revival);
 
         ImportDecision duplicate = exists();
-        duplicate.duplicate_photo_id = library.duplicate_photo_id(file.source, hashes);
+        duplicate.duplicate_photo_id = photo_id;
 
         return duplicate;
     }

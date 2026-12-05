@@ -199,18 +199,18 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         }
     }
 
-    public static bool is_duplicate(File? file, ContentHashes? full_hashes) {
-        assert(file != null || (full_hashes != null && !full_hashes.is_empty()));
-#if !NO_DUPE_DETECTION
-        return VideoTable.get_instance().has_duplicate(file, full_hashes);
-#else
-        return false;
-#endif
-    }
-
     // The source id of the video with `video_id`, which names its thumbnails, also before its row is made
     public static string thumbnail_name_for(VideoID video_id) {
         return ("%s-%016" + int64.FORMAT_MODIFIER + "x").printf(TYPENAME, video_id.id);
+    }
+    
+    // The id that thumbnail_name_for() gave `name` (without its extension), or an invalid id if it is not such a name
+    public static VideoID id_of_thumbnail_name(string name) {
+        string prefix = TYPENAME + "-";
+        if (!name.has_prefix(prefix) || name.length != prefix.length + 16)
+            return VideoID();
+        
+        return VideoID(int64.parse(name.substring(prefix.length), 16));
     }
 
     // `reserved`: the id the row is to have (VideoTable.reserve_id()), or none for the next one

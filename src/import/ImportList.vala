@@ -36,8 +36,7 @@ public class ImportList {
                 abort_result = ImportResult.USER_ABORT;
             
             if (abort_result != ImportResult.SUCCESS) {
-                fail(new BatchImportResult(job, null, job.get_source_identifier(), job.get_dest_identifier(), null,
-                    abort_result));
+                fail(new BatchImportResult.of_job(job, abort_result));
                 
                 continue;
             }
@@ -55,23 +54,23 @@ public class ImportList {
         pair_files();
     }
     
-    private void fail(BatchImportResult result) {
-        if (result.result.is_abort() && abort_result == ImportResult.SUCCESS)
-            abort_result = result.result;
-        else
+    // A job or a file that the listing does not import, for `err` if it is one. The first abort is the result of
+    // every job after it.
+    private void fail(BatchImportResult result, Error? err = null) {
+        bool first_abort = result.result.is_abort() && abort_result == ImportResult.SUCCESS;
+        if (err != null)
+            warning("Import error %s: %s (%s)", result.src_identifier, err.message, result.result.to_string());
+        else if (!first_abort)
             warning("Import failure %s: %s", result.src_identifier, result.result.to_string());
+        if (first_abort)
+            abort_result = result.result;
         
         failures.add(result);
     }
     
     private void fail_with(BatchImportJob job, File? file, string src_identifier, string dest_identifier, Error err) {
-        ImportResult result = ImportResult.convert_error(err, ImportResult.FILE_ERROR);
-        warning("Import error %s: %s (%s)", src_identifier, err.message, result.to_string());
-        if (result.is_abort() && abort_result == ImportResult.SUCCESS)
-            abort_result = result;
-        
-        failures.add(new BatchImportResult.from_error(job, file, src_identifier, dest_identifier, err,
-            ImportResult.FILE_ERROR));
+        fail(new BatchImportResult.from_error(job, file, src_identifier, dest_identifier, err, ImportResult.FILE_ERROR),
+            err);
     }
     
     private void list(BatchImportJob job) throws Error {
@@ -86,8 +85,7 @@ public class ImportList {
             File dir;
             bool copy_to_library;
             if (!job.prepare(out dir, out copy_to_library)) {
-                fail(new BatchImportResult(job, null, job.get_source_identifier(), job.get_dest_identifier(), null,
-                    ImportResult.FILE_ERROR));
+                fail(new BatchImportResult.of_job(job, ImportResult.FILE_ERROR));
                 
                 return;
             }
@@ -122,8 +120,7 @@ public class ImportList {
             if (job.downloads())
                 file = File.new_for_path(job.get_path()).get_child(job.get_basename());
             else if (!job.prepare(out file, out copy_to_library)) {
-                fail(new BatchImportResult(job, null, job.get_source_identifier(), job.get_dest_identifier(), null,
-                    ImportResult.FILE_ERROR));
+                fail(new BatchImportResult.of_job(job, ImportResult.FILE_ERROR));
                 
                 return;
             }

@@ -14,13 +14,16 @@ private class CompletedImportObject {
     // what was written for it, whose files are taken off the LibraryMonitor's blacklist when the photo is in the
     // collections of the library
     public ImportMadeFiles made;
+    // its part of the progress (BatchImport.progress_size())
+    public uint64 size;
     
     public CompletedImportObject(MediaSource source, BatchImportJob original_job, Gdk.Pixbuf? user_preview,
-        ImportMadeFiles made) {
+        ImportMadeFiles made, uint64 size) {
         this.source = source;
         this.original_job = original_job;
         this.user_preview = user_preview;
         this.made = made;
+        this.size = size;
     }
 }
 
@@ -178,27 +181,20 @@ public class BatchImport : Object {
         }
     }
     
-    // The part of the progress of a file that is not imported: its size, unless the import was stopped before it
-    private static uint64 failed_size(BatchImportResult import_result) {
-        if (import_result.result == ImportResult.SUCCESS || import_result.file == null
-            || import_result.result.is_abort())
-            return 0;
+    // The part of the progress of a file of the pipeline: its size as it was read (of its first file, for a
+    // RAW+JPEG pair), or 0 if it was not read
+    private static uint64 progress_size(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+        FileFacts? read = outcome.facts_of(0);
         
-        try {
-            // A BatchImportResult file is guaranteed to be a single file
-            return query_total_file_size(import_result.file);
-        } catch (Error err) {
-            warning("Unable to query file size of %s: %s", import_result.file.get_path(), err.message);
-            
-            return 0;
-        }
+        return (read != null && read.size > 0) ? (uint64) read.size : 0;
     }
     
+    // the failures of the listing, which read no file
     private bool report_failures(Gee.List<BatchImportResult> failures) {
         bool proceed = true;
         
         foreach (BatchImportResult import_result in failures) {
-            if (!file_failed(import_result))
+            if (!file_failed(import_result, 0))
                 proceed = false;
         }
         
@@ -325,6 +321,7 @@ public class BatchImport : Object {
         ImportWritten? written = outcome.written;
         BatchImportJob job = request.job;
         File file = case_.file;
+        uint64 size = progress_size(outcome);
         
         if (decision.warning != null)
             warning("%s", decision.warning);
@@ -338,25 +335,25 @@ public class BatchImport : Object {
         
         switch (decision.kind) {
             case ImportDecisionKind.FAILED:
-                report_outcome_failure(failure_of(decision, case_, outcome));
+                report_outcome_failure(failure_of(decision, case_, outcome), size);
                 break;
             
             case ImportDecisionKind.EXISTS:
                 if (decision.mark_online != null)
                     ((MediaSource) decision.mark_online).mark_online();
-                file_failed(result_of(job, file, ImportResult.PHOTO_EXISTS, duplicate_of(decision)));
+                file_failed(result_of(job, file, ImportResult.PHOTO_EXISTS, duplicate_of(decision)), size);
                 break;
             
             case ImportDecisionKind.REVIVED:
                 MediaSource source = revive(decision, master);
                 manifest.imported.add(source);
                 manifest.add_result(result_of(job, file, ImportResult.SUCCESS));
-                file_done(source.get_filesize());
+                file_done(size);
                 break;
             
             case ImportDecisionKind.IMPORT:
                 report_progress(0);
-                import_ready(request, outcome.analysis, written);
+                import_ready(request, outcome.analysis, written, size);
                 break;
         }
     }
@@ -432,26 +429,26 @@ public class BatchImport : Object {
         return photo;
     }
     
-    // A file is done, and not imported. False for a failure that stops the import (report_failure()).
-    private bool file_failed(BatchImportResult result) {
+    // A file is done, and not imported: its part of the progress is `size`, unless the import was stopped before
+    // it. False for a failure that stops the import (report_failure()).
+    private bool file_failed(BatchImportResult result, uint64 size) {
         bool proceed = report_failure(result);
-        file_done(failed_size(result));
+        file_done(result.result.is_abort() ? 0 : size);
         
         return proceed;
     }
     
     // Puts a file that has been copied and prepared into the library: its row, its tombstone, the RAW developer
     // and the association of its RAW+JPEG pair. What is left to do for it is its thumbnails.
-    private void import_ready(ImportRequest request, ImportAnalysis analysis, ImportWritten written) {
+    private void import_ready(ImportRequest request, ImportAnalysis analysis, ImportWritten written, uint64 size) {
         // the user cancelled the import: a file whose outcome comes after that is not imported (no row is made for
         // it), as the writer of the thumbnails did not import a photo whose job it had not run yet
         if (cancellable.is_cancelled()) {
-            not_imported(request, written, ImportResult.USER_ABORT);
+            not_imported(request, written, ImportResult.USER_ABORT, size);
             
             return;
         }
         
-        PhotoAnalysis? photo_analysis = analysis.photo;
         Tombstone? tombstone = Tombstone.global.locate(written.file);
         if (tombstone != null)
             Tombstone.global.resurrect(tombstone);
@@ -459,69 +456,25 @@ public class BatchImport : Object {
         // import ready photos into database
         MediaSource? source = null;
         ImportResult result;
-        bool regenerate_thumbnails = false;
         if (request.is_video) {
             result = Video.import_create(written.video_row, out source, written.video_id);
         } else {
             // the row is the analysis's, with the file that was written
+            PhotoAnalysis photo_analysis = analysis.photo;
             PhotoRow row = photo_analysis.row;
             row.master.filepath = written.file.get_path();
             row.master.timestamp = written.final_timestamp;
             result = LibraryPhoto.import_create(row, photo_analysis.keywords,
                 photo_analysis.hierarchical_keywords, out source, written.photo_id);
-            if (result != ImportResult.SUCCESS) {
-                not_imported(request, written, result);
-                
-                return;
-            }
-            
-            Photo photo = source as Photo;
-            // the worker made the thumbnails from the image the photo shows; setting its developer and its
-            // orientation to what that image says must not make them again
-            LibraryPhoto library_photo = source as LibraryPhoto;
-            library_photo.block_thumbnail_generation = true;
-            
-            // the camera JPEG of a pair, which the worker read, is the photo's CAMERA development
-            if (written.camera_development != null) {
-                debug("Associating %s with sibling %s", photo.get_file().get_path(),
-                    written.camera_jpeg.get_path());
-                try {
-                    // no notification, which would regenerate the thumbnails; see below
-                    photo.add_development(written.camera_development, false);
-                } catch (Error e) {
-                    warning("Unable to associate JPEG with RAW. File: %s Error: %s",
-                        written.camera_jpeg.get_path(), e.message);
-                }
-            }
-            
-            // the developer of a RAW file and its development, which the worker chose and made for the default
-            // developer; the photo chooses again by the same rule, and develops itself only if it has not the
-            // camera JPEG that the worker expected
-            if (written.raw_development != null) {
-                RawDevelopment development = written.raw_development;
-                photo.set_default_raw_developer(development.developer);
-                photo.set_raw_developer(development.wanted, false, false, development);
-                
-                // set_raw_developer() made a different development than the import worker
-                development.delete_if_unused();
-            }
-            
-            // The import worker made the thumbnails of a RAW+JPEG pair from the image it
-            // expected the photo to show. If the photo shows anything else, they are
-            // regenerated from what it shows once they have been written
-            if (written.camera_jpeg != null) {
-                BackingPhotoRow? thumbnails_backing = written.thumbnails.backing;
-                regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(
-                    written.thumbnails.developer, thumbnails_backing);
-            }
-            library_photo.block_thumbnail_generation = false;
         }
         
         if (result != ImportResult.SUCCESS) {
-            not_imported(request, written, result);
+            not_imported(request, written, result, size);
             
             return;
         }
+        
+        bool regenerate_thumbnails = !request.is_video && add_developments((LibraryPhoto) source, written);
         
         // the thumbnails are written already, under the id of the row (LibraryImportStages.write_thumbnails())
         manifest.imported.add(source);
@@ -533,15 +486,60 @@ public class BatchImport : Object {
         
         Gdk.Pixbuf? preview = request.is_video ? written.video_thumbnails.get(ThumbnailCache.Size.LARGEST)
             : written.thumbnails.get_preview();
-        handover.add(new CompletedImportObject(source, request.job, preview, written.made));
+        handover.add(new CompletedImportObject(source, request.job, preview, written.made, size));
+    }
+    
+    // The developments of a photo that the worker read or made: the camera JPEG of a RAW+JPEG pair, and the
+    // developer of a RAW file and its development. True if the photo shows another image than the one the worker
+    // made its thumbnails from, which are then made again.
+    private static bool add_developments(LibraryPhoto photo, ImportWritten written) {
+        // the worker made the thumbnails from the image the photo shows; setting its developer and its
+        // orientation to what that image says must not make them again
+        photo.block_thumbnail_generation = true;
+        
+        // the camera JPEG of a pair, which the worker read, is the photo's CAMERA development
+        if (written.camera_development != null) {
+            debug("Associating %s with sibling %s", photo.get_file().get_path(), written.camera_jpeg.get_path());
+            try {
+                // no notification, which would regenerate the thumbnails; see below
+                photo.add_development(written.camera_development, false);
+            } catch (Error e) {
+                warning("Unable to associate JPEG with RAW. File: %s Error: %s", written.camera_jpeg.get_path(),
+                    e.message);
+            }
+        }
+        
+        // the developer of a RAW file and its development, which the worker chose and made for the default
+        // developer; the photo chooses again by the same rule, and develops itself only if it has not the
+        // camera JPEG that the worker expected
+        if (written.raw_development != null) {
+            RawDevelopment development = written.raw_development;
+            photo.set_default_raw_developer(development.developer);
+            photo.set_raw_developer(development.wanted, false, false, development);
+            
+            // set_raw_developer() made a different development than the import worker
+            development.delete_if_unused();
+        }
+        
+        // the worker made the thumbnails of a RAW+JPEG pair from the image it expected the photo to show; if the
+        // photo shows anything else, they are made again from what it shows once they have been written
+        bool regenerate = false;
+        if (written.camera_jpeg != null) {
+            BackingPhotoRow? thumbnails_backing = written.thumbnails.backing;
+            regenerate = thumbnails_backing == null
+                || !photo.is_untransformed_development(written.thumbnails.developer, thumbnails_backing);
+        }
+        photo.block_thumbnail_generation = false;
+        
+        return regenerate;
     }
     
     // The library refused a file that was copied and made ready: what was made for it is not wanted
-    private void not_imported(ImportRequest request, ImportWritten written, ImportResult result) {
+    private void not_imported(ImportRequest request, ImportWritten written, ImportResult result, uint64 size) {
         debug("on_import_file_completed: %s", result.to_string());
         
         written.made.undo();
-        file_failed(result_of(request.job, written.file, result));
+        file_failed(result_of(request.job, written.file, result), size);
     }
     
     //
@@ -573,8 +571,8 @@ public class BatchImport : Object {
         }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000);
     }
     
-    private void report_outcome_failure(BatchImportResult result) {
-        file_failed(result);
+    private void report_outcome_failure(BatchImportResult result, uint64 size) {
+        file_failed(result, size);
         
         if (result.result.is_nonuser_abort() && abort_result == ImportResult.SUCCESS) {
             abort_result = result.result;
@@ -710,12 +708,7 @@ public class BatchImport : Object {
 #if BENCHMARK
             signal_scope = null;
 #endif
-            // If we have a photo, use master size. For RAW import, we might end up with reporting
-            // the size of the (much smaller) JPEG which will look like no progress at all
-            if (completed_object.source is PhotoSource)
-                file_done(((PhotoSource) completed_object.source).get_master_filesize());
-            else
-                file_done(completed_object.source.get_filesize());
+            file_done(completed_object.size);
         }
         
         if (handed_over >= READY_SOURCES_COUNT_OVERFLOW || cancellable.is_cancelled())

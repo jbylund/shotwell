@@ -82,20 +82,24 @@ public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
         return video;
     }
     
-    public bool is_duplicate_video(File file, ContentHashes hashes) {
-        return Video.is_duplicate(file, hashes);
-    }
-    
     public int64 duplicate_video_id(File file, ContentHashes hashes) {
-        return VideoTable.get_instance().get_duplicate_ids(file, hashes)[0].id;
-    }
-    
-    public bool is_duplicate_photo(ImportRequest source, ContentHashes hashes) {
-        return Photo.is_duplicate(source.file, null, hashes, source.format);
+#if NO_DUPE_DETECTION
+        return -1;
+#else
+        VideoID[] ids = VideoTable.get_instance().get_duplicate_ids(file, hashes);
+        
+        return (ids.length > 0) ? ids[0].id : -1;
+#endif
     }
     
     public int64 duplicate_photo_id(ImportRequest source, ContentHashes hashes) {
-        return PhotoTable.get_instance().get_duplicate_ids(source.file, null, hashes, source.format)[0].id;
+#if NO_DUPE_DETECTION
+        return -1;
+#else
+        PhotoID[] ids = PhotoTable.get_instance().get_duplicate_ids(source.file, null, hashes, source.format);
+        
+        return (ids.length > 0) ? ids[0].id : -1;
+#endif
     }
     
     public Object? offline_video_of_file(File file) {

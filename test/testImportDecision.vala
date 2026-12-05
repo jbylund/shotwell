@@ -45,20 +45,12 @@ class FakeLibrary : Object, ImportLibraryView<Object?> {
         return video;
     }
 
-    public bool is_duplicate_video(File file, ContentHashes hashes) {
-        return duplicate_video;
-    }
-
     public int64 duplicate_video_id(File file, ContentHashes hashes) {
-        return 7;
-    }
-
-    public bool is_duplicate_photo(Object? source, ContentHashes hashes) {
-        return duplicate_photo;
+        return duplicate_video ? 7 : -1;
     }
 
     public int64 duplicate_photo_id(Object? source, ContentHashes hashes) {
-        return 5;
+        return duplicate_photo ? 5 : -1;
     }
 
     public bool has_master_file(Object source, File? copy) {

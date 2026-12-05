@@ -40,6 +40,11 @@ public class BatchImportResult {
         this.result = result;
     }
     
+    // The result of a whole job, named by its identifiers
+    public BatchImportResult.of_job(BatchImportJob job, ImportResult result) {
+        this(job, null, job.get_source_identifier(), job.get_dest_identifier(), null, result);
+    }
+    
     public BatchImportResult.from_error(BatchImportJob job, File? file, string src_identifier,
         string dest_identifier, Error err, ImportResult default_result) {
         this.job = job;

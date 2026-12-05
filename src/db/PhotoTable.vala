@@ -1181,24 +1181,6 @@ public class PhotoTable : DatabaseTable {
         return stmt;
     }
 
-    public bool has_duplicate(File? file, ContentHashes? thumbnail, ContentHashes? full,
-        PhotoFileFormat file_format) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail, full, file_format);
-        int res = stmt.step();
-        
-        if (res == Sqlite.DONE) {
-            // not found
-            return false;
-        } else if (res == Sqlite.ROW) {
-            // at least one found
-            return true;
-        } else {
-            fatal("has_duplicate", res);
-            
-            return false;
-        }
-    }
-    
     public PhotoID[] get_duplicate_ids(File? file, ContentHashes? thumbnail, ContentHashes? full,
         PhotoFileFormat file_format) {
         Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail, full, file_format);

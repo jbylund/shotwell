@@ -1401,6 +1401,14 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         return ("%s%016" + int64.FORMAT_MODIFIER + "x").printf(TYPENAME, photo_id.id);
     }
     
+    // The id that thumbnail_name_for() gave `name` (without its extension), or an invalid id if it is not such a name
+    public static PhotoID id_of_thumbnail_name(string name) {
+        if (!name.has_prefix(TYPENAME) || name.length != TYPENAME.length + 16)
+            return PhotoID();
+        
+        return PhotoID(int64.parse(name.substring(TYPENAME.length), 16));
+    }
+    
     // Use this only if the master file's modification time has been changed (i.e. touched)
     public void set_master_timestamp(FileInfo info) {
         var modification = coarsify_date_time(info.get_modification_date_time());
@@ -1490,18 +1498,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
         
         return false;
-    }
-    
-    // This is not thread-safe.  Obviously, at least one field must be non-null for this to be
-    // effective, although there is no guarantee that any one will be sufficient.  file_format
-    // should be UNKNOWN if not to require matching file formats.
-    public static bool is_duplicate(File? file, ContentHashes? thumbnail, ContentHashes? full,
-        PhotoFileFormat file_format) {
-#if !NO_DUPE_DETECTION
-        return PhotoTable.get_instance().has_duplicate(file, thumbnail, full, file_format);
-#else
-        return false;
-#endif
     }
     
     protected static PhotoID[]? get_duplicate_ids(File? file, ContentHashes? thumbnail,

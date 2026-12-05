@@ -484,23 +484,6 @@ public class VideoTable : DatabaseTable {
         return stmt;
     }
 
-    public bool has_duplicate(File? file, ContentHashes? hashes) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, hashes);
-        int res = stmt.step();
-        
-        if (res == Sqlite.DONE) {
-            // not found
-            return false;
-        } else if (res == Sqlite.ROW) {
-            // at least one found
-            return true;
-        } else {
-            fatal("VideoTable.has_duplicate", res);
-        }
-        
-        return false;
-    }
-    
     public VideoID[] get_duplicate_ids(File? file, ContentHashes? hashes) {
         Sqlite.Statement stmt = get_duplicate_stmt(file, hashes);
         
