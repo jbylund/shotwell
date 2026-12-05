@@ -213,10 +213,13 @@ public class ImportListJob : BackgroundJob {
         list = new ImportList(jobs, skip, get_cancellable());
     }
     
-    // on the main loop, when the job is done or cancelled
+    // on the main loop, when the job is done or cancelled. A job cancelled before it ran has no list: its list is
+    // made here, which fails every job of the import as cancelled and reads nothing.
     private static void on_listed(BackgroundJob background_job) {
         ImportListJob job = (ImportListJob) background_job;
         Source.remove(job.working_id);
+        if (job.list == null)
+            job.list = new ImportList(job.jobs, job.skip, job.get_cancellable());
         job.listed(job.list, job.is_cancelled());
     }
 }
