@@ -212,10 +212,11 @@ public class ImportDecision {
 
             case ImportAnalysisKind.SKIPPED:
                 // the contents were known when the file was looked at, and are not any more (the photo has been
-                // removed since): nothing was made for the file
+                // removed since, or the earlier file of the import that had them was not imported): nothing was
+                // made for the file
                 ImportDecision gone = failed(ImportResult.FILE_ERROR, ImportReportNaming.BY_SOURCE);
-                gone.warning = "Not importing %s: its contents were in the library when it was read, and are not now"
-                    .printf(file.path);
+                gone.warning = ("Not importing %s: its contents were in the library or in an earlier file of the "
+                    + "import when it was read, and are not in the library now").printf(file.path);
 
                 return gone;
 

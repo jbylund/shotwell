@@ -20,7 +20,9 @@
 // while its master file is there (`revivable`, which the workers look at on the disk).
 //
 // It is also the one that knows which file of this import had the contents first, and its name: the committer
-// asks it (earlier_in_import()) to report a later file as a duplicate of it.
+// asks it (earlier_in_import()) to report a later file as a duplicate of it, once the first file is imported
+// (imported()). The committer decides in the order of the files, so it knows by then; a later file of a first one
+// that is not imported is not reported as its duplicate.
 //
 // In a build without the detection of duplicates (-Ddupe_detection=false) `detects` is false: nothing is a
 // duplicate here, and no file is earlier.
@@ -30,6 +32,7 @@ public class ImportIndex {
     private class First {
         public int64 sequence;
         public File? file;
+        public bool imported = false;
         
         public First(int64 sequence, File? file) {
             this.sequence = sequence;
@@ -102,15 +105,29 @@ public class ImportIndex {
         mutex.unlock();
     }
     
-    // The file of this import that had the contents before the file at `sequence` (is_duplicate()), or null
+    // The file at `sequence` is imported: if it had the contents first, it is named for a later file from now on
+    public void imported(string? xxh3, int64 sequence) {
+        if (!detects || xxh3 == null)
+            return;
+        
+        mutex.lock();
+        First? first = first_in_import.get(xxh3);
+        if (first != null && first.sequence == sequence)
+            first.imported = true;
+        mutex.unlock();
+    }
+    
+    // The file of this import that had the contents before the file at `sequence` (is_duplicate()), and is
+    // imported (imported()), or null
     public File? earlier_in_import(string? xxh3, int64 sequence) {
         if (!detects || xxh3 == null)
             return null;
         
         mutex.lock();
         First? first = first_in_import.get(xxh3);
+        File? file = (first != null && first.sequence < sequence && first.imported) ? first.file : null;
         mutex.unlock();
         
-        return (first != null && first.sequence < sequence) ? first.file : null;
+        return file;
     }
 }

@@ -354,7 +354,8 @@ public class BatchImport : Object {
             
             case ImportDecisionKind.IMPORT:
                 report_progress(0);
-                import_ready(request, outcome.analysis, written, size);
+                if (import_ready(request, outcome.analysis, written, size))
+                    library.index.imported(case_.hashes.xxh3, case_.sequence);
                 break;
         }
     }
@@ -440,14 +441,15 @@ public class BatchImport : Object {
     }
     
     // Puts a file that has been copied and prepared into the library: its row, its tombstone, the RAW developer
-    // and the association of its RAW+JPEG pair. What is left to do for it is its thumbnails.
-    private void import_ready(ImportRequest request, ImportAnalysis analysis, ImportWritten written, uint64 size) {
+    // and the association of its RAW+JPEG pair. What is left to do for it is its thumbnails. False if it is not
+    // imported.
+    private bool import_ready(ImportRequest request, ImportAnalysis analysis, ImportWritten written, uint64 size) {
         // the user cancelled the import: a file whose outcome comes after that is not imported (no row is made for
         // it), as the writer of the thumbnails did not import a photo whose job it had not run yet
         if (cancellable.is_cancelled()) {
             not_imported(request, written, ImportResult.USER_ABORT, size);
             
-            return;
+            return false;
         }
         
         Tombstone? tombstone = Tombstone.global.locate(written.file);
@@ -472,7 +474,7 @@ public class BatchImport : Object {
         if (result != ImportResult.SUCCESS) {
             not_imported(request, written, result, size);
             
-            return;
+            return false;
         }
         
         bool regenerate_thumbnails = !request.is_video && add_developments((LibraryPhoto) source, written);
@@ -488,6 +490,8 @@ public class BatchImport : Object {
         Gdk.Pixbuf? preview = request.is_video ? written.video_thumbnails.get(ThumbnailCache.Size.LARGEST)
             : written.thumbnails.get_preview();
         handover.add(new CompletedImportObject(source, request.job, preview, written.made, size));
+        
+        return true;
     }
     
     // The developments of a photo that the worker read or made: the camera JPEG of a RAW+JPEG pair, and the

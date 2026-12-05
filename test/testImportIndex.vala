@@ -56,12 +56,16 @@ void many_threads_agree_on_the_winner() {
     assert(index.is_duplicate("same", 1000));
 }
 
-// the committer is told the name of the first file of the contents, for a later file only
+// the committer is told the name of the first file of the contents, for a later file only, once the first is imported
 void the_first_file_is_named_for_a_later_one() {
     ImportIndex index = new ImportIndex(new Gee.HashSet<string>());
     File first = File.new_for_path("/a/first.jpg");
     assert(!index.is_duplicate("x", 4, first));
     assert(index.is_duplicate("x", 7, File.new_for_path("/a/later.jpg")));
+    assert(index.earlier_in_import("x", 7) == null);
+    index.imported("x", 7);
+    assert(index.earlier_in_import("x", 7) == null);
+    index.imported("x", 4);
     assert(index.earlier_in_import("x", 7).equal(first));
     assert(index.earlier_in_import("x", 4) == null);
     assert(index.earlier_in_import("x", 2) == null);
