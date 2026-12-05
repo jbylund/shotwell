@@ -107,6 +107,7 @@ string name_of(ImportResult result) {
         case ImportResult.USER_ABORT: return "USER_ABORT";
         case ImportResult.DISK_FULL: return "DISK_FULL";
         case ImportResult.DISK_FAILURE: return "DISK_FAILURE";
+        case ImportResult.FILE_WRITE_ERROR: return "FILE_WRITE_ERROR";
         case ImportResult.CAMERA_ERROR: return "CAMERA_ERROR";
         case ImportResult.NOT_AN_IMAGE: return "NOT_AN_IMAGE";
         case ImportResult.UNSUPPORTED_FORMAT: return "UNSUPPORTED_FORMAT";
@@ -383,6 +384,23 @@ void the_library_decides_in_its_order() {
         l.duplicate_photo = true;
         l.trashed_photo_by_file = t;
         l.offline_photo_by_file = off;
+    });
+
+    // a failed copy is a failure before the library is asked: it brings back nothing, and is no duplicate
+    row("a copied file whose copy failed, of a photo in the trash whose master is gone: a failure",
+        "FAILED FILE_WRITE_ERROR FROM_ERROR warning", (f, l, o) => {
+        f.copied = true;
+        f.error = new FileError.ACCES("denied");
+        f.analyzed = false;
+        l.master_there = false;
+        l.duplicate_photo = true;
+        l.trashed_photo_by_hashes = t;
+    });
+    row("a file whose write found the disk full, of a duplicate: the stop", "FAILED DISK_FULL FROM_ERROR warning",
+        (f, l, o) => {
+        f.error = new IOError.NO_SPACE("full");
+        f.analyzed = false;
+        l.duplicate_photo = true;
     });
 
     // 4. the analysis or the write failed

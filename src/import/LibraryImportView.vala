@@ -129,4 +129,27 @@ public class LibraryImportView : Object, ImportLibraryView {
     public File? earlier_in_import(ContentHashes hashes, int64 sequence) {
         return index.earlier_in_import(hashes.xxh3, sequence);
     }
+
+    // What ImportJournal.clean_up() keeps: a master of a photo or a video in any state, or a thumbnail in the cache
+    // whose photo or video has a row (an import writes the thumbnails under the id before it makes the row)
+    public static bool library_has(File file) {
+        LibraryPhotoSourceCollection.State photo_state;
+        VideoSourceCollection.State video_state;
+        if (LibraryPhoto.global.get_state_by_file(file, out photo_state) != null
+            || Video.global.get_state_by_file(file, out video_state) != null)
+            return true;
+        if (!file.has_prefix(AppDirs.get_cache_subdir("thumbs")))
+            return false;
+        
+        string name = file.get_basename();
+        int dot = name.last_index_of_char('.');
+        if (dot > 0)
+            name = name.substring(0, dot);
+        PhotoID photo_id = Photo.id_of_thumbnail_name(name);
+        if (!photo_id.is_invalid())
+            return PhotoTable.get_instance().has_row(photo_id);
+        VideoID video_id = Video.id_of_thumbnail_name(name);
+        
+        return !video_id.is_invalid() && VideoTable.get_instance().has_row(video_id);
+    }
 }

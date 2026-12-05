@@ -136,7 +136,7 @@ void library_exec(string[] mounts) {
     Video.init(monitor);
     // what an import that did not end (the process was killed) wrote into the library and did not register, before
     // the LibraryMonitor looks at the library
-    ImportJournal.clean_up(ImportJournal.library_has);
+    ImportJournal.clean_up(LibraryImportView.library_has);
     
     if (aggregate_monitor != null)
         aggregate_monitor.next_step("Upgrades.execute");

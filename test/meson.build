@@ -193,6 +193,18 @@ import_made_files_test = executable('import-made-files-test',
 
 test('import-made-files', import_made_files_test)
 
+unique_unit_test = executable('unique-unit-test',
+  ['testUniqueUnit.vala', 'UtilFile.vala'],
+  dependencies: [gee, gio])
+
+test('unique-unit', unique_unit_test)
+
+import_journal_test = executable('import-journal-test',
+  ['testImportJournal.vala', 'ImportJournal.vala'],
+  dependencies: [gee, gio, posix])
+
+test('import-journal', import_journal_test)
+
 row_id_counter_test = executable('row-id-counter-test',
   ['testRowIdCounter.vala', 'RowIdCounter.vala'],
   dependencies: [gee, gio, sqlite, threads_lib_dep])

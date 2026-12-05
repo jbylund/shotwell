@@ -250,6 +250,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
 #if BENCHMARK
     // every n-th file that is written fails to be written (SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY)
     private int fail_write_every = 0;
+    // the write of the n-th file finds the disk full (SHOTWELL_BENCHMARK_DISK_FULL_AT)
+    private int disk_full_at = 0;
 #endif
     
     private LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index,
@@ -260,6 +262,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         this.journal = journal;
 #if BENCHMARK
         fail_write_every = get_test_variable("SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY");
+        disk_full_at = get_test_variable("SHOTWELL_BENCHMARK_DISK_FULL_AT");
 #endif
     }
     
@@ -364,6 +367,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
 #if BENCHMARK
         if (fail_write_every > 0 && (item.sequence + 1) % fail_write_every == 0)
             throw new FileError.ACCES("%s: not written (SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY)", item.source.get_path());
+        if (disk_full_at > 0 && item.sequence + 1 == disk_full_at)
+            throw new IOError.NO_SPACE("%s: not written (SHOTWELL_BENCHMARK_DISK_FULL_AT)", item.source.get_path());
 #endif
         try {
             if (item.source.is_video)

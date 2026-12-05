@@ -24,6 +24,10 @@ private int64 imported_signals = 0;
 private int64 corpus_files = 0;
 private int64 corpus_bytes = 0;
 private BatchImport? batch_import = null;
+// the fatal_error signals of the measured import
+private int fatal_errors = 0;
+// the peak resident memory of the process (VmHWM, kB) when the measured import starts
+private int64 peak_rss_before_kb = 0;
 private BenchCounters.Snapshot? at_completion = null;
 private ImportManifest? result_manifest = null;
 private string? proc_io_start = null;
@@ -607,9 +611,11 @@ private void arrange_library(ImportManifest manifest) {
 
 private void start_import() {
     Gee.ArrayList<BatchImportJob> jobs = make_jobs();
+    peak_rss_before_kb = peak_rss_kb();
     batch_import = new BatchImport(jobs, "benchmark_import", null);
     batch_import.imported.connect(on_imported);
     batch_import.import_complete.connect(on_import_complete);
+    batch_import.fatal_error.connect(() => { fatal_errors++; });
     string? observers_path = Environment.get_variable("SHOTWELL_BENCHMARK_OBSERVERS");
     if (observers_path != null && observers_path != "")
         watch_observers(observers_path);
@@ -938,6 +944,8 @@ private bool finish() {
     json.append_printf("  \"imported_bytes\": %s,\n", imported_bytes.to_string());
     json.append_printf("  \"imported_signals\": %s,\n", imported_signals.to_string());
     json.append_printf("  \"ordered_prepare_items\": %d,\n", batch_import.ordered_prepare_count);
+    json.append_printf("  \"fatal_errors\": %d,\n", fatal_errors);
+    json.append_printf("  \"peak_rss_mb_before_import\": %.1f,\n", peak_rss_before_kb / 1024.0);
     json.append_printf("  \"progress_bytes\": { \"done\": %s, \"total\": %s },\n",
         batch_import.bench_completed_bytes.to_string(), batch_import.bench_total_bytes.to_string());
     json.append_printf("  \"results\": { \"success\": %d, \"failed\": %d, \"camera_failed\": %d, "
