@@ -54,10 +54,29 @@ void a_file_that_is_gone_already_is_not_an_error() throws Error {
     dir.delete(null);
 }
 
+// a revived photo keeps the copy as its master: the rest is undone
+void undo_keeps_the_kept_file() throws Error {
+    File dir = File.new_for_path(DirUtils.make_tmp("made-files-XXXXXX"));
+    File copy = make_file(dir, "copy.CR2");
+    File jpeg = make_file(dir, "copy.JPG");
+
+    var made = new ImportMadeFiles();
+    made.add(copy);
+    made.add(jpeg);
+    made.undo(File.new_for_path(copy.get_path()));
+    assert(copy.query_exists(null));
+    assert(!jpeg.query_exists(null));
+    assert(made.size == 0);
+
+    copy.delete(null);
+    dir.delete(null);
+}
+
 int main(string[] args) {
     Test.init(ref args);
     Test.add_func("/import-made-files/undo", () => { try { undo_deletes_what_the_record_has_and_nothing_else(); } catch (Error e) { error("%s", e.message); } });
     Test.add_func("/import-made-files/gone", () => { try { a_file_that_is_gone_already_is_not_an_error(); } catch (Error e) { error("%s", e.message); } });
+    Test.add_func("/import-made-files/kept", () => { try { undo_keeps_the_kept_file(); } catch (Error e) { error("%s", e.message); } });
 
     return Test.run();
 }

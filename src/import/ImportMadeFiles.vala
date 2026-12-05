@@ -87,10 +87,13 @@ public class ImportMadeFiles {
         held = null;
     }
 
-    // Takes back what the record has, from the last to the first, empties it, and releases the held files
-    public void undo() {
+    // Takes back what the record has, from the last to the first, but `kept` (a file the library uses after all),
+    // empties it, and releases the held files
+    public void undo(File? kept = null) {
         for (int i = steps.size - 1; i >= 0; i--) {
             Step step = steps[i];
+            if (kept != null && step.file != null && step.file.equal(kept))
+                continue;
             if (step.undo != null) {
                 step.undo();
 

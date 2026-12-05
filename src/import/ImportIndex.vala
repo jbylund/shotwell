@@ -14,6 +14,11 @@
 // contents finished later than the second one); the first is a failure the committer reports, the second a
 // copy the committer deletes.
 //
+// A photo or a video that the import brings back from the trash or from offline (ImportRevival) keeps its own
+// master file if the file is still there. If it is gone, the file of the import becomes its master, and a file
+// that is copied into the library must be written first: so the contents of such a photo are a duplicate here only
+// while its master file is there (`revivable`, which the workers look at on the disk).
+//
 // It is also the one that knows which file of this import had the contents first, and its name: the committer
 // asks it (earlier_in_import()) to report a later file as a duplicate of it.
 //
@@ -33,6 +38,7 @@ public class ImportIndex {
     }
     
     private Gee.HashSet<string> library;
+    private Gee.HashMap<string, File> revivable;
     private bool detects;
     private Gee.HashMap<string, First> first_in_import = new Gee.HashMap<string, First>();
     private Mutex mutex = Mutex();
@@ -42,14 +48,23 @@ public class ImportIndex {
         typeof(First).class_ref();
     }
     
-    public ImportIndex(Gee.HashSet<string> library_hashes, bool detects = true) {
+    // `revivable` has the master file of each contents of `library_hashes` that is in the trash or offline
+    public ImportIndex(Gee.HashSet<string> library_hashes, Gee.HashMap<string, File>? revivable = null,
+        bool detects = true) {
         library = library_hashes;
+        this.revivable = revivable ?? new Gee.HashMap<string, File>();
         this.detects = detects;
     }
     
-    // True if the library has the contents (in any state)
+    // True if the library has the contents, and the file of the import is not to become the master of a photo or
+    // a video that the library has in the trash or offline (see above)
     public bool in_library(string? xxh3) {
-        return detects && xxh3 != null && library.contains(xxh3);
+        if (!detects || xxh3 == null || !library.contains(xxh3))
+            return false;
+        
+        File? master = revivable.get(xxh3);
+        
+        return master == null || master.query_exists(null);
     }
     
     // True if the contents are in the library, or if a file with a smaller sequence has them in this import.
@@ -58,7 +73,7 @@ public class ImportIndex {
     public bool is_duplicate(string? xxh3, int64 sequence, File? file = null) {
         if (!detects || xxh3 == null)
             return false;
-        if (library.contains(xxh3))
+        if (in_library(xxh3))
             return true;
         
         bool duplicate;

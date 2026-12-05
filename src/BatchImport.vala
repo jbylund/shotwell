@@ -306,6 +306,8 @@ public class BatchImport : Object {
         file.sequence = outcome.sequence;
         file.path = file.file.get_path();
         file.is_video = request.is_video;
+        file.copied = request.copies_file() || request.job.downloads();
+        file.copy = (file.copied && outcome.written != null) ? outcome.written.file : null;
         FileFacts? read = outcome.facts_of(0);
         file.hashes = (read != null) ? read.hashes : null;
         file.error = outcome.error;
@@ -339,8 +341,12 @@ public class BatchImport : Object {
         if (decision.warning != null)
             warning("%s", decision.warning);
         
+        // a photo or a video that is brought back keeps the copy of the file as its master, unless it keeps its own
+        File? master = null;
+        if (decision.kind == ImportDecisionKind.REVIVED && !decision.in_place)
+            master = case_.copy ?? file;
         if (decision.kind != ImportDecisionKind.IMPORT && written != null)
-            written.made.undo();
+            written.made.undo(master);
         
         switch (decision.kind) {
             case ImportDecisionKind.FAILED:
@@ -354,7 +360,7 @@ public class BatchImport : Object {
                 break;
             
             case ImportDecisionKind.REVIVED:
-                MediaSource source = revive(decision, file);
+                MediaSource source = revive(decision, master);
                 manifest.imported.add(source);
                 manifest.add_result(result_of(job, file, ImportResult.SUCCESS));
                 file_done(source.get_filesize());
@@ -403,30 +409,31 @@ public class BatchImport : Object {
         return DuplicatedFile.create_from_photo_id(PhotoID(decision.duplicate_photo_id));
     }
     
-    // Brings back the photo or the video of a decision to revive, with `file` as its master
-    private static MediaSource revive(ImportDecision decision, File file) {
+    // Brings back the photo or the video of a decision to revive, with `master` as its master file, or with its
+    // own if null
+    private static MediaSource revive(ImportDecision decision, File? master) {
+        MediaSource source = (MediaSource) decision.revived;
+        if (master != null)
+            ((Monitorable) source).set_master_file(master);
+        string path = source.get_master_file().get_path();
+        
         if (decision.revived_is_video) {
-            Video video = (Video) decision.revived;
-            debug("duplicate video found offline, marking as online: %s", file.get_path());
-            video.set_master_file(file);
-            video.mark_online();
+            debug("duplicate video found offline, marking as online: %s", path);
+            ((Video) source).mark_online();
             
-            return video;
+            return source;
         }
         
-        LibraryPhoto photo = (LibraryPhoto) decision.revived;
+        LibraryPhoto photo = (LibraryPhoto) source;
         switch (decision.revival) {
             case ImportRevival.UNTRASH:
-                debug("duplicate linked photo found in trash, untrashing and removing transforms for %s",
-                    file.get_path());
-                photo.set_master_file(file);
+                debug("duplicate linked photo found in trash, untrashing and removing transforms for %s", path);
                 photo.untrash();
                 photo.remove_all_transformations();
                 break;
             
             case ImportRevival.MARK_ONLINE:
-                debug("duplicate photo found marked offline, marking online: %s", file.get_path());
-                photo.set_master_file(file);
+                debug("duplicate photo found marked offline, marking online: %s", path);
                 photo.mark_online();
                 break;
             

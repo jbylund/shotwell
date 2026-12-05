@@ -28,6 +28,8 @@ class FakeLibrary : Object, ImportLibraryView<Object?> {
     public Source? offline_photo_by_file = null;
     public Source? offline_photo_by_hashes = null;
     public File? earlier = null;
+    public bool master_there = true;
+    public File master_path = File.new_for_path("/library/a.jpg");
 
     // what decide() asked: an earlier file of the import, and there was none
     public bool noted = false;
@@ -57,6 +59,10 @@ class FakeLibrary : Object, ImportLibraryView<Object?> {
 
     public int64 duplicate_photo_id(Object? source, ContentHashes hashes) {
         return 5;
+    }
+
+    public bool has_master_file(Object source, File? copy) {
+        return master_there && (copy == null || !copy.equal(master_path));
     }
 
     public Object? offline_video_of_file(File file) {
@@ -144,6 +150,8 @@ string describe(ImportDecision decision, FakeLibrary library) {
             string[] revival = { "AS_IT_IS", "MARK_ONLINE", "UNTRASH" };
             text = "REVIVED %s %s %s".printf(((Source) decision.revived).name,
                 decision.revived_is_video ? "video" : "photo", revival[decision.revival]);
+            if (decision.in_place)
+                text += " in-place";
             break;
 
         default:
@@ -295,6 +303,49 @@ void the_library_decides_in_its_order() {
         (f, l, o) => {
         l.duplicate_photo = true;
         l.trashed_photo_by_hashes = t;
+    });
+    row("a copied file of a photo in the trash, whose master is there: in place",
+        "REVIVED t photo UNTRASH in-place +noted +by-hashes", (f, l, o) => {
+        f.copied = true;
+        l.duplicate_photo = true;
+        l.trashed_photo_by_hashes = t;
+    });
+    row("a copied file of a photo in the trash, whose master is gone: the copy is its master",
+        "REVIVED t photo UNTRASH +noted +by-hashes", (f, l, o) => {
+        f.copied = true;
+        l.master_there = false;
+        l.duplicate_photo = true;
+        l.trashed_photo_by_hashes = t;
+    });
+    row("a copied file of a photo in the trash, written where its master was: the copy is its master",
+        "REVIVED t photo UNTRASH +noted +by-hashes", (f, l, o) => {
+        f.copied = true;
+        f.copy = File.new_for_path("/library/a.jpg");
+        l.duplicate_photo = true;
+        l.trashed_photo_by_hashes = t;
+    });
+    row("a download written where the master of an offline photo was: the copy is its master",
+        "REVIVED o photo MARK_ONLINE +noted +by-hashes", (f, l, o) => {
+        f.file = File.new_for_path("/library/a.jpg");
+        f.copied = true;
+        f.copy = f.file;
+        l.photo = off;
+        l.photo_state = ImportLibraryState.OFFLINE;
+        l.duplicate_photo = true;
+        l.offline_photo_by_hashes = off;
+    });
+    row("a copied file of an offline photo, whose master is there: in place",
+        "REVIVED o photo MARK_ONLINE in-place +noted +by-hashes", (f, l, o) => {
+        f.copied = true;
+        l.duplicate_photo = true;
+        l.offline_photo_by_hashes = off;
+    });
+    row("a copied file of an offline video, whose master is there: in place", "REVIVED v video MARK_ONLINE in-place",
+        (f, l, o) => {
+        f.copied = true;
+        f.is_video = true;
+        l.duplicate_video = true;
+        l.offline_video_by_file = v;
     });
     row("no hashes: nothing is looked up by them", "EXISTS photo=5 +noted", (f, l, o) => {
         f.hashes = new ContentHashes(null, null);

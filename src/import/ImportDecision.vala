@@ -46,6 +46,10 @@ public interface ImportLibraryView<S> : Object {
     public abstract bool is_duplicate_photo(S source, ContentHashes hashes);
     public abstract int64 duplicate_photo_id(S source, ContentHashes hashes);
 
+    // Whether the master file of a photo or a video of the library is on the disk, and is not `copy`: the file
+    // that this import wrote, which can have the name of a master that is gone
+    public abstract bool has_master_file(Object source, File? copy);
+    
     // An offline video, a photo in the trash, or an offline photo, by its master file or by its contents
     public abstract Object? offline_video_of_file(File file);
     public abstract Object? offline_video_of_hashes(ContentHashes hashes);
@@ -67,6 +71,11 @@ public class ImportCase<S> {
     // how the report names the file otherwise: its path (or the job's destination)
     public string path = "";
     public bool is_video = false;
+    // the file is copied or downloaded into the library by the import (whether it was written or not), and is not
+    // imported where it is
+    public bool copied = false;
+    // the copy, once it is written; null otherwise
+    public File? copy = null;
     // the hashes of the file; null if it could not be read (or made)
     public ContentHashes? hashes = null;
     // the error of the read, the analysis or the write
@@ -131,6 +140,9 @@ public class ImportDecision {
     public Object? revived = null;
     public bool revived_is_video = false;
     public ImportRevival revival = ImportRevival.AS_IT_IS;
+    // REVIVED: it keeps its own master file, because the file is to be copied into the library and the master is
+    // still there; otherwise its master is the file (its copy, when the file is copied)
+    public bool in_place = false;
 
     private ImportDecision(ImportDecisionKind kind) {
         this.kind = kind;
@@ -219,15 +231,19 @@ public class ImportDecision {
         File path = file.file;
         ContentHashes hashes = file.hashes;
 
-        // the file is registered already
-        ImportLibraryState state;
-        Object? photo = library.photo_of_file(path, out state);
-        if (photo != null && state != ImportLibraryState.TRASH)
-            return exists_as(photo, state);
+        // the file is registered already. The import's own copy is not: a photo or a video with its name has a
+        // master that is gone, and its contents say what it is
+        Object? photo = null;
+        if (file.copy == null || !path.equal(file.copy)) {
+            ImportLibraryState state;
+            photo = library.photo_of_file(path, out state);
+            if (photo != null && state != ImportLibraryState.TRASH)
+                return exists_as(photo, state);
 
-        Object? video = library.video_of_file(path, out state);
-        if (video != null && state != ImportLibraryState.TRASH)
-            return exists_as(video, state);
+            Object? video = library.video_of_file(path, out state);
+            if (video != null && state != ImportLibraryState.TRASH)
+                return exists_as(video, state);
+        }
 
         // a video with these contents: brought back if it is offline
         if (file.is_video && library.is_duplicate_video(path, hashes)) {
@@ -236,7 +252,7 @@ public class ImportDecision {
                 if (offline == null)
                     offline = library.offline_video_of_hashes(hashes);
                 if (offline != null)
-                    return revive(offline, true, ImportRevival.MARK_ONLINE);
+                    return revive_from(file, library, offline, true, ImportRevival.MARK_ONLINE);
             }
 
             ImportDecision duplicate = exists();
@@ -276,12 +292,22 @@ public class ImportDecision {
         }
 
         if (revived != null)
-            return revive(revived, false, revival);
+            return revive_from(file, library, revived, false, revival);
 
         ImportDecision duplicate = exists();
         duplicate.duplicate_photo_id = library.duplicate_photo_id(file.source, hashes);
 
         return duplicate;
+    }
+
+    // A file that is copied into the library brings back a photo or a video whose master is still there in place:
+    // nothing of the copy is kept
+    private static ImportDecision revive_from<S>(ImportCase<S> file, ImportLibraryView<S> library, Object source,
+        bool is_video, ImportRevival revival) {
+        ImportDecision decision = revive(source, is_video, revival);
+        decision.in_place = file.copied && library.has_master_file(source, file.copy);
+
+        return decision;
     }
 
     private static ImportDecision exists_as(Object source, ImportLibraryState state) {

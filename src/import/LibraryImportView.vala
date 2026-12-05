@@ -12,18 +12,19 @@ public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
     // Reads the contents the library has, for the index: make it when the import starts
     public LibraryImportView() {
 #if NO_DUPE_DETECTION
-        index = new ImportIndex(new Gee.HashSet<string>(), false);
+        index = new ImportIndex(new Gee.HashSet<string>(), null, false);
 #else
 #if BENCHMARK
         int64 rss_before = BenchCounters.rss_kb();
         int64 start = BenchCounters.now_us();
         Gee.HashSet<string> known = get_known_hashes();
+        Gee.HashMap<string, File> revivable = get_revivable();
         BenchCounters.index_read_us = BenchCounters.now_us() - start;
         BenchCounters.index_rss_growth_kb = BenchCounters.rss_kb() - rss_before;
         BenchCounters.index_entries = known.size;
-        index = new ImportIndex(known);
+        index = new ImportIndex(known, revivable);
 #else
-        index = new ImportIndex(get_known_hashes());
+        index = new ImportIndex(get_known_hashes(), get_revivable());
 #endif
 #endif
     }
@@ -34,6 +35,31 @@ public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
         known.add_all(VideoTable.get_instance().get_all_xxh3());
         
         return known;
+    }
+    
+    // The master file of each photo and video that an import can bring back (ImportDecision): the photos in the
+    // trash or offline, and the offline videos, by their contents
+    private static Gee.HashMap<string, File> get_revivable() {
+        Gee.HashMap<string, File> revivable = new Gee.HashMap<string, File>();
+        add_revivable(revivable, LibraryPhoto.global.get_trashcan_contents());
+        add_revivable(revivable, LibraryPhoto.global.get_offline_bin_contents());
+        add_revivable(revivable, Video.global.get_offline_bin_contents());
+        
+        return revivable;
+    }
+    
+    private static void add_revivable(Gee.HashMap<string, File> revivable, Gee.Collection<MediaSource> sources) {
+        foreach (MediaSource source in sources) {
+            string? xxh3 = source.get_master_hashes().xxh3;
+            if (xxh3 != null)
+                revivable.set(xxh3, source.get_master_file());
+        }
+    }
+    
+    public bool has_master_file(Object source, File? copy) {
+        File master = ((MediaSource) source).get_master_file();
+        
+        return (copy == null || !master.equal(copy)) && master.query_exists(null);
     }
     
     public Object? photo_of_file(File file, out ImportLibraryState state) {

@@ -75,11 +75,39 @@ void the_first_file_is_named_for_a_later_one() {
     assert(index.earlier_in_import("x", 7).equal(copy));
 }
 
+// a photo in the trash or offline is a duplicate while its master file is there; when it is gone, the file of the
+// import is to become its master, and only the first file of the import with the contents is not a duplicate
+void a_revivable_photo_is_a_duplicate_while_its_master_is_there() throws Error {
+    File dir = File.new_for_path(DirUtils.make_tmp("import-index-XXXXXX"));
+    File there = dir.get_child("there.jpg");
+    there.replace_contents("x".data, null, false, FileCreateFlags.NONE, null);
+    File gone = dir.get_child("gone.jpg");
+    
+    var contents = new Gee.HashSet<string>();
+    contents.add("live");
+    contents.add("trashed-there");
+    contents.add("trashed-gone");
+    var revivable = new Gee.HashMap<string, File>();
+    revivable.set("trashed-there", there);
+    revivable.set("trashed-gone", gone);
+    ImportIndex index = new ImportIndex(contents, revivable);
+    
+    assert(index.in_library("live"));
+    assert(index.in_library("trashed-there"));
+    assert(!index.in_library("trashed-gone"));
+    assert(index.is_duplicate("trashed-there", 5));
+    assert(!index.is_duplicate("trashed-gone", 5));
+    assert(index.is_duplicate("trashed-gone", 6));
+    
+    there.delete(null);
+    dir.delete(null);
+}
+
 // a build without the detection of duplicates: nothing is one
 void without_detection_nothing_is_a_duplicate() {
     var contents = new Gee.HashSet<string>();
     contents.add("aaa");
-    ImportIndex index = new ImportIndex(contents, false);
+    ImportIndex index = new ImportIndex(contents, null, false);
     assert(!index.in_library("aaa"));
     assert(!index.is_duplicate("aaa", 0));
     assert(!index.is_duplicate("x", 3, File.new_for_path("/a/first.jpg")));
@@ -93,6 +121,13 @@ void main(string[] args) {
     Test.add_func("/import-index/order", the_first_file_of_the_import_is_not_a_duplicate_in_any_order);
     Test.add_func("/import-index/threads", many_threads_agree_on_the_winner);
     Test.add_func("/import-index/earlier", the_first_file_is_named_for_a_later_one);
+    Test.add_func("/import-index/revivable", () => {
+        try {
+            a_revivable_photo_is_a_duplicate_while_its_master_is_there();
+        } catch (Error err) {
+            error("%s", err.message);
+        }
+    });
     Test.add_func("/import-index/no-detection", without_detection_nothing_is_a_duplicate);
     Test.run();
 }
