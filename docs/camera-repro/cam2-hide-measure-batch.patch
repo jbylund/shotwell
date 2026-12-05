@@ -1,0 +1,78 @@
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index abbc8ac6..12ef517d 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -581,9 +581,25 @@ public class ImportPage : CheckerboardPage {
+     // View filter for already imported filter.
+     private class HideImportedViewFilter : ViewFilter {
+         public override bool predicate(DataView view) {
+-            return !((ImportPreview) view).is_already_imported();
++            // BENCH-ONLY: the time of the test, and the number of tests
++            int64 t0 = get_monotonic_time();
++            bool shown = !((ImportPreview) view).is_already_imported();
++            ImportPage.bench_hide_us += get_monotonic_time() - t0;
++            ImportPage.bench_hide_calls++;
++
++            return shown;
+         }
+     }
++
++    // BENCH-ONLY: the cost of "Hide imported" (SHOTWELL_BENCH_HIDE=1)
++    internal static int64 bench_hide_us = 0;
++    internal static int64 bench_hide_calls = 0;
++    private static int64 bench_refreshes = 0;
++    private static int64 bench_refresh_us = 0;
++    private static int64 bench_refresh_max_us = 0;
++    private static int64 bench_batches = 0;
++    private static int64 bench_batch_items = 0;
++    private static int64 bench_batch_us = 0;
+     
+     // How many times a second, at most, the page applies its filters again when the library changes. An import
+     // changes the library once for each batch of photos that it adds, many times a second.
+@@ -835,7 +851,13 @@ public class ImportPage : CheckerboardPage {
+     
+     private void refresh_for_library() {
+         library_refreshed_us = get_monotonic_time();
++        int64 t0 = get_monotonic_time();
+         with_thumbnail_answers(is_hiding_imported(), () => search_filter.refresh());
++        int64 took = get_monotonic_time() - t0;
++        bench_refreshes++;
++        bench_refresh_us += took;
++        if (took > bench_refresh_max_us)
++            bench_refresh_max_us = took;
+     }
+     
+     private bool is_hiding_imported() {
+@@ -864,7 +886,11 @@ public class ImportPage : CheckerboardPage {
+                 queries.add(query);
+         }
+         
++        int64 b0 = get_monotonic_time();
+         LibraryPhoto.find_nontrash_thumbnail_duplicates(queries);
++        bench_batch_us += get_monotonic_time() - b0;
++        bench_batches++;
++        bench_batch_items += queries.size;
+         refilter();
+         
+         foreach (ImportPreview preview in previews)
+@@ -1099,6 +1125,8 @@ public class ImportPage : CheckerboardPage {
+         // BENCH-ONLY: SHOTWELL_BENCH_IMPORT=1 imports every item after the preview pass, and exits when the
+         // import is complete (on_import_complete())
+         if (Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {
++            if (Environment.get_variable("SHOTWELL_BENCH_HIDE") == "1")
++                get_action("HideImported").change_state(new Variant.boolean(true));
+             Idle.add(() => { on_import_all(); return false; });
+ 
+             return;
+@@ -1645,6 +1673,11 @@ public class ImportPage : CheckerboardPage {
+                     "{\"success\": %d, \"failed\": %d, \"camera_failed\": %d, \"already_imported\": %d, \"all\": %d}\n".printf(
+                     manifest.success.size, manifest.failed.size, manifest.camera_failed.size,
+                     manifest.already_imported.size, manifest.all.size));
++            FileUtils.set_contents(bench_path + ".hide.json",
++                    "{\"hide_tests\": %s, \"hide_tests_s\": %.6f, \"refreshes\": %s, \"refresh_s\": %.6f, \"refresh_max_s\": %.6f, \"batches\": %s, \"batch_items\": %s, \"batch_s\": %.6f, \"view\": %d, \"unfiltered\": %d}\n".printf(
++                    bench_hide_calls.to_string(), bench_hide_us / 1e6, bench_refreshes.to_string(), bench_refresh_us / 1e6,
++                    bench_refresh_max_us / 1e6, bench_batches.to_string(), bench_batch_items.to_string(), bench_batch_us / 1e6,
++                    get_view().get_count(), get_view().get_unfiltered_count()));
+             } catch (Error e) {
+                 warning("bench import report: %s", e.message);
+             }

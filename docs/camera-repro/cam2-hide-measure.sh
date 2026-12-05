@@ -5,8 +5,8 @@
 # library is arranged (hide-check-arrange.py: photos in the trash, offline and removed); then each BUILD imports
 # CARD, N times with the order of the builds turned each time, with Hide imported on, on a fresh copy of that
 # library at the same path. Each run starts under a load gate (the 1-minute load average under LOAD_MAX, 5) and
-# under the bench lock, and prints its .hide.json (cam2-hide-measure.patch or cam2-hide-measure-index.patch) and
-# .import.json. For a card whose JPEGs have EXIF thumbnails (camera-thumbs-card.sh), so that the page compares the
+# under the bench lock, and prints its .hide.json (cam2-hide-measure.patch, cam2-hide-measure-index.patch, or
+# cam2-hide-measure-batch.patch for the page that asks once a refresh) and .import.json. For a card whose JPEGs have EXIF thumbnails (camera-thumbs-card.sh), so that the page compares the
 # previews with the library's thumbnails.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
