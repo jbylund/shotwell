@@ -263,6 +263,19 @@ public class VideoTable : DatabaseTable {
         return row;
     }
     
+    // The XXH3 of the contents of every video of the library, of any state (online, offline, in the trash)
+    public Gee.HashSet<string> get_all_xxh3() {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT xxh3 FROM VideoTable WHERE xxh3 IS NOT NULL", -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        Gee.HashSet<string> all = new Gee.HashSet<string>();
+        while ((res = stmt.step()) == Sqlite.ROW)
+            all.add(stmt.column_text(0));
+        
+        return all;
+    }
+    
     public Gee.ArrayList<VideoRow?> get_all() {
         Sqlite.Statement stmt;
         int res = db.prepare_v2(

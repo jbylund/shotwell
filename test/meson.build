@@ -198,16 +198,10 @@ row_id_counter_test = executable('row-id-counter-test',
 test('row-id-counter', row_id_counter_test)
 
 import_index_test = executable('import-index-test',
-  ['testImportIndex.vala', 'ImportIndex.vala', 'LibraryIndex.vala'],
+  ['testImportIndex.vala', 'ImportIndex.vala'],
   dependencies: [gee, gio, threads_lib_dep])
 
 test('import-index', import_index_test)
-
-library_index_test = executable('library-index-test',
-  ['testLibraryIndex.vala', 'LibraryIndex.vala'],
-  dependencies: [gee, gio])
-
-test('library-index', library_index_test)
 
 raw_jpeg_pairing_test = executable('raw-jpeg-pairing-test',
   ['testRawJpegPairing.vala', 'RawJpegPairing.vala'],

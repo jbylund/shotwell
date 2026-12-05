@@ -252,7 +252,7 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         }
     }
     
-    // Gives a video that has no XXH3 its hash (see HashBackfill); the library's index is told
+    // Gives a video that has no XXH3 its hash (see HashBackfill)
     public void set_xxh3(string xxh3) {
         lock (backing_row) {
             if (backing_row.xxh3 != null)
@@ -261,8 +261,6 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
             VideoTable.get_instance().set_xxh3(backing_row.video_id, xxh3);
             backing_row.xxh3 = xxh3;
         }
-        
-        global.xxh3_set(this);
     }
 
     public override Gdk.Pixbuf get_preview_pixbuf(Scaling scaling) throws Error {

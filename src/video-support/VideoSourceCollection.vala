@@ -3,9 +3,6 @@
  */
 
 public class VideoSourceCollection : MediaSourceCollection {
-    // A video that had no XXH3 has one now (Video.set_xxh3())
-    public signal void xxh3_set(Video video);
-    
     public enum State {
         UNKNOWN,
         ONLINE,
@@ -176,5 +173,9 @@ public class VideoSourceCollection : MediaSourceCollection {
 
         return VideoID(); // the default constructor of the VideoID struct creates an invalid
                           // video id, which is just what we want in this case
+    }
+
+    public bool has_basename_filesize_duplicate(string basename, uint64 filesize) {
+        return get_basename_filesize_duplicate(basename, filesize).is_valid();
     }
 }

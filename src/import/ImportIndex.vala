@@ -3,8 +3,7 @@
  */
 
 // What the workers of an import may know about the library without asking it: the contents the library has
-// (by XXH3, of every photo and video, whatever its state: LibraryIndex's, as it was when the import started), and
-// which file of this import has a content first.
+// (by XXH3, of every photo and video, whatever its state), and which file of this import has a content first.
 // It lets a worker leave a file alone that is a duplicate (no analysis, no copy), which for a second import of
 // the same folder is all the work there is.
 //
@@ -38,7 +37,7 @@ public class ImportIndex {
         }
     }
     
-    private LibraryContentsSnapshot library;
+    private Gee.HashSet<string> library;
     private Gee.HashMap<string, File> revivable;
     private bool detects;
     private Gee.HashMap<string, First> first_in_import = new Gee.HashMap<string, First>();
@@ -49,10 +48,10 @@ public class ImportIndex {
         typeof(First).class_ref();
     }
     
-    // `revivable` has the master file of each contents of `library` that is in the trash or offline
-    public ImportIndex(LibraryContentsSnapshot library, Gee.HashMap<string, File>? revivable = null,
+    // `revivable` has the master file of each contents of `library_hashes` that is in the trash or offline
+    public ImportIndex(Gee.HashSet<string> library_hashes, Gee.HashMap<string, File>? revivable = null,
         bool detects = true) {
-        this.library = library;
+        library = library_hashes;
         this.revivable = revivable ?? new Gee.HashMap<string, File>();
         this.detects = detects;
     }
