@@ -153,7 +153,7 @@ It stays in BatchImport because the commit owns all of these:
 - a fatal failure in `apply()` cancels the pipeline;
 - the delivery's tick shares its budget with the hand-over's (`MAIN_LOOP_TICK_BUDGET_MSEC`).
 
-Moving it would need a type that holds the import in flight, which is the owner's to decide. So it is listed here and not moved.
+Moving it would need a type that holds the import in flight. The owner decided (2026-12-04) that it stays in BatchImport.
 
 ## Speed
 
@@ -269,14 +269,14 @@ The benchmark hooks of step 0 are +46 lines, each in `#if BENCHMARK`. Step 2's +
 
 ## Not done, or not checked
 
-- **The 5% criterion of step 0 is not met.** The probes cover 88% of the main loop's busy time (85% to 90% over the runs, under load), and 91% to 93% in the gated P8 runs of `commit-0` and `commit-3`. Outside them are the main loop's own work in the iterations that run a probe (about 0.15 s), about 1,900 iterations with no probe (about 0.18 s), and two iterations over 5 ms (0.057 s). The criterion as written compared the probes with their own sum, which always passes; the report measures against the busy time instead.
+- **The 5% criterion of step 0 is not met, and the owner accepted step 0 as measured (2026-12-04).** The probes cover 88% of the main loop's busy time (85% to 90% over the runs, under load), and 91% to 93% in the gated P8 runs of `commit-0` and `commit-3`. Outside them are the main loop's own work in the iterations that run a probe (about 0.15 s), about 1,900 iterations with no probe (about 0.18 s), and two iterations over 5 ms (0.057 s). The criterion as written compared the probes with their own sum, which always passes; the report measures against the busy time instead.
 - **One iteration of 30 to 51 ms early in the import is not identified.** No probe is in it. It is in every run of every build, so it is not a change of this round.
 - **The same flush sizes in two builds** (step 3's last criterion) cannot be shown: the sizes depend on the workers' speed, and differ between two runs of one build. What is checked instead is that every flush follows the rule (step 3).
-- **The import by hand in the real app was not done.** I cannot use a GUI. The app ran headless in every check: the matrix's folder imports go through BatchImport as the library window's do, and the camera check goes through the camera page's code with the stand-in camera. What no check covers is the dialogs and the window as a person sees them. This is left to the owner: one folder from the library window, and the camera page. It can be done in the bench container with GTK's Broadway backend (`gtk4-broadwayd`, from `libgtk-4-bin`, not in the image yet), which shows the window in a browser on the Mac.
+- **The import by hand in the real app was not done.** I cannot use a GUI. The app ran headless in every check: the matrix's folder imports go through BatchImport as the library window's do, and the camera check goes through the camera page's code with the stand-in camera. What no check covers is the dialogs and the window as a person sees them. The owner waived it for this round (2026-12-04). It can be done later in the bench container with GTK's Broadway backend (`gtk4-broadwayd`, from `libgtk-4-bin`, not in the image yet), which shows the window in a browser on the Mac.
 - **The timers are counted as before.** Step 3 makes the queues 3 → 2 and keeps the timers at 2 while importing. The tick was already the only timer after the outcome, so there is no timer less.
 - **Names the owner may want to change:** `LibraryImportView` (close to its interface's name, `ImportLibraryView`) and `ImportListedFunc`.
 - **A change in what is counted:** the files that the listing cannot import now count as files of the import (step 3). What the observers see does not change (the progress totals are the same in the record), but `file_imports_to_perform` is larger by the number of those files.
-- **The start of an import stays in BatchImport** (step 4). Moving it is the owner's decision.
+- **The start of an import stays in BatchImport** (step 4): the owner's decision, 2026-12-04.
 - **The speed cases were measured on a loaded machine.** With a gate on the load, P8, raw600 and rawjpeg600 lazy started their runs under a load of 5, and real3k's last 5 pairs and step 1's second 10 pairs under 8. None shows a difference. A quieter machine would give tighter numbers.
 - **The longest tick at P8 leans longer at step 3** (98 against 123 ms, p = 0.18), with the same stalls. It is reported, not gated (the owner's decision).
 - **No pull request, issue or comment.** The branch `joe/import-v2-commit` is pushed to the fork, normally; nothing else was sent.
