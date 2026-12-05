@@ -465,10 +465,11 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
                 reader.use_contents(facts.contents);
             // the photo has the camera JPEG unless the library cannot have it (Photo.add_development())
             bool has_camera = written.camera_development != null && written.camera_development.read_error == null;
+            // the development's file is in the record from its name on, so that an undo deletes it even when no
+            // image was written into it
             RawDevelopment development = RawDevelopment.make(reader, default_raw_developer, has_camera,
-                written.made.note);
+                written.made.add);
             written.raw_development = development;
-            written.made.add_undo(() => { development.delete_if_unused(); });
             
             // a pair has the thumbnails of the image that its photo shows; one that has none is refused, and what
             // was written for it is undone with the others

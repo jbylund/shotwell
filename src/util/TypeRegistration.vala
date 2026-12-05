@@ -54,7 +54,6 @@ public void register_types_used_by_threads() {
     
     QuickTimeMetadataLoader.register_types();
     AVIMetadataLoader.register_types();
-    ImportMadeFiles.register_types();
     ImportIndex.register_types();
     
     foreach (Type type in types)

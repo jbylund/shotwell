@@ -103,8 +103,7 @@ public class RawDevelopment {
         }
     }
 
-    // Deletes the development if no photo has it (for example, the import was cancelled first, or the photo chose
-    // another developer)
+    // Deletes the development if no photo has it (the photo it was made for chose another developer)
     public void delete_if_unused() {
         if (used || row == null || developer == RawDeveloper.CAMERA)
             return;

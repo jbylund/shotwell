@@ -16,19 +16,12 @@ void undo_deletes_what_the_record_has_and_nothing_else() throws Error {
     File thumbnail = make_file(dir, "thumb0000000000000001.jpg");
     File other = make_file(dir, "not-made.jpg");
 
-    var order = new Gee.ArrayList<string>();
     var made = new ImportMadeFiles();
     made.add(copy);
     made.add(thumbnail);
-    made.add_undo(() => {
-        // the steps are undone from the last to the first: the files are still there
-        order.add("development");
-        assert(copy.query_exists(null) && thumbnail.query_exists(null));
-    });
-    assert(made.size == 3);
+    assert(made.size == 2);
 
     made.undo();
-    assert(order.size == 1);
     assert(!copy.query_exists(null));
     assert(!thumbnail.query_exists(null));
     assert(other.query_exists(null));
@@ -36,7 +29,7 @@ void undo_deletes_what_the_record_has_and_nothing_else() throws Error {
 
     // a second undo does nothing
     made.undo();
-    assert(order.size == 1);
+    assert(other.query_exists(null));
 
     other.delete(null);
     dir.delete(null);
@@ -50,6 +43,25 @@ void a_file_that_is_gone_already_is_not_an_error() throws Error {
     made.add(gone);
     made.undo();
     assert(made.size == 0);
+
+    dir.delete(null);
+}
+
+// a RAW file's development whose name was claimed (an empty file) and whose image was not written is deleted too
+void undo_deletes_a_claimed_name() throws Error {
+    File dir = File.new_for_path(DirUtils.make_tmp("made-files-XXXXXX"));
+    File copy = make_file(dir, "copy.DNG");
+    var made = new ImportMadeFiles();
+    made.add(copy);
+    // as generate_unique_file() claims a name: the record is told, then the file is made empty
+    File development = dir.get_child("copy_DNG_embedded.jpg");
+    made.add(development);
+    FileUtils.set_contents(development.get_path(), "");
+    assert(made.size == 2);
+
+    made.undo();
+    assert(!copy.query_exists(null));
+    assert(!development.query_exists(null));
 
     dir.delete(null);
 }
@@ -76,6 +88,7 @@ int main(string[] args) {
     Test.init(ref args);
     Test.add_func("/import-made-files/undo", () => { try { undo_deletes_what_the_record_has_and_nothing_else(); } catch (Error e) { error("%s", e.message); } });
     Test.add_func("/import-made-files/gone", () => { try { a_file_that_is_gone_already_is_not_an_error(); } catch (Error e) { error("%s", e.message); } });
+    Test.add_func("/import-made-files/claimed", () => { try { undo_deletes_a_claimed_name(); } catch (Error e) { error("%s", e.message); } });
     Test.add_func("/import-made-files/kept", () => { try { undo_keeps_the_kept_file(); } catch (Error e) { error("%s", e.message); } });
 
     return Test.run();

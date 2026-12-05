@@ -3,9 +3,9 @@
  */
 
 // What an import made in the library for one of its files: the files it wrote (a copy, the copy of the JPEG of a
-// pair, a download, the thumbnails), and anything else it made (the development of a RAW file). Each file goes
-// into the import's journal when it is recorded (`journal`). When the file is not imported, undo() takes it all
-// back, in the reverse of the order it was made. A file that the import did not make (one imported where it is) is
+// pair, a download, the development of a RAW file, the thumbnails). Each file goes into the import's journal when
+// it is recorded (`journal`). When the file is not imported, undo() deletes them, in the reverse of the order they
+// were made. A file that the import did not make (one imported where it is) is
 // never in the record, so it is never deleted.
 //
 // The files that the writers left blacklisted from the LibraryMonitor (held(): the files in the library, which the
@@ -16,28 +16,12 @@
 // the queues of the pipeline order them.
 public class ImportMadeFiles {
     public delegate void FileFunc(File file);
-    public delegate void UndoFunc();
 
-    private class Step {
-        public File? file;
-        public UndoFunc? undo;
-
-        public Step(File? file, owned UndoFunc? undo) {
-            this.file = file;
-            this.undo = (owned) undo;
-        }
-    }
-
-    private Gee.ArrayList<Step> steps = new Gee.ArrayList<Step>();
+    private Gee.ArrayList<File> files = new Gee.ArrayList<File>();
     private Gee.ArrayList<File>? held = null;
     private FileFunc? journal;
     private FileFunc? release_func;
 
-    // The classes that a thread is the first to use (see TypeRegistration)
-    public static void register_types() {
-        typeof(Step).class_ref();
-    }
-    
     public ImportMadeFiles(owned FileFunc? journal = null, owned FileFunc? release = null) {
         this.journal = (owned) journal;
         this.release_func = (owned) release;
@@ -45,23 +29,11 @@ public class ImportMadeFiles {
 
     // A file that the import writes, before it is written
     public void add(File file) {
-        steps.add(new Step(file, null));
+        files.add(file);
         if (journal != null)
             journal(file);
     }
 
-    // A file that the import made that the record does not delete itself (a development, which its undo step
-    // deletes if no photo uses it): only the journal is told
-    public void note(File file) {
-        if (journal != null)
-            journal(file);
-    }
-
-    // Something else that the import made, and how to take it back
-    public void add_undo(owned UndoFunc undo) {
-        steps.add(new Step(null, (owned) undo));
-    }
-    
     // A file that was written and that its writer left blacklisted
     public void hold(File file) {
         if (held == null)
@@ -71,7 +43,7 @@ public class ImportMadeFiles {
 
     public int size {
         get {
-            return steps.size;
+            return files.size;
         }
     }
     
@@ -87,29 +59,24 @@ public class ImportMadeFiles {
         held = null;
     }
 
-    // Takes back what the record has, from the last to the first, but `kept` (a file the library uses after all),
+    // Deletes the files of the record, from the last to the first, but `kept` (a file the library uses after all),
     // empties it, and releases the held files
     public void undo(File? kept = null) {
-        for (int i = steps.size - 1; i >= 0; i--) {
-            Step step = steps[i];
-            if (kept != null && step.file != null && step.file.equal(kept))
+        for (int i = files.size - 1; i >= 0; i--) {
+            File file = files[i];
+            if (kept != null && file.equal(kept))
                 continue;
-            if (step.undo != null) {
-                step.undo();
-
-                continue;
-            }
 
             try {
-                step.file.delete(null);
+                file.delete(null);
             } catch (Error err) {
                 // a file is in the record before it is written, so a write that failed left none
                 if (!(err is IOError.NOT_FOUND))
                     warning("Unable to delete %s, which was made for a file that is not imported: %s",
-                        step.file.get_path(), err.message);
+                        file.get_path(), err.message);
             }
         }
-        steps.clear();
+        files.clear();
         release();
     }
 }
