@@ -42,17 +42,17 @@ void blocks_until_enough_is_released() {
     assert(budget.get_held() == 50);
 }
 
-void acquire_or_cancel_takes_what_is_free_and_gives_up_when_cancelled() {
+void acquire_with_a_cancellable_takes_what_is_free_and_gives_up_when_cancelled() {
     var budget = new ByteBudget(100);
     var cancellable = new Cancellable();
     
-    assert(budget.acquire_or_cancel(60, cancellable));
+    assert(budget.acquire(60, cancellable));
     assert(budget.get_held() == 60);
     
     // 60 + 50 is over the limit: it waits, and the cancel ends the wait with nothing held
     bool granted = true;
     var thread = new Thread<bool>("producer", () => {
-        granted = budget.acquire_or_cancel(50, cancellable);
+        granted = budget.acquire(50, cancellable);
         return true;
     });
     Thread.usleep(250 * 1000);
@@ -66,14 +66,14 @@ void acquire_or_cancel_takes_what_is_free_and_gives_up_when_cancelled() {
     assert(budget.get_held() == 60);
 }
 
-void acquire_or_cancel_is_granted_when_the_bytes_are_released() {
+void acquire_with_a_cancellable_is_granted_when_the_bytes_are_released() {
     var budget = new ByteBudget(100);
     var cancellable = new Cancellable();
     budget.acquire(80);
     
     bool granted = false;
     var thread = new Thread<bool>("producer", () => {
-        granted = budget.acquire_or_cancel(50, cancellable);
+        granted = budget.acquire(50, cancellable);
         return true;
     });
     Thread.usleep(200 * 1000);
@@ -91,8 +91,8 @@ int main(string[] args) {
     Test.add_func("/larger-than-the-limit", grants_a_request_that_is_larger_than_the_limit_when_nothing_is_held);
     Test.add_func("/blocks-until-released", blocks_until_enough_is_released);
 
-    Test.add_func("/acquire-or-cancel-cancelled", acquire_or_cancel_takes_what_is_free_and_gives_up_when_cancelled);
-    Test.add_func("/acquire-or-cancel-granted", acquire_or_cancel_is_granted_when_the_bytes_are_released);
+    Test.add_func("/acquire-cancelled", acquire_with_a_cancellable_takes_what_is_free_and_gives_up_when_cancelled);
+    Test.add_func("/acquire-granted", acquire_with_a_cancellable_is_granted_when_the_bytes_are_released);
 
     return Test.run();
 }

@@ -18,19 +18,16 @@ public class ByteBudget {
         this.limit = limit;
     }
 
-    public void acquire(int64 bytes) {
-        mutex.lock();
-        while (held > 0 && held + bytes > limit)
-            cond.wait(mutex);
-        held += bytes;
-        mutex.unlock();
-    }
-
-    // Like acquire(), but stops waiting when the cancellable is cancelled: it returns false and
-    // nothing is held. The wait looks at the cancellable every 100 ms.
-    public bool acquire_or_cancel(int64 bytes, Cancellable cancellable) {
+    // Waits while too much is held, and holds `bytes`. With a cancellable, the wait stops when it is cancelled (it
+    // is looked at every 100 ms): false, and nothing is held.
+    public bool acquire(int64 bytes, Cancellable? cancellable = null) {
         mutex.lock();
         while (held > 0 && held + bytes > limit) {
+            if (cancellable == null) {
+                cond.wait(mutex);
+                
+                continue;
+            }
             if (cancellable.is_cancelled()) {
                 mutex.unlock();
                 
@@ -75,8 +72,8 @@ public class BudgetHold {
     }
 
     // Waits until the bytes are free. False if the cancellable was cancelled first: nothing is held.
-    public bool acquire(Cancellable cancellable) {
-        if (!budget.acquire_or_cancel(bytes, cancellable))
+    public bool acquire(Cancellable? cancellable = null) {
+        if (!budget.acquire(bytes, cancellable))
             return false;
 
         AtomicInt.set(ref held, 1);

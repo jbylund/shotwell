@@ -153,7 +153,7 @@ void add_jfif_header_dimensions_tests() {
                 assert(full.format_name == "jpeg");
                 // a sniffer only makes the XXH3, the same as the importer makes of the file
                 assert(full.md5 == null);
-                assert(full.xxh3 == content_hash_file(f, HashAlgorithm.XXH3_128));
+                assert(full.xxh3 == content_hash_file(f));
             } catch (Error err) {
                 critical("%s: %s", name, err.message);
                 assert_not_reached();

@@ -6,49 +6,27 @@
 // photo or video, the hash of an EXIF thumbnail, the hash of a camera preview. Every place
 // that computes one goes through here, so the algorithm is chosen in a single place.
 
-public enum HashAlgorithm {
-    // The hash that is stored in the database today.
-    MD5,
-    // 128-bit XXH3, written as the 32 hex characters of its canonical form.
-    XXH3_128
-}
-
-// Hashes data that arrives in pieces, for callers that already read the file themselves.
+// XXH3 (128 bits, written as the 32 hex characters of its canonical form) of data that arrives in pieces, for
+// callers that read the file themselves
 public class ContentHasher {
-    private Checksum? md5 = null;
-    private Xxh3.Hasher? xxh3 = null;
-    
-    public ContentHasher(HashAlgorithm algorithm = HashAlgorithm.MD5) {
-        switch (algorithm) {
-            case HashAlgorithm.XXH3_128:
-                xxh3 = new Xxh3.Hasher();
-            break;
-            
-            default:
-                md5 = new Checksum(ChecksumType.MD5);
-            break;
-        }
-    }
+    private Xxh3.Hasher xxh3 = new Xxh3.Hasher();
     
     public void update(uint8[] data, size_t length) {
-        if (xxh3 != null)
-            xxh3.update(data[0:length]);
-        else
-            md5.update((uchar[]) data, length);
+        xxh3.update(data[0:length]);
     }
     
     // Valid once; the hasher cannot be updated afterwards.
     public string get_string() {
-        return (xxh3 != null) ? xxh3.get_hex() : md5.get_string();
+        return xxh3.get_hex();
     }
 }
 
-// The hash of a local file, from one read of it in large blocks (BlockReader)
-public string content_hash_file(File file, HashAlgorithm algorithm = HashAlgorithm.MD5) throws Error {
+// The XXH3 of a local file, from one read of it in large blocks (BlockReader)
+public string content_hash_file(File file) throws Error {
 #if BENCHMARK
     var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
 #endif
-    ContentHasher hasher = new ContentHasher(algorithm);
+    ContentHasher hasher = new ContentHasher();
     BlockReader.read_file(get_local_path(file), (buffer, length) => { hasher.update(buffer, length); });
     
     return hasher.get_string();
@@ -60,18 +38,6 @@ private string get_local_path(File file) throws Error {
         throw new IOError.NOT_SUPPORTED("%s is not a local file".printf(file.get_uri()));
     
     return path;
-}
-
-public string content_hash_data(uint8[] data, size_t length,
-    HashAlgorithm algorithm = HashAlgorithm.MD5) {
-    ContentHasher hasher = new ContentHasher(algorithm);
-    hasher.update(data, length);
-    
-    return hasher.get_string();
-}
-
-public string content_hash_bytes(Bytes bytes, HashAlgorithm algorithm = HashAlgorithm.MD5) {
-    return content_hash_data(bytes.get_data(), bytes.get_size(), algorithm);
 }
 
 // The hashes of one file, thumbnail or preview. A hash that is stored now is XXH3. MD5 is only
@@ -120,18 +86,18 @@ public class ContentHashes {
 
 // Hashes the data in one pass: XXH3, and the MD5 as well when with_md5 is set.
 public class ContentHashesBuilder {
-    private ContentHasher xxh3 = new ContentHasher(HashAlgorithm.XXH3_128);
-    private ContentHasher? md5 = null;
+    private ContentHasher xxh3 = new ContentHasher();
+    private Checksum? md5 = null;
     
     public ContentHashesBuilder(bool with_md5) {
         if (with_md5)
-            md5 = new ContentHasher(HashAlgorithm.MD5);
+            md5 = new Checksum(ChecksumType.MD5);
     }
     
     public void update(uint8[] data, size_t length) {
         xxh3.update(data, length);
         if (md5 != null)
-            md5.update(data, length);
+            md5.update((uchar[]) data, length);
     }
     
     // Valid once

@@ -66,19 +66,18 @@ void an_ended_import_deletes_nothing() throws Error {
     assert(made.query_exists(null));
 }
 
-// The temporary file that a write leaves next to a name of the journal (its name and six characters) is deleted
-void a_left_temporary_is_deleted() throws Error {
+// Only the names of the journal are deleted: a file next to one, whose name starts with it, is not (the import
+// writes its files in place, so it leaves no temporary file)
+void only_the_names_are_deleted() throws Error {
     setup();
     File library = root.get_child("library");
     File written = make(library, "a.jpg");
-    File temporary = make(library, "a.jpg.Q1W2E3");
-    File longer = make(library, "a.jpg.backup1");
+    File sibling = make(library, "a.jpg.Q1W2E3");
     ImportJournal journal = new ImportJournal(ImportID(4));
     journal.add(written);
     ImportJournal.clean_up((file) => { return false; });
     assert(!written.query_exists(null));
-    assert(!temporary.query_exists(null));
-    assert(longer.query_exists(null));
+    assert(sibling.query_exists(null));
 }
 
 // A thumbnail that the journal names is deleted on its own: nothing else of its folder
@@ -98,7 +97,7 @@ void main(string[] args) {
     Test.init(ref args);
     Test.add_func("/import-journal/unknown", () => { try { what_the_library_does_not_know_is_deleted(); } catch (Error e) { error("%s", e.message); } });
     Test.add_func("/import-journal/ended", () => { try { an_ended_import_deletes_nothing(); } catch (Error e) { error("%s", e.message); } });
-    Test.add_func("/import-journal/temporary", () => { try { a_left_temporary_is_deleted(); } catch (Error e) { error("%s", e.message); } });
+    Test.add_func("/import-journal/names-only", () => { try { only_the_names_are_deleted(); } catch (Error e) { error("%s", e.message); } });
     Test.add_func("/import-journal/thumbnail", () => { try { a_thumbnail_is_deleted_alone(); } catch (Error e) { error("%s", e.message); } });
     Test.run();
 }

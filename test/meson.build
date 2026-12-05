@@ -194,7 +194,7 @@ import_made_files_test = executable('import-made-files-test',
 test('import-made-files', import_made_files_test)
 
 unique_unit_test = executable('unique-unit-test',
-  ['testUniqueUnit.vala', 'UtilFile.vala'],
+  ['testUniqueUnit.vala', 'UtilFile.vala', 'UtilFileStubs.vala'],
   dependencies: [gee, gio])
 
 test('unique-unit', unique_unit_test)
@@ -218,7 +218,7 @@ import_index_test = executable('import-index-test',
 test('import-index', import_index_test)
 
 raw_jpeg_pairing_test = executable('raw-jpeg-pairing-test',
-  ['testRawJpegPairing.vala', 'RawJpegPairing.vala'],
+  ['testRawJpegPairing.vala', 'RawJpegPairing.vala', 'UtilFile.vala', 'UtilFileStubs.vala'],
   dependencies: [gee, gio])
 
 test('raw-jpeg-pairing', raw_jpeg_pairing_test)

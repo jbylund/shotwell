@@ -203,7 +203,7 @@ public class RawSniffer : PhotoFileSniffer {
             detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
         
         if (calc_md5)
-            detected.xxh3 = content_hash_file(file, HashAlgorithm.XXH3_128);
+            detected.xxh3 = content_hash_file(file);
         
         detected.format_name = "raw";
         detected.file_format = PhotoFileFormat.RAW;

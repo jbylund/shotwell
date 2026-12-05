@@ -249,8 +249,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         this.journal = journal;
         this.large_bytes = large_bytes;
 #if BENCHMARK
-        fail_write_every = get_test_variable("SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY");
-        disk_full_at = get_test_variable("SHOTWELL_BENCHMARK_DISK_FULL_AT");
+        fail_write_every = (int) tuned("SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY");
+        disk_full_at = (int) tuned("SHOTWELL_BENCHMARK_DISK_FULL_AT");
 #endif
     }
     
@@ -260,7 +260,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     // A value of the pipeline, or in a benchmark build the one that `variable` gives (for the thread cases of the
     // equivalence matrix and for measurements)
-    private static int64 tuned(string variable, int64 value, int64 max) {
+    public static int64 tuned(string variable, int64 value = 0, int64 max = int.MAX) {
 #if BENCHMARK
         string? text = Environment.get_variable(variable);
         int64 parsed = (text == null || text == "") ? 0 : int64.parse(text);
@@ -297,14 +297,6 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         
         return pipeline;
     }
-    
-#if BENCHMARK
-    public static int get_test_variable(string name) {
-        string value = Environment.get_variable(name);
-        
-        return (value == null || value.length == 0) ? 0 : int.parse(value);
-    }
-#endif
     
     // Downloads the members into their reads, held in the budget of the pipeline (FileFacts.downloaded(), which the
     // readers hash), or, for one above the large size, into a name claimed for its unit (FileFacts.downloaded_to()).

@@ -96,7 +96,6 @@ public class ImportList {
             try {
                 // a file of the folder is listed by its kind, which its request has
                 FolderWalk.walk(dir, job.recurse(),
-                    (file) => { return true; },
                     (file, file_size) => {
                         ImportRequest request = new ImportRequest(job, file, copy_to_library, file_size);
                         if (!request.kind.is_imported())
@@ -155,8 +154,8 @@ public class ImportList {
     // For the equivalence matrix: every n-th request fails (SHOTWELL_FAIL_EVERY), or is skipped as a file that is not
     // one (SHOTWELL_SKIP_EVERY), counted in the order of the files, without being read
     private void refuse_test_requests() {
-        int fail_every = LibraryImportStages.get_test_variable("SHOTWELL_FAIL_EVERY");
-        int skip_every = LibraryImportStages.get_test_variable("SHOTWELL_SKIP_EVERY");
+        int fail_every = (int) LibraryImportStages.tuned("SHOTWELL_FAIL_EVERY");
+        int skip_every = (int) LibraryImportStages.tuned("SHOTWELL_SKIP_EVERY");
         if (fail_every <= 0 && skip_every <= 0)
             return;
         

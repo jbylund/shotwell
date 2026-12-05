@@ -3,6 +3,13 @@
 
 string root;
 
+// the rule of Util.vala, which the walk uses
+namespace Util {
+    public bool is_dir_nomedia_ignored(File dir) {
+        return dir.get_child(".nomedia").query_exists(null);
+    }
+}
+
 void touch(string relative) throws Error {
     string path = Path.build_filename(root, relative);
     DirUtils.create_with_parents(Path.get_dirname(path), 0755);
@@ -13,8 +20,11 @@ string[] walk(bool recurse, string? only_extension = null) throws Error {
     var found = new Gee.ArrayList<string>();
     var failed = new Gee.ArrayList<string>();
     FolderWalk.walk(File.new_for_path(root), recurse,
-        (file) => { return only_extension == null || file.get_basename().has_suffix(only_extension); },
-        (file, size) => { assert(size == 1); found.add(file.get_path().substring(root.length + 1)); },
+        (file, size) => {
+            assert(size == 1);
+            if (only_extension == null || file.get_basename().has_suffix(only_extension))
+                found.add(file.get_path().substring(root.length + 1));
+        },
         (folder, err) => { failed.add(folder.get_path()); });
     assert(failed.size == 0);
     found.sort();
@@ -51,7 +61,7 @@ void leaves_out_what_it_should() throws Error {
 void a_folder_that_is_not_there_is_an_error() throws Error {
     root = DirUtils.make_tmp("folderwalk-XXXXXX");
     try {
-        FolderWalk.walk(File.new_for_path(Path.build_filename(root, "nothing")), true, (f) => { return true; },
+        FolderWalk.walk(File.new_for_path(Path.build_filename(root, "nothing")), true,
             (f, s) => { }, (d, e) => { });
         assert_not_reached();
     } catch (IOError.NOT_FOUND err) {
@@ -65,7 +75,7 @@ void a_cancelled_walk_stops() throws Error {
     var cancellable = new Cancellable();
     int count = 0;
     try {
-        FolderWalk.walk(File.new_for_path(root), true, (f) => { return true; }, (f, s) => {
+        FolderWalk.walk(File.new_for_path(root), true, (f, s) => {
             if (++count == 3)
                 cancellable.cancel();
         }, (d, e) => { }, cancellable);

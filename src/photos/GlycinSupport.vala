@@ -244,7 +244,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             
         ContentHasher? hasher = null;
         if (calc_md5)
-            hasher = new ContentHasher(HashAlgorithm.XXH3_128);
+            hasher = new ContentHasher();
         
         detected.metadata = new PhotoMetadata();
         try {

@@ -227,6 +227,22 @@ void a_claim_that_is_not_taken_is_undone() throws Error {
     dropped_facts.release();
 }
 
+// a write to /dev/full fails with ENOSPC: the import's writes give it as a full disk
+void a_write_that_finds_the_disk_full_is_disk_full() throws Error {
+    int fd = Posix.open("/dev/full", Posix.O_WRONLY | Posix.O_CLOEXEC);
+    assert(fd >= 0);
+    uint8[] block = new uint8[16];
+    try {
+        BlockReader.write_all(fd, block, block.length, "/dev/full");
+        assert_not_reached();
+    } catch (Error err) {
+        assert(err is FileError.NOSPC);
+        assert(ImportResult.convert_error(err, ImportResult.FILE_ERROR) == ImportResult.DISK_FULL);
+    } finally {
+        Posix.close(fd);
+    }
+}
+
 void main(string[] args) {
     Test.init(ref args);
     try {
@@ -236,6 +252,7 @@ void main(string[] args) {
     }
 
     Test.add_func("/buffered-file-reader/stream", () => { try { a_streamed_file_is_hashed_as_a_read_and_copied(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/disk-full", () => { try { a_write_that_finds_the_disk_full_is_disk_full(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/claim", () => { try { a_claim_that_is_not_taken_is_undone(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/sizes", () => { try { reads_files_of_every_size_around_a_block(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/md5", () => { try { the_md5_is_made_when_asked(); } catch (Error err) { error("%s", err.message); } });

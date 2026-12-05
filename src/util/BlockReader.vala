@@ -94,10 +94,32 @@ public class BlockReader {
         return total;
     }
 
+    // Writes the `length` bytes of `block` to `fd`, which is the file at `path`
+    public static void write_all(int fd, uint8[] block, size_t length, string path) throws Error {
+        size_t done = 0;
+        while (done < length) {
+            ssize_t count = Posix.write(fd, (uint8*) block + done, length - done);
+            if (count < 0) {
+                if (Posix.errno == Posix.EINTR)
+                    continue;
+
+                throw make_write_error(path, Posix.errno);
+            }
+            done += count;
+        }
+    }
+
     // The error of `errno_value` (an IOError), with the path in its message
     public static Error make_error(string path, int errno_value) {
         Error error = IOError.from_errno(errno_value);
 
         return new Error.literal(error.domain, error.code, "%s: %s".printf(path, error.message));
+    }
+
+    // The error of `errno_value` for a write: the FileError that FileUtils.set_contents_full() gives, so that every
+    // write of the import fails the same way (a full disk is FileError.NOSPC)
+    public static Error make_write_error(string path, int errno_value) {
+        return new Error.literal(FileError.quark(), FileUtils.error_from_errno(errno_value),
+            "%s: %s".printf(path, strerror(errno_value)));
     }
 }

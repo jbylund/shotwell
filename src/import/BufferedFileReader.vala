@@ -25,57 +25,60 @@ public class BufferedFileReader {
     public static FileFacts read(string path, bool with_md5, ByteBudget? budget = null,
         Cancellable? cancellable = null, int64 extra_bytes = 0) throws Error {
         Posix.Stat info;
-        if (Posix.stat(path, out info) != 0)
-            throw new Error.literal(IOError.quark(), (int) IOError.from_errno(Posix.errno),
-                "%s: %s".printf(path, strerror(Posix.errno)));
-        
-        if (!Posix.S_ISREG(info.st_mode))
-            throw new IOError.NOT_REGULAR_FILE("%s: not a regular file", path);
-        
+        stat_regular(path, out info);
         int64 size = (int64) info.st_size;
         
         BudgetHold? hold = null;
         if (budget != null) {
             hold = new BudgetHold(budget, size + extra_bytes);
-            if (cancellable != null) {
-                if (!hold.acquire(cancellable))
-                    throw new IOError.CANCELLED("%s: cancelled while waiting for room", path);
-            } else {
-                hold.acquire(new Cancellable());
-            }
+            if (!hold.acquire(cancellable))
+                throw new IOError.CANCELLED("%s: cancelled while waiting for room", path);
         }
         
-        uint8[] data = new uint8[size];
-        ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
         try {
-            int64 read = BlockReader.read_file_into(path, data, (block, length) => {
-                builder.update(block, length);
-            }, cancellable);
-            
-            check_unchanged(path, size, read);
+            return read_whole(path, size, (int64) info.st_mtime, with_md5, hold, cancellable);
         } catch (Error err) {
             if (hold != null)
                 hold.release();
             
             throw err;
         }
+    }
+    
+    // Reads the `size` bytes of the file into one buffer, hashing each block as it arrives
+    private static FileFacts read_whole(string path, int64 size, int64 mtime, bool with_md5, BudgetHold? hold,
+        Cancellable? cancellable) throws Error {
+        uint8[] data = new uint8[size];
+        ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
+        int64 read = BlockReader.read_file_into(path, data, (block, length) => {
+            builder.update(block, length);
+        }, cancellable);
+        check_unchanged(path, size, read);
         
-        return new FileFacts(size, (int64) info.st_mtime, builder.get_hashes(), new Bytes.take((owned) data), hold);
+        return new FileFacts(size, mtime, builder.get_hashes(), new Bytes.take((owned) data), hold);
+    }
+    
+    private static void stat_regular(string path, out Posix.Stat info) throws Error {
+        if (Posix.stat(path, out info) != 0)
+            throw BlockReader.make_error(path, Posix.errno);
+        if (!Posix.S_ISREG(info.st_mode))
+            throw new IOError.NOT_REGULAR_FILE("%s: not a regular file", path);
     }
     
     // Hashes the bytes of facts that were made without hashes (a download's, FileFacts.downloaded()), as read()
     // hashes a file: in memory, or in the file it was written to (FileFacts.downloaded_to())
     public static void hash(FileFacts facts, bool with_md5, Cancellable? cancellable = null) throws Error {
-        // the hashes are streamed, so one update over the whole is the same as one for each block
-        ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
         if (facts.contents != null) {
-            builder.update(facts.contents.get_data(), facts.contents.length);
-        } else {
-            string path = facts.copy.get_path();
-            check_unchanged(path, facts.size, BlockReader.read_file(path, (block, length) => {
-                builder.update(block, length);
-            }, cancellable));
+            facts.hashes = content_hashes_bytes(facts.contents, with_md5);
+            
+            return;
         }
+        
+        ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
+        string path = facts.copy.get_path();
+        check_unchanged(path, facts.size, BlockReader.read_file(path, (block, length) => {
+            builder.update(block, length);
+        }, cancellable));
         facts.hashes = builder.get_hashes();
     }
     
@@ -85,22 +88,19 @@ public class BufferedFileReader {
     public static FileFacts stream(string path, File? dest, bool with_md5, Cancellable? cancellable = null)
         throws Error {
         Posix.Stat info;
-        if (Posix.stat(path, out info) != 0)
-            throw BlockReader.make_error(path, Posix.errno);
-        if (!Posix.S_ISREG(info.st_mode))
-            throw new IOError.NOT_REGULAR_FILE("%s: not a regular file", path);
+        stat_regular(path, out info);
         
         string? dest_path = (dest != null) ? dest.get_path() : null;
         int fd = -1;
         if (dest_path != null && (fd = Posix.open(dest_path, Posix.O_WRONLY | Posix.O_TRUNC | Posix.O_CLOEXEC)) < 0)
-            throw BlockReader.make_error(dest_path, Posix.errno);
+            throw BlockReader.make_write_error(dest_path, Posix.errno);
         
         ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
         try {
             int64 read = BlockReader.read_file(path, (block, length) => {
                 builder.update(block, length);
                 if (fd >= 0)
-                    write_all(fd, block, length, dest_path);
+                    BlockReader.write_all(fd, block, length, dest_path);
             }, cancellable);
             check_unchanged(path, (int64) info.st_size, read);
         } finally {
@@ -112,20 +112,6 @@ public class BufferedFileReader {
         facts.copy = dest;
         
         return facts;
-    }
-    
-    private static void write_all(int fd, uint8[] block, size_t length, string path) throws Error {
-        size_t done = 0;
-        while (done < length) {
-            ssize_t count = Posix.write(fd, (uint8*) block + done, length - done);
-            if (count < 0) {
-                if (Posix.errno == Posix.EINTR)
-                    continue;
-                
-                throw BlockReader.make_error(path, Posix.errno);
-            }
-            done += count;
-        }
     }
     
     // Throws FileReadError.CHANGED if the file is not `size` bytes long, as it was when it was looked at before it was
@@ -156,14 +142,7 @@ public class BufferedFileReader {
             if (size == 0)
                 throw new IOError.NOT_FOUND("%s: not a regular file with contents", path);
             
-            uint8[] data = new uint8[size];
-            ContentHashesBuilder builder = new ContentHashesBuilder(false);
-            int64 read = BlockReader.read_file_into(path, data, (block, length) => {
-                builder.update(block, length);
-            }, cancellable);
-            check_unchanged(path, size, read);
-            
-            return new FileFacts(size, 0, builder.get_hashes(), new Bytes.take((owned) data));
+            return read_whole(path, size, 0, false, null, cancellable);
         } catch (Error err) {
             if (err is IOError.CANCELLED)
                 throw err;

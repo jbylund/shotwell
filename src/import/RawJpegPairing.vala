@@ -17,20 +17,6 @@
 public class RawJpegPairing {
     public delegate bool ExtensionTest(string extension);
     
-    // The extension of a file name, without the dot; null if it has none (a name that only begins with a dot
-    // has none either)
-    public static string? get_extension(string basename) {
-        int offset = basename.last_index_of_char('.');
-        
-        return (offset <= 0) ? null : basename.substring(offset + 1);
-    }
-    
-    private static string get_stem(string basename) {
-        int offset = basename.last_index_of_char('.');
-        
-        return (offset <= 0) ? basename : basename.substring(0, offset);
-    }
-    
     // Finds the pairs among `paths` (full paths of files). `ambiguous` gets the folder and name (without the
     // extension) of each name that is not paired because it is ambiguous, for the caller to report.
     //
@@ -42,8 +28,10 @@ public class RawJpegPairing {
         Gee.HashMap<string, Gee.ArrayList<int>> jpegs = new Gee.HashMap<string, Gee.ArrayList<int>>();
         Gee.ArrayList<string> names = new Gee.ArrayList<string>();
         for (int ctr = 0; ctr < paths.size; ctr++) {
-            string basename = Path.get_basename(paths.get(ctr));
-            string? extension = get_extension(basename);
+            // the extension is after the last dot; a name that only begins with a dot has none
+            string stem;
+            string? extension;
+            disassemble_filename(Path.get_basename(paths.get(ctr)), out stem, out extension);
             if (extension == null)
                 continue;
             
@@ -55,7 +43,7 @@ public class RawJpegPairing {
             else
                 continue;
             
-            string name = Path.build_filename(Path.get_dirname(paths.get(ctr)), get_stem(basename));
+            string name = Path.build_filename(Path.get_dirname(paths.get(ctr)), stem);
             if (!raws.has_key(name) && !jpegs.has_key(name))
                 names.add(name);
             if (!kind.has_key(name))

@@ -69,7 +69,6 @@ public class ImportJournal {
             return;
         }
 
-        File thumbnails = AppDirs.get_cache_subdir("thumbs");
         foreach (File journal in journals) {
             int deleted = 0;
             try {
@@ -83,16 +82,10 @@ public class ImportJournal {
                     if (known(written))
                         continue;
 
-                    // a thumbnail is written into its own file, and its folder can hold a very large number of
-                    // files: only the file itself, with no look at the folder
-                    if (written.has_prefix(thumbnails)) {
-                        if (try_delete(written))
-                            deleted++;
-
-                        continue;
-                    }
-
-                    deleted += delete_with_temporary(written, known);
+                    // every file is written in place, under its name (LibraryFiles.write_claimed(), the thumbnail
+                    // writer), so it leaves no temporary file
+                    if (try_delete(written))
+                        deleted++;
                 }
                 journal.delete(null);
             } catch (Error err) {
@@ -102,35 +95,6 @@ public class ImportJournal {
                 message("Deleted %d files that an import that did not end wrote and did not register (%s)", deleted,
                     journal.get_path());
         }
-    }
-
-    // `written`, and the temporary file that FileUtils.set_data() writes before it renames it to `written` (its name
-    // and six characters), if `known` does not know it. A development of a RAW file is in the journal itself: its
-    // name is written before the file is made (RawDeveloper.develop())
-    private static int delete_with_temporary(File written, KnownFunc known) {
-        int deleted = 0;
-        string basename = written.get_basename();
-        try {
-            FileEnumerator siblings = written.get_parent().enumerate_children("standard::name", FileQueryInfoFlags.NONE,
-                null);
-            FileInfo? info;
-            while ((info = siblings.next_file(null)) != null) {
-                string sibling_name = info.get_name();
-                if (!sibling_name.has_prefix(basename + ".") || sibling_name.length != basename.length + 7)
-                    continue;
-
-                File temporary = written.get_parent().get_child(sibling_name);
-                if (!known(temporary) && try_delete(temporary))
-                    deleted++;
-            }
-        } catch (Error err) {
-            // the folder is gone, or cannot be read: only the file itself
-        }
-
-        if (try_delete(written))
-            deleted++;
-
-        return deleted;
     }
 
     private static bool try_delete(File file) {

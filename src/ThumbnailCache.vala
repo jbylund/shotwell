@@ -264,25 +264,24 @@ public class ThumbnailCache : Object {
     }
     
     // Writes `contents` into `file` itself (created, or emptied), not into a file of another name that is then
-    // renamed to it
+    // renamed to it. Not FileUtils.set_contents_full(): it made P8 7% slower, measured (import-v2-safe-report.md,
+    // step 3)
     private static void write_in_place(File file, Bytes contents) throws Error {
-        int fd = Posix.open(file.get_path(), Posix.O_WRONLY | Posix.O_CREAT | Posix.O_TRUNC, 0666);
+        string path = file.get_path();
+        int fd = Posix.open(path, Posix.O_WRONLY | Posix.O_CREAT | Posix.O_TRUNC | Posix.O_CLOEXEC, 0666);
         if (fd < 0)
-            throw new FileError.FAILED("Unable to write %s: %s", file.get_path(), strerror(Posix.errno));
+            throw BlockReader.make_write_error(path, Posix.errno);
         
         unowned uint8[] data = contents.get_data();
-        size_t done = 0;
-        while (done < data.length) {
-            ssize_t n = Posix.write(fd, (void*) ((uint8*) data + done), data.length - done);
-            if (n < 0) {
-                int error = Posix.errno;
-                Posix.close(fd);
-                throw new FileError.FAILED("Unable to write %s: %s", file.get_path(), strerror(error));
-            }
-            done += n;
+        try {
+            BlockReader.write_all(fd, data, data.length, path);
+        } catch (Error err) {
+            Posix.close(fd);
+            
+            throw err;
         }
         if (Posix.close(fd) != 0)
-            throw new FileError.FAILED("Unable to write %s: %s", file.get_path(), strerror(Posix.errno));
+            throw BlockReader.make_write_error(path, Posix.errno);
     }
     
     public static void duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {

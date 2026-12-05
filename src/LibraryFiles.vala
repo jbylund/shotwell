@@ -122,7 +122,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
             LibraryMonitor.unblacklist_file(dest);
     } catch (Error err) {
         message("There was a problem copying %s: %s", src.get_path(), err.message);
-        if (blacklist && (content_hash_file(src, HashAlgorithm.XXH3_128) != content_hash_file(dest, HashAlgorithm.XXH3_128)))
+        if (blacklist && (content_hash_file(src) != content_hash_file(dest)))
             LibraryMonitor.unblacklist_file(dest);
     }
     
@@ -229,7 +229,9 @@ private void write_file(File dest, UnitFile file) throws Error {
 #if BENCHMARK
     var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
 #endif
-    FileUtils.set_data(dest.get_path(), file.contents.get_data());
+    // in place: the claimed file is emptied and written, with no temporary file renamed over it
+    unowned uint8[] data = file.contents.get_data();
+    FileUtils.set_contents_full(dest.get_path(), (string) data, data.length, FileSetContentsFlags.NONE, 0666);
     finish_file(dest, file.attributes_of);
 }
 
