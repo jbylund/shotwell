@@ -17,9 +17,12 @@ public class PhotoAnalysis {
     public PhotoMetadata? metadata = null;
     // its thumbnails, and the image they were made from
     public PhotoThumbnails thumbnails = new PhotoThumbnails();
-    // For a RAW file that was imported with the JPEG its camera made: the row that is the JPEG's development, which
-    // the writer completes with the file it made of it. The thumbnails are of that JPEG if the photo shows it
+    // For a RAW file that was imported with the JPEG its camera made (a RAW+JPEG pair): the row that is the JPEG's
+    // development, which the writer completes with the file it made of it
     public BackingPhotoRow? camera_backing = null;
+    // A RAW+JPEG pair has no thumbnails here: the writer makes them from the image its photo shows, once it has
+    // developed the RAW file (PhotoAnalyzer.make_pair_thumbnails())
+    public bool pair = false;
 }
 
 // The thumbnails of a photo, as the import writes them, and the image they were made from
@@ -155,11 +158,9 @@ public class PhotoAnalyzer {
     }
 
     // Gives the analysis of a RAW file the JPEG that its camera made with it (a RAW+JPEG pair): the row of its
-    // development from what the bytes tell, whatever the developer.
-    // When the JPEG is what the photo shows (its developer is the camera's) the thumbnails are made from it; if they
-    // cannot be made that way they are the RAW file's. A JPEG whose size the bytes do not tell has no row here: the
-    // writer reads it from the copy (RawDevelopment.camera()).
-    private static void add_camera_jpeg(PhotoAnalysis analysis, string path, FileFacts jpeg, bool shows_it) {
+    // development from what the bytes tell, whatever the developer. A JPEG whose size the bytes do not tell has no
+    // row here: the writer reads it from the copy (RawDevelopment.camera()).
+    private static void add_camera_jpeg(PhotoAnalysis analysis, FileFacts jpeg) {
         int width = 0, height = 0;
         if (!JpegScaled.dimensions(jpeg.contents.get_data(), out width, out height))
             return;
@@ -178,30 +179,15 @@ public class PhotoAnalyzer {
         backing.filesize = jpeg.size;
         backing.original_orientation = orientation;
         analysis.camera_backing = backing;
-        if (!shows_it)
-            return;
-        
-        try {
-            analysis.thumbnails.encoded = JpegAnalyzer.analyze(jpeg.contents, thumbnail_sizes_of_image,
-                (int) orientation).thumbnails;
-        } catch (Error err) {
-            debug("Not making the thumbnails of the camera JPEG of %s from its bytes: %s", path, err.message);
-            
-            return;
-        }
-        
-        analysis.thumbnails.backing = backing;
-        analysis.thumbnails.developer = RawDeveloper.CAMERA;
     }
     
     // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the report gives for it.
     // `path` is the file's, for the messages and the readers that need one. `camera_jpeg` is the JPEG that the
-    // camera made with a RAW file (a RAW+JPEG pair), read by the caller; `shows_camera_jpeg` is whether the photo
-    // shows it (the developer is not Shotwell's).
+    // camera made with a RAW file (a RAW+JPEG pair), read by the caller; the thumbnails of a pair are not made here
+    // (PhotoAnalysis.pair).
     //
     // NOTE: This method is thread-safe.
-    public static PhotoAnalysis analyze(string path, FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null,
-        bool shows_camera_jpeg = true) {
+    public static PhotoAnalysis analyze(string path, FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null) {
         PhotoAnalysis analysis = new PhotoAnalysis();
         
         PhotoFileInterrogator interrogator = new PhotoFileInterrogator(File.new_for_path(path),
@@ -240,25 +226,27 @@ public class PhotoAnalyzer {
         PhotoFileFormat format = detected.file_format;
         describe(analysis, facts, import_id, detected.metadata, detected.image_dim, format);
         
-        if (camera_jpeg != null && format == PhotoFileFormat.RAW)
-            add_camera_jpeg(analysis, path, camera_jpeg, shows_camera_jpeg);
+        if (camera_jpeg != null && format == PhotoFileFormat.RAW) {
+            add_camera_jpeg(analysis, camera_jpeg);
+            analysis.pair = true;
+            
+            return analysis;
+        }
         
         // the thumbnails by the format that the bytes have, which is the row's (a file whose name says another
         // format is imported as what it is)
-        if (analysis.thumbnails.encoded == null && analysis.thumbnails.pixbufs == null) {
-            switch (format) {
-                case PhotoFileFormat.JFIF:
-                    make_jpeg_thumbnails(analysis, path, facts);
-                    break;
-                
-                case PhotoFileFormat.RAW:
-                    make_raw_thumbnails(analysis, path, facts);
-                    break;
-                
-                default:
-                    make_thumbnails(analysis, new DecodedPictureReader(path, format, detected.decoded), format);
-                    break;
-            }
+        switch (format) {
+            case PhotoFileFormat.JFIF:
+                make_jpeg_thumbnails(analysis, path, facts);
+                break;
+            
+            case PhotoFileFormat.RAW:
+                make_raw_thumbnails(analysis, path, facts);
+                break;
+            
+            default:
+                make_thumbnails(analysis, new DecodedPictureReader(path, format, detected.decoded), format);
+                break;
         }
         
         return analysis;
@@ -326,11 +314,50 @@ public class PhotoAnalyzer {
             analysis.result = kept;
     }
     
-    // The thumbnails of a RAW+JPEG pair whose photo shows a development that was made of the RAW file: from that
-    // image, as ThumbnailCache.generate_for_untransformed_photo() makes them. If they cannot be made, `thumbnails`,
-    // the thumbnails of the RAW file, stay. `path` names the photo in the log.
-    public static PhotoThumbnails make_development_thumbnails(PhotoThumbnails thumbnails, string path,
-        BackingPhotoRow backing, RawDeveloper developer) {
+    // The thumbnails of a RAW+JPEG pair (PhotoAnalysis.pair), which the writer makes once it has developed the RAW
+    // file, from the image that the photo shows: `development` is what the default developer gave
+    // (RawDevelopment.make()), and for CAMERA the image is `camera`, the camera JPEG's development (null if the JPEG
+    // was not written), made from `jpeg`, its bytes, or else its file. If that image cannot be read, the thumbnails
+    // are the RAW file's own, as for a RAW file alone. `analysis` gets them, or the result of the error.
+    //
+    // NOTE: This method is thread-safe.
+    public static void make_pair_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts, FileFacts? jpeg,
+        RawDevelopment development, RawDevelopment? camera) {
+        RawDevelopment? shown = (development.developer == RawDeveloper.CAMERA) ? camera : development;
+        if (shown != null && shown.row != null && shown.readable) {
+            if (shown == camera && jpeg != null && jpeg.contents != null
+                && make_camera_jpeg_thumbnails(analysis.thumbnails, path, jpeg.contents, camera.row))
+                return;
+            if (make_development_thumbnails(analysis.thumbnails, path, shown.row, development.developer))
+                return;
+        }
+        
+        make_raw_thumbnails(analysis, path, facts);
+    }
+    
+    // The thumbnails of the JPEG that the camera made with a RAW file, from its bytes, as a JPEG's are; false if they
+    // cannot be made that way
+    private static bool make_camera_jpeg_thumbnails(PhotoThumbnails target, string path, Bytes jpeg,
+        BackingPhotoRow backing) {
+        try {
+            target.encoded = JpegAnalyzer.analyze(jpeg, thumbnail_sizes_of_image,
+                (int) backing.original_orientation).thumbnails;
+        } catch (Error err) {
+            debug("Not making the thumbnails of the camera JPEG of %s from its bytes: %s", path, err.message);
+            
+            return false;
+        }
+        
+        target.backing = backing;
+        target.developer = RawDeveloper.CAMERA;
+        
+        return true;
+    }
+    
+    // The thumbnails of a development of a RAW file, from its file, as ThumbnailCache.generate_for_untransformed_photo()
+    // makes them; false if they cannot be made. `path` names the photo in the log.
+    private static bool make_development_thumbnails(PhotoThumbnails target, string path, BackingPhotoRow backing,
+        RawDeveloper developer) {
         Thumbnails made = new Thumbnails();
         try {
             ThumbnailCache.generate_for_untransformed_photo(made, backing.file_format.create_reader(backing.filepath),
@@ -338,18 +365,16 @@ public class PhotoAnalyzer {
         } catch (Error err) {
             debug("Unable to make thumbnails of %s from %s: %s", path, backing.filepath, err.message);
             
-            return thumbnails;
+            return false;
         }
         
-        PhotoThumbnails development = new PhotoThumbnails();
-        development.backing = thumbnails.backing;
-        development.developer = thumbnails.developer;
-        if (keep_thumbnails(development, made, PhotoFileFormat.RAW) == ImportResult.SUCCESS) {
-            development.backing = backing;
-            development.developer = developer;
-        }
+        if (keep_thumbnails(target, made, PhotoFileFormat.RAW) != ImportResult.SUCCESS)
+            return false;
         
-        return development;
+        target.backing = backing;
+        target.developer = developer;
+        
+        return true;
     }
     
     // Keeps `thumbnails` in `target`, as pixbufs or encoded (see make_thumbnails()). Not SUCCESS if they cannot be

@@ -521,8 +521,9 @@ public class BatchImport : Object {
             development.delete_if_unused();
         }
         
-        // the worker made the thumbnails of a RAW+JPEG pair from the image it expected the photo to show; if the
-        // photo shows anything else, they are made again from what it shows once they have been written
+        // the worker made the thumbnails of a RAW+JPEG pair from the image of the developer it used
+        // (PhotoAnalyzer.make_pair_thumbnails()); a photo that shows another image, because it chose again, has them
+        // made again from what it shows once they have been written
         bool regenerate = false;
         if (written.camera_jpeg != null) {
             BackingPhotoRow? thumbnails_backing = written.thumbnails.backing;

@@ -357,9 +357,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         // is gets the JPEG's row from its file (RawDevelopment.camera())
         FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? item.facts_of(1) : null;
         
-        // the photo of a pair shows its camera JPEG if the developer is the camera's
-        PhotoAnalysis photo = PhotoAnalyzer.analyze(request.get_path(), facts, import_id, camera_jpeg,
-            RawDevelopment.choose(default_raw_developer, true, true) == RawDeveloper.CAMERA);
+        PhotoAnalysis photo = PhotoAnalyzer.analyze(request.get_path(), facts, import_id, camera_jpeg);
         if (photo.result != ImportResult.SUCCESS)
             return new ImportAnalysis.refused(photo.result, file);
         
@@ -472,19 +470,25 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             written.raw_development = development;
             written.made.add_undo(() => { development.delete_if_unused(); });
             
-            // a pair whose photo shows a development of the RAW file has the thumbnails of that image
-            if (camera_jpeg != null && photo.thumbnails.backing == null && development.row != null
-                && development.readable)
-                written.thumbnails = PhotoAnalyzer.make_development_thumbnails(photo.thumbnails,
-                    final_file.get_path(), development.row, development.developer);
+            // a pair has the thumbnails of the image that its photo shows; one that has none is refused, and what
+            // was written for it is undone with the others
+            if (photo.pair) {
+                PhotoAnalyzer.make_pair_thumbnails(photo, final_file.get_path(), facts, item.facts_of(1),
+                    development, written.camera_development);
+                if (photo.result != ImportResult.SUCCESS) {
+                    written.refused = photo.result;
+                    
+                    return;
+                }
+            }
         }
         
         write_thumbnails(item.source, photo.row.master.file_format, written);
     }
     
     // The row of the photo or the video gets its id now, and its thumbnails are written under it, as the thumbnail
-    // cache keeps them (Photo.get_preferred_thumbnail_format() from the photo's `format`,
-    // Video.get_preferred_thumbnail_format()), and go into the record. A photo whose thumbnails cannot be written is
+    // cache keeps them (Photo.thumbnail_format_for() the photo's `format`, Video.get_preferred_thumbnail_format()),
+    // and go into the record. A photo whose thumbnails cannot be written is
     // not imported, with the result of the error.
     private void write_thumbnails(ImportRequest request, PhotoFileFormat format, ImportWritten written) {
         try {
@@ -499,8 +503,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
                 if (thumbnails.encoded != null)
                     ThumbnailCache.write_encoded_for(name, thumbnails.encoded, written.made.add);
                 else
-                    ThumbnailCache.write_pixbufs_for(name, thumbnails.pixbufs,
-                        format.can_write_image() ? format : PhotoFileFormat.get_system_default_format(),
+                    ThumbnailCache.write_pixbufs_for(name, thumbnails.pixbufs, Photo.thumbnail_format_for(format),
                         written.made.add);
             }
         } catch (Error err) {
