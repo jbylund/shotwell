@@ -168,7 +168,8 @@ public class ImportDecision {
     }
 
     // What the library decides about a file, in this order:
-    //   1. the import was stopped by a failure: every file left that has no error is a failure of it
+    //   1. the import was stopped by a failure: every file left that has no error, or that the stop cancelled, is
+    //      a failure of it
     //   2. a file that could not be read (or made), and a file refused by its name, is a failure
     //   3. what the library has to say about the contents: a duplicate is reported as one, whatever else is
     //      wrong with it, and a photo or a video in the trash or offline is brought back
@@ -178,7 +179,7 @@ public class ImportDecision {
     //   6. the file is imported
     public static ImportDecision decide<S>(ImportCase<S> file, ImportLibraryView<S> library, ImportResult abort_result,
         bool untrash_duplicates, bool mark_duplicates_online) {
-        if (abort_result != ImportResult.SUCCESS && file.error == null)
+        if (abort_result != ImportResult.SUCCESS && (file.error == null || file.error is IOError.CANCELLED))
             return failed(abort_result, ImportReportNaming.BY_SOURCE);
 
         if (file.error != null && file.hashes == null) {
