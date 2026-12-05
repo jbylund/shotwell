@@ -480,12 +480,92 @@ public void start(string dir) {
         warning("benchmark: %s is inside the library directory %s, files will not be copied",
             source_dir.get_path(), library_dir.get_path());
 
+    // SHOTWELL_BENCHMARK_REIMPORT=1: the files are imported once, some of their photos are put in the trash or
+    // made offline (arrange_library()), and the import that is measured imports the same files again
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_REIMPORT") == "1") {
+        prepare_library();
+
+        return;
+    }
+
+    start_import();
+}
+
+private Gee.ArrayList<BatchImportJob> make_jobs() {
     Gee.ArrayList<BatchImportJob> jobs = new Gee.ArrayList<BatchImportJob>();
     if (Environment.get_variable("SHOTWELL_BENCHMARK_LAZY_JOBS") == "1") {
         add_lazy_jobs(jobs, source_dir);
     } else
         jobs.add(new FileImportJob(source_dir, !AppDirs.is_in_import_dir(source_dir), true));
 
+    return jobs;
+}
+
+private BatchImport? prepare_import = null;
+private int library_files_before = -1;
+private int files_deleted = 0;
+
+private void prepare_library() {
+    prepare_import = new BatchImport(make_jobs(), "benchmark_prepare", null);
+    prepare_import.import_complete.connect((manifest) => {
+        // after the rest of the import's work on the main loop, as for the import that is measured
+        Timeout.add(DEFAULT_SETTLE_MSEC, () => {
+            arrange_library(manifest);
+            start_import();
+
+            return false;
+        });
+    });
+    ((LibraryWindow) AppWindow.get_instance()).enqueue_batch_import(prepare_import, true);
+}
+
+// The photos of the first import, in the order of their files: the first of every four is put in the trash, the
+// second is put in the trash and its file deleted, the third has its file deleted and is made offline, and the
+// fourth is left as it is
+private void arrange_library(ImportManifest manifest) {
+    Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
+    foreach (MediaSource source in manifest.imported) {
+        if (source is LibraryPhoto)
+            photos.add((LibraryPhoto) source);
+    }
+    photos.sort((a, b) => strcmp(a.get_master_file().get_path(), b.get_master_file().get_path()));
+
+    library_files_before = count_files(AppDirs.get_import_dir());
+    int trashed = 0, trashed_gone = 0, offline = 0;
+    for (int i = 0; i < photos.size; i++) {
+        LibraryPhoto photo = photos.get(i);
+        if (i % 4 == 1 || i % 4 == 2) {
+            try {
+                photo.get_master_file().delete(null);
+                files_deleted++;
+            } catch (Error err) {
+                printerr("benchmark: deleting %s: %s\n", photo.get_master_file().get_path(), err.message);
+            }
+        }
+        switch (i % 4) {
+            case 0:
+                photo.trash();
+                trashed++;
+                break;
+            case 1:
+                photo.trash();
+                trashed_gone++;
+                break;
+            case 2:
+                photo.mark_offline();
+                offline++;
+                break;
+            default:
+                break;
+        }
+    }
+    printerr("benchmark: before the import again: %d photos in the trash, %d in the trash without their file, "
+        + "%d offline, %d as they were\n", trashed, trashed_gone, offline,
+        photos.size - trashed - trashed_gone - offline);
+}
+
+private void start_import() {
+    Gee.ArrayList<BatchImportJob> jobs = make_jobs();
     batch_import = new BatchImport(jobs, "benchmark_import", null);
     batch_import.imported.connect(on_imported);
     batch_import.import_complete.connect(on_import_complete);
@@ -519,6 +599,20 @@ public void start(string dir) {
         });
     }
 
+    // SHOTWELL_BENCHMARK_DEADLINE_MS: the import that has not completed that long after it started is reported,
+    // and the process exits with status 3 (an import that never completes is a failure of the test, not a hang)
+    string? deadline = Environment.get_variable("SHOTWELL_BENCHMARK_DEADLINE_MS");
+    if (deadline != null && deadline != "") {
+        Timeout.add((uint) int.parse(deadline), () => {
+            if (end_us == 0) {
+                printerr("benchmark: the import did not complete in %s ms\n", deadline);
+                Posix._exit(3);
+            }
+
+            return false;
+        });
+    }
+
     // SHOTWELL_BENCHMARK_KILL_AFTER_MS: the process is killed that long after the import started, as a crash would
     // stop it (for the start-up after it: build-aux/bench/crash-check.sh)
     string? kill_after = Environment.get_variable("SHOTWELL_BENCHMARK_KILL_AFTER_MS");
@@ -528,6 +622,12 @@ public void start(string dir) {
 
             return false;
         });
+    }
+
+    // SHOTWELL_BENCHMARK_CANCEL_BEFORE_LISTING=1: the user cancels the import before its listing has run
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_CANCEL_BEFORE_LISTING") == "1") {
+        observe("cancel");
+        batch_import.user_halt();
     }
 
     LibraryWindow library_window = (LibraryWindow) AppWindow.get_instance();
@@ -676,6 +776,55 @@ private void set_developer_of_imported(ImportManifest manifest, RawDeveloper dev
     printerr("benchmark: set the developer of %d RAW photos to %s\n", views.size, developer.to_string());
 }
 
+// The photos of the library after the import: how many are in the trash or offline, how many of the others have
+// their master file, and in the library's directory, and the files in that directory
+private string library_state_json() {
+    File library_dir = AppDirs.get_import_dir();
+    int photos = 0, exists = 0, in_library = 0;
+    Gee.ArrayList<string> missing = new Gee.ArrayList<string>();
+    foreach (DataObject object in LibraryPhoto.global.get_all()) {
+        LibraryPhoto photo = (LibraryPhoto) object;
+        photos++;
+        File master = photo.get_master_file();
+        if (master.query_exists(null))
+            exists++;
+        else if (missing.size < 5)
+            missing.add(master.get_path());
+        if (master.has_prefix(library_dir))
+            in_library++;
+    }
+
+    StringBuilder names = new StringBuilder();
+    foreach (string path in missing)
+        names.append_printf("%s%s", names.len > 0 ? ", " : "", escape(path));
+
+    return ("{ \"photos\": %d, \"master_exists\": %d, \"master_in_library\": %d, \"trashed\": %d, "
+        + "\"offline\": %d, \"library_files\": %d, \"library_files_before\": %d, \"files_deleted\": %d, "
+        + "\"missing\": [%s] }").printf(photos, exists, in_library, LibraryPhoto.global.get_trashcan_count(),
+        LibraryPhoto.global.get_offline_bin_contents().size, count_files(library_dir), library_files_before,
+        files_deleted, names.str);
+}
+
+private int count_files(File dir) {
+    int n = 0;
+    try {
+        FileEnumerator children = dir.enumerate_children("standard::name,standard::type",
+            FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+        FileInfo? info;
+        while ((info = children.next_file(null)) != null) {
+            File child = dir.get_child(info.get_name());
+            if (info.get_file_type() == FileType.DIRECTORY)
+                n += count_files(child);
+            else
+                n++;
+        }
+    } catch (Error err) {
+        printerr("benchmark: listing %s: %s\n", dir.get_path(), err.message);
+    }
+
+    return n;
+}
+
 private bool finish() {
     BenchCounters.Snapshot after_settle = new BenchCounters.Snapshot();
     int64 settle_end_us = BenchCounters.now_us();
@@ -756,6 +905,8 @@ private bool finish() {
         manifest.already_imported.size, manifest.corrupt_files.size);
     json.append_printf("  \"failures\": %d,\n", failures);
     json.append_printf("  \"per_file\": %s,\n", per_file_json(manifest));
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_REIMPORT") == "1")
+        json.append_printf("  \"library_state\": %s,\n", library_state_json());
     json.append_printf("  \"ok\": %s,\n", exit_status == 0 ? "true" : "false");
     json.append_printf("  \"throughput_mb_s\": %.3f,\n", wall > 0 ? corpus_bytes / wall / 1e6 : 0.0);
     json.append_printf("  \"main_thread_callbacks_s\": %.6f,\n", main_thread_us / 1e6);
@@ -774,6 +925,8 @@ private bool finish() {
     json.append_printf("  \"process_cpu_s\": { \"user\": %.3f, \"system\": %.3f },\n",
         cpu_user_end - cpu_user_start, cpu_sys_end - cpu_sys_start);
     json.append_printf("  \"peak_rss_mb\": %.1f,\n", rss_peak_kb / 1024.0);
+    json.append_printf("  \"index\": { \"entries\": %d, \"read_s\": %.6f, \"rss_growth_mb\": %.1f },\n",
+        BenchCounters.index_entries, BenchCounters.index_read_us / 1e6, BenchCounters.index_rss_growth_kb / 1024.0);
     json.append_printf("  \"proc_self_io\": %s,\n", proc_io_json(proc_io_start, proc_io_end));
     json.append_printf("  \"counters\": %s,\n", at_completion.to_json(null, "  "));
     json.append_printf("  \"counters_after_completion\": %s\n", after_settle.to_json(at_completion, "  "));

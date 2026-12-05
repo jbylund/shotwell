@@ -112,6 +112,28 @@ public void set_directories(File source, File library) {
     library_dir = library;
 }
 
+// The index of the library's contents that the last import read (LibraryImportView): its entries, the time to
+// read it, and the growth of the resident memory while it was read
+public int index_entries = 0;
+public int64 index_read_us = 0;
+public int64 index_rss_growth_kb = 0;
+
+// The resident memory now (VmRSS), 0 when it is not known
+public int64 rss_kb() {
+    try {
+        string contents;
+        FileUtils.get_contents("/proc/self/status", out contents);
+        foreach (string line in contents.split("\n")) {
+            if (line.has_prefix("VmRSS:"))
+                return int64.parse(line.substring(6).strip().split(" ")[0]);
+        }
+    } catch (Error err) {
+        // not on Linux
+    }
+
+    return 0;
+}
+
 public int64 now_us() {
     return get_monotonic_time() - origin_us;
 }

@@ -14,7 +14,17 @@ public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
 #if NO_DUPE_DETECTION
         index = new ImportIndex(new Gee.HashSet<string>(), false);
 #else
+#if BENCHMARK
+        int64 rss_before = BenchCounters.rss_kb();
+        int64 start = BenchCounters.now_us();
+        Gee.HashSet<string> known = get_known_hashes();
+        BenchCounters.index_read_us = BenchCounters.now_us() - start;
+        BenchCounters.index_rss_growth_kb = BenchCounters.rss_kb() - rss_before;
+        BenchCounters.index_entries = known.size;
+        index = new ImportIndex(known);
+#else
         index = new ImportIndex(get_known_hashes());
+#endif
 #endif
     }
     
