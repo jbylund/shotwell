@@ -3,26 +3,26 @@
  */
 
 // A multiset of 128-bit hashes (XXH3 and MD5, as Shotwell writes them: 32 lowercase hex digits), each with a tag
-// that says whose it is: an open-addressing table with linear probing, of 24 bytes a slot, kept at most 70% full.
-// Two entries can have the same hash, with the same tag or not.
+// that says whose it is: an open-addressing table with linear probing, kept at most 70% full. A slot is 24 bytes,
+// its hash's two halves and its tag side by side, so that a probe reads one place in memory. Two entries can have
+// the same hash, with the same tag or not.
 public class Hash128Table {
     private const int64 EMPTY = int64.MIN;
 
     public delegate bool TagFunc(int64 tag);
 
-    private uint64[] his;
-    private uint64[] los;
-    private int64[] tags;
+    // slot i is slots[3 * i] (the high half), slots[3 * i + 1] (the low half) and slots[3 * i + 2] (the tag)
+    private uint64[] slots;
     private int mask;
     private int count = 0;
 
     public int size { get { return count; } }
 
     public Hash128Table(int expected = 0) {
-        int slots = 16;
-        while (slots * 7 < expected * 10)
-            slots *= 2;
-        allocate(slots);
+        int n = 16;
+        while (n * 7 < expected * 10)
+            n *= 2;
+        allocate(n);
     }
 
     // The hash that `hex` writes, if it is 32 lowercase hex digits: no other text is ever a hash that Shotwell
@@ -55,7 +55,7 @@ public class Hash128Table {
     // `tag` is any value but int64.MIN
     public void add(uint64 hi, uint64 lo, int64 tag) {
         assert(tag != EMPTY);
-        if ((count + 1) * 10 > tags.length * 7)
+        if ((count + 1) * 10 > (mask + 1) * 7)
             grow();
 
         insert(hi, lo, tag);
@@ -65,8 +65,8 @@ public class Hash128Table {
     // Removes one entry of the hash with the tag; false if there is none
     public bool remove(uint64 hi, uint64 lo, int64 tag) {
         int i = (int) (lo & mask);
-        while (tags[i] != EMPTY) {
-            if (his[i] == hi && los[i] == lo && tags[i] == tag) {
+        while (tag_at(i) != EMPTY) {
+            if (slots[3 * i] == hi && slots[3 * i + 1] == lo && tag_at(i) == tag) {
                 close_gap(i);
                 count--;
 
@@ -80,8 +80,8 @@ public class Hash128Table {
 
     public bool contains(uint64 hi, uint64 lo) {
         int i = (int) (lo & mask);
-        while (tags[i] != EMPTY) {
-            if (his[i] == hi && los[i] == lo)
+        while (tag_at(i) != EMPTY) {
+            if (slots[3 * i] == hi && slots[3 * i + 1] == lo)
                 return true;
             i = (i + 1) & mask;
         }
@@ -92,103 +92,56 @@ public class Hash128Table {
     // Calls `func` with the tag of each entry of the hash, until it returns false
     public void foreach_tag(uint64 hi, uint64 lo, TagFunc func) {
         int i = (int) (lo & mask);
-        while (tags[i] != EMPTY) {
-            if (his[i] == hi && los[i] == lo && !func(tags[i]))
+        while (tag_at(i) != EMPTY) {
+            if (slots[3 * i] == hi && slots[3 * i + 1] == lo && !func(tag_at(i)))
                 return;
             i = (i + 1) & mask;
         }
     }
 
-    // Each hash of the table once, as `hi` then `lo`, sorted
-    public uint64[] sorted_hashes() {
-        uint64[] all = new uint64[count * 2];
-        int n = 0;
-        for (int ctr = 0; ctr < tags.length; ctr++) {
-            if (tags[ctr] == EMPTY)
+    // The hashes of the table as they are now, without their tags (LibraryContentsSnapshot)
+    public LibraryContentsSnapshot snapshot() {
+        int n = mask + 1;
+        uint64[] pairs = new uint64[2 * n];
+        uint32[] used = new uint32[(n + 31) / 32];
+        for (int i = 0; i < n; i++) {
+            if (tag_at(i) == EMPTY)
                 continue;
-            all[n++] = his[ctr];
-            all[n++] = los[ctr];
+            pairs[2 * i] = slots[3 * i];
+            pairs[2 * i + 1] = slots[3 * i + 1];
+            used[i >> 5] |= 1U << (i & 31);
         }
 
-        sort_pairs(all, count);
-
-        // without the repeats
-        int kept = 0;
-        for (int ctr = 0; ctr < count; ctr++) {
-            if (kept > 0 && all[2 * kept - 2] == all[2 * ctr] && all[2 * kept - 1] == all[2 * ctr + 1])
-                continue;
-            all[2 * kept] = all[2 * ctr];
-            all[2 * kept + 1] = all[2 * ctr + 1];
-            kept++;
-        }
-        all.resize(kept * 2);
-
-        return all;
+        return new LibraryContentsSnapshot((owned) pairs, (owned) used, mask, count);
     }
 
-    // Heapsort of the `n` pairs of `a` (hi then lo), by hi and then lo
-    private static void sort_pairs(uint64[] a, int n) {
-        for (int start = n / 2 - 1; start >= 0; start--)
-            sift_down(a, start, n);
-        for (int end = n - 1; end > 0; end--) {
-            swap_pairs(a, 0, end);
-            sift_down(a, 0, end);
-        }
+    private inline int64 tag_at(int i) {
+        return (int64) slots[3 * i + 2];
     }
-    
-    private static void sift_down(uint64[] a, int root, int n) {
-        while (true) {
-            int child = 2 * root + 1;
-            if (child >= n)
-                return;
-            if (child + 1 < n && pair_less(a, child, child + 1))
-                child++;
-            if (!pair_less(a, root, child))
-                return;
-            swap_pairs(a, root, child);
-            root = child;
-        }
-    }
-    
-    private static bool pair_less(uint64[] a, int x, int y) {
-        return a[2 * x] < a[2 * y] || (a[2 * x] == a[2 * y] && a[2 * x + 1] < a[2 * y + 1]);
-    }
-    
-    private static void swap_pairs(uint64[] a, int x, int y) {
-        uint64 hi = a[2 * x];
-        uint64 lo = a[2 * x + 1];
-        a[2 * x] = a[2 * y];
-        a[2 * x + 1] = a[2 * y + 1];
-        a[2 * y] = hi;
-        a[2 * y + 1] = lo;
-    }
-    
-    private void allocate(int slots) {
-        his = new uint64[slots];
-        los = new uint64[slots];
-        tags = new int64[slots];
-        for (int ctr = 0; ctr < slots; ctr++)
-            tags[ctr] = EMPTY;
-        mask = slots - 1;
+
+    private void allocate(int n) {
+        slots = new uint64[3 * n];
+        for (int i = 0; i < n; i++)
+            slots[3 * i + 2] = (uint64) EMPTY;
+        mask = n - 1;
     }
 
     private void insert(uint64 hi, uint64 lo, int64 tag) {
         int i = (int) (lo & mask);
-        while (tags[i] != EMPTY)
+        while (tag_at(i) != EMPTY)
             i = (i + 1) & mask;
-        his[i] = hi;
-        los[i] = lo;
-        tags[i] = tag;
+        slots[3 * i] = hi;
+        slots[3 * i + 1] = lo;
+        slots[3 * i + 2] = (uint64) tag;
     }
 
     private void grow() {
-        uint64[] old_his = his;
-        uint64[] old_los = los;
-        int64[] old_tags = tags;
-        allocate(old_tags.length * 2);
-        for (int ctr = 0; ctr < old_tags.length; ctr++) {
-            if (old_tags[ctr] != EMPTY)
-                insert(old_his[ctr], old_los[ctr], old_tags[ctr]);
+        uint64[] old = (owned) slots;
+        int old_n = mask + 1;
+        allocate(old_n * 2);
+        for (int i = 0; i < old_n; i++) {
+            if ((int64) old[3 * i + 2] != EMPTY)
+                insert(old[3 * i], old[3 * i + 1], (int64) old[3 * i + 2]);
         }
     }
 
@@ -198,45 +151,52 @@ public class Hash128Table {
         int j = i;
         while (true) {
             j = (j + 1) & mask;
-            if (tags[j] == EMPTY)
+            if (tag_at(j) == EMPTY)
                 break;
 
-            int home = (int) (los[j] & mask);
+            int home = (int) (slots[3 * j + 1] & mask);
             // the entry at j stays if its place is after i and up to j, in the order of the probe
             bool stays = (i <= j) ? (i < home && home <= j) : (i < home || home <= j);
             if (stays)
                 continue;
 
-            his[i] = his[j];
-            los[i] = los[j];
-            tags[i] = tags[j];
+            slots[3 * i] = slots[3 * j];
+            slots[3 * i + 1] = slots[3 * j + 1];
+            slots[3 * i + 2] = slots[3 * j + 2];
             i = j;
         }
-        tags[i] = EMPTY;
+        slots[3 * i + 2] = (uint64) EMPTY;
     }
 }
 
-// The contents that the library had when an import started, for its workers (ImportIndex): each hash once, in a
-// sorted array of 16 bytes a hash. It does not change, so it is safe to read from every thread.
+// The contents that the library had when an import started, for its workers (ImportIndex): a copy of the hashes of
+// LibraryIndex's table, in the same places, with a bit for each place that is used (16 bytes a place, and the table
+// is at most 70% full). It does not change, so it is safe to read from every thread.
 public class LibraryContentsSnapshot {
-    private uint64[] hashes;
+    private uint64[] pairs;
+    private uint32[] used;
+    private int mask;
 
-    public int size { get { return hashes.length / 2; } }
+    // the entries: a hash once for each photo or video that has it
+    public int size { get; private set; }
 
-    public LibraryContentsSnapshot(owned uint64[] sorted_hashes) {
-        hashes = (owned) sorted_hashes;
+    public LibraryContentsSnapshot(owned uint64[] pairs, owned uint32[] used, int mask, int size) {
+        this.pairs = (owned) pairs;
+        this.used = (owned) used;
+        this.mask = mask;
+        this.size = size;
     }
 
-    // The snapshot of these hashes (for the tests)
+    // The snapshot of these hashes, each once (for the tests)
     public static LibraryContentsSnapshot of(string[] hexes) {
         Hash128Table table = new Hash128Table(hexes.length);
         foreach (string hex in hexes) {
             uint64 hi, lo;
-            if (Hash128Table.parse(hex, out hi, out lo))
+            if (Hash128Table.parse(hex, out hi, out lo) && !table.contains(hi, lo))
                 table.add(hi, lo, 0);
         }
 
-        return new LibraryContentsSnapshot(table.sorted_hashes());
+        return table.snapshot();
     }
 
     public bool contains(string? hex) {
@@ -244,18 +204,11 @@ public class LibraryContentsSnapshot {
         if (!Hash128Table.parse(hex, out hi, out lo))
             return false;
 
-        int low = 0;
-        int high = size - 1;
-        while (low <= high) {
-            int mid = low + (high - low) / 2;
-            uint64 mid_hi = hashes[2 * mid];
-            uint64 mid_lo = hashes[2 * mid + 1];
-            if (mid_hi == hi && mid_lo == lo)
+        int i = (int) (lo & mask);
+        while ((used[i >> 5] & (1U << (i & 31))) != 0) {
+            if (pairs[2 * i] == hi && pairs[2 * i + 1] == lo)
                 return true;
-            if (mid_hi < hi || (mid_hi == hi && mid_lo < lo))
-                low = mid + 1;
-            else
-                high = mid - 1;
+            i = (i + 1) & mask;
         }
 
         return false;
@@ -318,7 +271,7 @@ public class LibraryIndex {
     }
 
     public LibraryContentsSnapshot snapshot_contents() {
-        return new LibraryContentsSnapshot(contents.sorted_hashes());
+        return contents.snapshot();
     }
 
     // A photo in the library (not in the trash, not offline) with the hashes of its row: its thumbnail XXH3, or,

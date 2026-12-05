@@ -76,26 +76,52 @@ void the_table_is_a_multiset() {
     }
 }
 
-void sorted_hashes_are_each_hash_once_in_order() {
+string hex_of(uint64 hi, uint64 lo) {
+    return "%016llx%016llx".printf(hi, lo);
+}
+
+// A snapshot answers as the table was when it was taken, with entries moved back by removals, and whatever the
+// table does after it
+void the_snapshot_is_the_table_as_it_was() {
     Hash128Table table = new Hash128Table();
     Rand rand = new Rand.with_seed(11);
-    Gee.HashSet<string> distinct = new Gee.HashSet<string>();
-    for (int ctr = 0; ctr < 3000; ctr++) {
+    Gee.HashMap<string, int> model = new Gee.HashMap<string, int>();
+    Gee.ArrayList<string> added = new Gee.ArrayList<string>();
+    for (int step = 0; step < 4000; step++) {
         uint64 hi = rand.int_range(0, 50);
-        uint64 lo = ((uint64) rand.next_int() << 32) | rand.next_int();
-        if (ctr % 3 == 0)
-            lo = 42;
-        table.add(hi, lo, ctr);
-        table.add(hi, lo, ctr + 1);
-        distinct.add("%llu/%llu".printf(hi, lo));
+        // few places: the low bits are one of 32 values
+        uint64 lo = ((uint64) rand.int_range(0, 32)) | ((uint64) rand.int_range(0, 4) << 40);
+        string hex = hex_of(hi, lo);
+        if (added.size > 0 && rand.int_range(0, 3) == 0) {
+            string gone = added.remove_at(rand.int_range(0, added.size));
+            uint64 ghi, glo;
+            assert(Hash128Table.parse(gone, out ghi, out glo));
+            assert(table.remove(ghi, glo, 1));
+            model.set(gone, model.get(gone) - 1);
+        } else {
+            table.add(hi, lo, 1);
+            added.add(hex);
+            model.set(hex, (model.has_key(hex) ? model.get(hex) : 0) + 1);
+        }
     }
 
-    uint64[] sorted = table.sorted_hashes();
-    assert(sorted.length == distinct.size * 2);
-    for (int ctr = 1; ctr < sorted.length / 2; ctr++) {
-        uint64 a_hi = sorted[2 * ctr - 2], a_lo = sorted[2 * ctr - 1];
-        uint64 b_hi = sorted[2 * ctr], b_lo = sorted[2 * ctr + 1];
-        assert(a_hi < b_hi || (a_hi == b_hi && a_lo < b_lo));
+    LibraryContentsSnapshot snapshot = table.snapshot();
+    assert(snapshot.size == table.size);
+    // the table changes after the snapshot
+    foreach (string hex in added) {
+        uint64 hi, lo;
+        assert(Hash128Table.parse(hex, out hi, out lo));
+        table.remove(hi, lo, 1);
+    }
+    table.add(7, 7, 1);
+
+    for (uint64 hi = 0; hi < 50; hi++) {
+        for (uint64 low = 0; low < 32; low++) {
+            for (uint64 high = 0; high < 4; high++) {
+                string hex = hex_of(hi, low | (high << 40));
+                assert(snapshot.contains(hex) == (model.has_key(hex) && model.get(hex) > 0));
+            }
+        }
     }
 }
 
@@ -200,7 +226,7 @@ void main(string[] args) {
     Test.init(ref args);
     Test.add_func("/library-index/parse", parse_takes_only_what_shotwell_writes);
     Test.add_func("/library-index/multiset", the_table_is_a_multiset);
-    Test.add_func("/library-index/sorted", sorted_hashes_are_each_hash_once_in_order);
+    Test.add_func("/library-index/snapshot-copy", the_snapshot_is_the_table_as_it_was);
     Test.add_func("/library-index/snapshot", the_snapshot_finds_its_hashes);
     Test.add_func("/library-index/contents", contents_go_with_their_source);
     Test.add_func("/library-index/thumbnails", thumbnails_match_as_the_table_does);
