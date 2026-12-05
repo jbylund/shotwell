@@ -39,6 +39,9 @@ if [ -n "$invariants" ] && [ ${#cases[@]} -eq 0 ]; then
         "raw600:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=1500" "formats-good:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=300"
         "videos:SHOTWELL_BENCHMARK_CANCEL_AFTER_MS=500" "real3k" "rawjpeg600" "raw600" "formats-good" "formats-bad" "videos"
         "ambiguous" "ambiguous:SHOTWELL_BENCHMARK_LAZY_JOBS=1" "dupes" "dupes:SHOTWELL_BENCHMARK_LAZY_JOBS=1"
+        # photos in the trash (with and without their file) and offline, brought back by the same files again
+        "s1-n99:SHOTWELL_BENCHMARK_REIMPORT=1" "s1-n99:SHOTWELL_BENCHMARK_REIMPORT=1,SHOTWELL_BENCHMARK_LAZY_JOBS=1"
+        "s1-n99-pairs:SHOTWELL_BENCHMARK_REIMPORT=1"
     )
 fi
 if [ ${#cases[@]} -eq 0 ]; then
