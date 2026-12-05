@@ -248,7 +248,7 @@ public class PhotoAnalyzer {
         if (analysis.thumbnails.encoded == null && analysis.thumbnails.pixbufs == null) {
             switch (format) {
                 case PhotoFileFormat.JFIF:
-                    make_jpeg_thumbnails(analysis, path, facts, detected);
+                    make_jpeg_thumbnails(analysis, path, facts);
                     break;
                 
                 case PhotoFileFormat.RAW:
@@ -265,9 +265,9 @@ public class PhotoAnalyzer {
     }
     
     // The thumbnails of a JPEG: at the DCT scale of the first one, or, for a picture that is smaller than its
-    // thumbnails (they are scaled up) or that libjpeg cannot make RGB of, decoded whole.
-    private static void make_jpeg_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts,
-        DetectedPhotoInformation detected) {
+    // thumbnails (they are scaled up) or that libjpeg cannot make RGB of (glycin decodes it), by the reader of the
+    // format, as the thumbnails of the other formats are made.
+    private static void make_jpeg_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
             JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) analysis.row.orientation);
             analysis.thumbnails.encoded = jpeg.thumbnails;
@@ -277,34 +277,9 @@ public class PhotoAnalyzer {
             debug("Not making the thumbnails of %s at the DCT scale: %s", path, err.message);
         }
         
-        Dimensions dim = detected.image_dim;
-        int width, height, rowstride;
-        Bytes? pixels = JpegScaled.decode_mem(facts.contents.get_data(), dim.width, dim.height, out width, out height,
-            out rowstride);
-        Gdk.Pixbuf pixbuf;
-        if (pixels != null && width == dim.width && height == dim.height) {
-            pixbuf = new Gdk.Pixbuf.from_bytes(pixels, Gdk.Colorspace.RGB, false, 8, width, height, rowstride);
-        } else {
-            // not RGB (CMYK, say): glycin makes it so
-            try {
-                Gly.Loader loader = new Gly.Loader.for_bytes(facts.contents);
-                loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
-                loader.set_apply_transformations(false);
-                Gly.Image image = loader.load();
-                Gly.FrameRequest request = new Gly.FrameRequest();
-                request.set_scale(image.get_width(), image.get_height());
-                Gly.Frame frame = image.get_specific_frame(request);
-                pixbuf = new Gdk.Pixbuf.from_bytes(frame.get_buf_bytes(), Gdk.Colorspace.RGB,
-                    frame.get_memory_format().has_alpha(), 8, (int) frame.get_width(), (int) frame.get_height(),
-                    (int) frame.get_stride());
-            } catch (Error err) {
-                analysis.result = ImportResult.convert_error(err, ImportResult.FILE_ERROR);
-                
-                return;
-            }
-        }
-        
-        make_thumbnails(analysis, new DecodedPictureReader(path, PhotoFileFormat.JFIF, pixbuf), PhotoFileFormat.JFIF);
+        JfifReader reader = new JfifReader(path);
+        reader.use_contents(facts.contents);
+        make_thumbnails(analysis, reader, PhotoFileFormat.JFIF);
     }
     
     // The thumbnails of a RAW file: from the JPEG that the camera embeds, as a JPEG's are; any other preview, or none,

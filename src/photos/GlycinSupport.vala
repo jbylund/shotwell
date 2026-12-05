@@ -2,13 +2,44 @@
 // SPDX-FileCopyrightText: Jens Georg <mail@jensge.org>
 
 public abstract class GlycinReader : PhotoFileReader {
+    private Bytes? contents = null;
+    
     protected GlycinReader(string filepath, PhotoFileFormat file_format) {
         base (filepath, file_format);
     }
     
+    // The bytes of the file, which the caller has read: the reader decodes them, and does not read the file
+    public void use_contents(Bytes contents) {
+        this.contents = contents;
+    }
+    
+    // A glycin loader of `file`, or of its bytes if `contents`, as every decode of a photo makes it: 8 bit RGB or
+    // RGBA, not turned by the orientation
+    public static Gly.Loader loader_for(File file, Bytes? contents) {
+        Gly.Loader loader = (contents != null) ? new Gly.Loader.for_bytes(contents) : new Gly.Loader(file);
+        loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
+        loader.set_apply_transformations(false);
+        
+        return loader;
+    }
+    
+    // The whole picture of `image`, at its size
+    public static Gdk.Pixbuf full_frame(Gly.Image image) throws Error {
+        Gly.FrameRequest request = new Gly.FrameRequest();
+        request.set_scale(image.get_width(), image.get_height());
+        Gly.Frame frame = image.get_specific_frame(request);
+        
+        return new Gdk.Pixbuf.from_bytes(frame.get_buf_bytes(), Gdk.Colorspace.RGB,
+            frame.get_memory_format().has_alpha(), 8, (int) frame.get_width(), (int) frame.get_height(),
+            (int) frame.get_stride());
+    }
+    
     public override PhotoMetadata read_metadata() throws Error {
         PhotoMetadata metadata = new PhotoMetadata();
-        metadata.read_from_file(get_file());
+        if (contents != null)
+            metadata.read_from_buffer(contents.get_data());
+        else
+            metadata.read_from_file(get_file());
         
         return metadata;
     }
@@ -17,21 +48,8 @@ public abstract class GlycinReader : PhotoFileReader {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope.glycin_decode(get_file()); bench_scope.start();
 #endif
-        var loader = new Gly.Loader(get_file());
-        loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
-        loader.set_apply_transformations(false);
-        var image = loader.load();
-        var width = image.get_width();
-        var height = image.get_height();
-        var request = new Gly.FrameRequest();
-        request.set_scale (width, height);
-        var frame = image.get_specific_frame(request);
-        var memory_format = frame.get_memory_format();
-
-        var pixbuf = new Gdk.Pixbuf.from_bytes(frame.get_buf_bytes(), Gdk.Colorspace.RGB, 
-                            memory_format.has_alpha(), 8, (int)frame.get_width(), 
-                            (int)frame.get_height(), (int)frame.get_stride());
-
+        Gly.Image image = loader_for(get_file(), contents).load();
+        Gdk.Pixbuf pixbuf = full_frame(image);
         pixbuf.set_option("orientation", image.get_transformation_orientation().to_string());
 
         return pixbuf;
@@ -62,8 +80,10 @@ public abstract class GlycinReader : PhotoFileReader {
             var bench_scope = new BenchCounters.Scope.glycin_decode(get_file()); bench_scope.start();
 #endif
             int width, height, rowstride;
-            Bytes? bytes = JpegScaled.decode(get_filepath(), scaled.width, scaled.height,
-                out width, out height, out rowstride);
+            Bytes? bytes = (contents != null)
+                ? JpegScaled.decode_mem(contents.get_data(), scaled.width, scaled.height, out width, out height,
+                    out rowstride)
+                : JpegScaled.decode(get_filepath(), scaled.width, scaled.height, out width, out height, out rowstride);
             if (bytes != null) {
                 var decoded = new Gdk.Pixbuf.from_bytes(bytes, Gdk.Colorspace.RGB, false, 8, width,
                     height, rowstride);
@@ -199,10 +219,7 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
         detected = new DetectedPhotoInformation();
         is_corrupted = false;
         
-        var loader = (contents != null) ? new Gly.Loader.for_bytes(contents) : new Gly.Loader(file);
-        loader.set_accepted_memory_formats(Gly.MemoryFormatSelection.R8G8B8A8 | Gly.MemoryFormatSelection.R8G8B8);
-        loader.set_apply_transformations(false);
-        var image = loader.load();
+        var image = GlycinReader.loader_for(file, contents).load();
         var width = image.get_width();
         var height = image.get_height();
         
@@ -218,17 +235,11 @@ public abstract class GlycinSniffer : PhotoFileSniffer {
             detected.channels = 3;
             detected.image_dim = Dimensions((int)width, (int)height);
         } else {
-            var request = new Gly.FrameRequest();
-            request.set_scale (width, height);
-            var frame = image.get_specific_frame(request);
-            var memory_format = frame.get_memory_format();
-            
-            detected.channels = memory_format.has_alpha() ? 4 : 3;
-            detected.image_dim = Dimensions((int)frame.get_width(), (int)frame.get_height());
+            Gdk.Pixbuf decoded = GlycinReader.full_frame(image);
+            detected.channels = decoded.has_alpha ? 4 : 3;
+            detected.image_dim = Dimensions.for_pixbuf(decoded);
             if (keep_decoded)
-                detected.decoded = new Gdk.Pixbuf.from_bytes(frame.get_buf_bytes(), Gdk.Colorspace.RGB,
-                    memory_format.has_alpha(), 8, (int) frame.get_width(), (int) frame.get_height(),
-                    (int) frame.get_stride());
+                detected.decoded = decoded;
         }
             
         ContentHasher? hasher = null;
