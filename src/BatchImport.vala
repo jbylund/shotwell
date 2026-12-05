@@ -302,13 +302,6 @@ public class BatchImport : Object {
             file.analysis_result = analysis.result;
             file.refused_file = analysis.refused_file;
         }
-        // written, and then refused
-        ImportWritten? written = outcome.written;
-        if (written != null && written.refused != ImportResult.SUCCESS) {
-            file.kind = ImportAnalysisKind.REFUSED;
-            file.analysis_result = written.refused;
-            file.refused_file = written.file;
-        }
         
         return file;
     }

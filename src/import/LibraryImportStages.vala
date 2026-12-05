@@ -121,7 +121,8 @@ public class ImportRequest : Object {
 
 // What the workers of an import know of a file from its bytes (ImportAnalysisKind, in ImportDecision.vala). Each
 // kind has the fields that are set for it: `result` for the two kinds that are refused, `refused_file` for
-// REFUSED, `photo` for PHOTO, `video` for VIDEO. Nothing changes it after analyze().
+// REFUSED, `photo` for PHOTO, `video` for VIDEO. It is the one record of a refusal: analyze() refuses a file, and
+// the write refuses one that was written and then cannot be imported (refuse()); nothing else changes it.
 public class ImportAnalysis {
     public ImportAnalysisKind kind;
     public ImportResult result = ImportResult.SUCCESS;
@@ -158,6 +159,13 @@ public class ImportAnalysis {
         this.video = video;
     }
     
+    // The write refuses the unit, whose report names `refused_file`
+    public void refuse(ImportResult result, File refused_file) {
+        kind = ImportAnalysisKind.REFUSED;
+        this.result = result;
+        this.refused_file = refused_file;
+    }
+    
     // The file is to be imported
     public bool is_kept() {
         return kind == ImportAnalysisKind.PHOTO || kind == ImportAnalysisKind.VIDEO;
@@ -192,8 +200,8 @@ public class VideoAnalysis {
 // What the workers wrote for a photo or a video (LibraryImportStages.write()): its file in the library and its
 // modification time, the copy of the camera JPEG of a pair and the development that it is, the development of a RAW
 // file, the thumbnails and the id they are written under, the row of a video, and the record of it all, which is
-// undone if the file is not imported. A file that was written and then could not be imported (a video that cannot be made
-// ready, thumbnails that cannot be written) is `refused`, and its report names `file`.
+// undone if the file is not imported. A file that was written and then cannot be imported (a video that cannot be
+// made ready, thumbnails that cannot be made or written) is refused by its analysis (ImportAnalysis.refuse()).
 public class ImportWritten {
     public ImportMadeFiles made;
     // the files of the unit's members in the library, in the members' order (LibraryFiles.write_unit()); for a unit
@@ -216,7 +224,6 @@ public class ImportWritten {
     // the id the row of the photo or the video is to have: the thumbnails are written under it
     public PhotoID photo_id = PhotoID();
     public VideoID video_id = VideoID();
-    public ImportResult refused = ImportResult.SUCCESS;
     
     public ImportWritten(owned ImportMadeFiles made) {
         this.made = (owned) made;
@@ -385,9 +392,9 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
 #endif
         try {
             if (item.source.is_video)
-                write_video(item, analysis.video, written);
+                write_video(item, analysis, written);
             else
-                write_photo(item, analysis.photo, written);
+                write_photo(item, analysis, written);
         } catch (Error err) {
             written.made.undo();
             
@@ -450,8 +457,9 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             index.rename(facts.hashes.xxh3, item.sequence, written.file);
     }
     
-    private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, PhotoAnalysis photo,
+    private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, ImportAnalysis analysis,
         ImportWritten written) throws Error {
+        PhotoAnalysis photo = analysis.photo;
         FileFacts facts = item.facts_of(0);
         write_files(item, photo.metadata, written);
         File final_file = written.file;
@@ -485,24 +493,26 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             // a pair has the thumbnails of the image that its photo shows; one that has none is refused, and what
             // was written for it is undone with the others
             if (photo.pair) {
-                PhotoAnalyzer.make_pair_thumbnails(photo, final_file.get_path(), facts, item.facts_of(1),
-                    development, written.camera_development);
-                if (photo.result != ImportResult.SUCCESS) {
-                    written.refused = photo.result;
+                ImportResult made = PhotoAnalyzer.make_pair_thumbnails(photo, final_file.get_path(), facts,
+                    item.facts_of(1), development, written.camera_development);
+                if (made != ImportResult.SUCCESS) {
+                    analysis.refuse(made, final_file);
                     
                     return;
                 }
             }
         }
         
-        write_thumbnails(item.source, photo.row.master.file_format, written);
+        ImportResult thumbnails = write_thumbnails(item.source, photo.row.master.file_format, written);
+        if (thumbnails != ImportResult.SUCCESS)
+            analysis.refuse(thumbnails, final_file);
     }
     
     // The row of the photo or the video gets its id now, and its thumbnails are written under it, as the thumbnail
     // cache keeps them (Photo.thumbnail_format_for() the photo's `format`, Video.get_preferred_thumbnail_format()),
-    // and go into the record. A photo whose thumbnails cannot be written is
-    // not imported, with the result of the error.
-    private void write_thumbnails(ImportRequest request, PhotoFileFormat format, ImportWritten written) {
+    // and go into the record. Not SUCCESS if they cannot be written (the result of the error): the unit is then not
+    // imported.
+    private ImportResult write_thumbnails(ImportRequest request, PhotoFileFormat format, ImportWritten written) {
         try {
             if (written.video_row != null) {
                 written.video_id = VideoTable.get_instance().reserve_id();
@@ -520,12 +530,16 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             }
         } catch (Error err) {
             warning("Not importing %s: unable to write its thumbnails: %s", request.file.get_path(), err.message);
-            written.refused = ImportResult.convert_error(err, ImportResult.FILE_ERROR);
+            
+            return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
         }
+        
+        return ImportResult.SUCCESS;
     }
     
-    private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, VideoAnalysis video,
+    private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, ImportAnalysis analysis,
         ImportWritten written) throws Error {
+        VideoAnalysis video = analysis.video;
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
@@ -538,11 +552,13 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         ImportResult ready = VideoReader.prepare_for_import(final_file, import_id, facts.hashes.xxh3, video,
             request.job.get_exposure_time_override(), out written.video_row, out written.video_thumbnails);
         if (ready != ImportResult.SUCCESS) {
-            written.refused = ready;
+            analysis.refuse(ready, final_file);
             
             return;
         }
         
-        write_thumbnails(request, PhotoFileFormat.UNKNOWN, written);
+        ImportResult thumbnails = write_thumbnails(request, PhotoFileFormat.UNKNOWN, written);
+        if (thumbnails != ImportResult.SUCCESS)
+            analysis.refuse(thumbnails, final_file);
     }
 }

@@ -237,15 +237,16 @@ public class PhotoAnalyzer {
         // format is imported as what it is)
         switch (format) {
             case PhotoFileFormat.JFIF:
-                make_jpeg_thumbnails(analysis, path, facts);
+                analysis.result = make_jpeg_thumbnails(analysis, path, facts);
                 break;
             
             case PhotoFileFormat.RAW:
-                make_raw_thumbnails(analysis, path, facts);
+                analysis.result = make_raw_thumbnails(analysis, path, facts);
                 break;
             
             default:
-                make_thumbnails(analysis, new DecodedPictureReader(path, format, detected.decoded), format);
+                analysis.result = make_thumbnails(analysis, new DecodedPictureReader(path, format, detected.decoded),
+                    format);
                 break;
         }
         
@@ -255,24 +256,24 @@ public class PhotoAnalyzer {
     // The thumbnails of a JPEG: at the DCT scale of the first one, or, for a picture that is smaller than its
     // thumbnails (they are scaled up) or that libjpeg cannot make RGB of (glycin decodes it), by the reader of the
     // format, as the thumbnails of the other formats are made.
-    private static void make_jpeg_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
+    private static ImportResult make_jpeg_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
             JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) analysis.row.orientation);
             analysis.thumbnails.encoded = jpeg.thumbnails;
             
-            return;
+            return ImportResult.SUCCESS;
         } catch (Error err) {
             debug("Not making the thumbnails of %s at the DCT scale: %s", path, err.message);
         }
         
         JfifReader reader = new JfifReader(path);
         reader.use_contents(facts.contents);
-        make_thumbnails(analysis, reader, PhotoFileFormat.JFIF);
+        return make_thumbnails(analysis, reader, PhotoFileFormat.JFIF);
     }
     
     // The thumbnails of a RAW file: from the JPEG that the camera embeds, as a JPEG's are; any other preview, or none,
     // by the RAW reader.
-    private static void make_raw_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
+    private static ImportResult make_raw_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
             GRaw.Processor processor = new GRaw.Processor();
             processor.output_params->user_flip = GRaw.Flip.NONE;
@@ -284,7 +285,7 @@ public class PhotoAnalyzer {
                 analysis.thumbnails.encoded = JpegAnalyzer.thumbnails_as(new Bytes(thumbnail.thumb), dim.width,
                     dim.height, thumbnail_sizes, (int) analysis.row.orientation);
                 
-                return;
+                return ImportResult.SUCCESS;
             }
         } catch (Error err) {
             debug("No thumbnail of %s from its embedded JPEG: %s", path, err.message);
@@ -293,46 +294,44 @@ public class PhotoAnalyzer {
         RawReader reader = new RawReader(path);
         reader.use_contents(facts.contents);
         reader.set_role(PhotoFileReader.Role.THUMBNAIL);
-        make_thumbnails(analysis, reader, PhotoFileFormat.RAW);
+        return make_thumbnails(analysis, reader, PhotoFileFormat.RAW);
     }
     
     // The thumbnails of a picture that a reader gives, by the code that makes them from a file, and encoded. A photo
     // that can be written in its own format (a PNG, a TIFF, a BMP) keeps its thumbnails in it, as pixbufs for the
     // thumbnail writer; the others are JPEG files, with any alpha laid over white.
-    private static void make_thumbnails(PhotoAnalysis analysis, PhotoFileReader reader, PhotoFileFormat format) {
+    private static ImportResult make_thumbnails(PhotoAnalysis analysis, PhotoFileReader reader,
+        PhotoFileFormat format) {
         Thumbnails thumbnails = new Thumbnails();
         try {
             ThumbnailCache.generate_for_photo(thumbnails, reader, analysis.row.orientation, analysis.row.master.dim);
         } catch (Error err) {
-            analysis.result = ImportResult.convert_error(err, ImportResult.FILE_ERROR);
-            
-            return;
+            return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
         }
         
-        ImportResult kept = keep_thumbnails(analysis.thumbnails, thumbnails, format);
-        if (kept != ImportResult.SUCCESS)
-            analysis.result = kept;
+        return keep_thumbnails(analysis.thumbnails, thumbnails, format);
     }
     
     // The thumbnails of a RAW+JPEG pair (PhotoAnalysis.pair), which the writer makes once it has developed the RAW
     // file, from the image that the photo shows: `development` is what the default developer gave
     // (RawDevelopment.make()), and for CAMERA the image is `camera`, the camera JPEG's development (null if the JPEG
     // was not written), made from `jpeg`, its bytes, or else its file. If that image cannot be read, the thumbnails
-    // are the RAW file's own, as for a RAW file alone. `analysis` gets them, or the result of the error.
+    // are the RAW file's own, as for a RAW file alone. `analysis` gets them; not SUCCESS if they cannot be made (the
+    // result of the error).
     //
     // NOTE: This method is thread-safe.
-    public static void make_pair_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts, FileFacts? jpeg,
+    public static ImportResult make_pair_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts, FileFacts? jpeg,
         RawDevelopment development, RawDevelopment? camera) {
         RawDevelopment? shown = (development.developer == RawDeveloper.CAMERA) ? camera : development;
         if (shown != null && shown.row != null && shown.readable) {
             if (shown == camera && jpeg != null && jpeg.contents != null
                 && make_camera_jpeg_thumbnails(analysis.thumbnails, path, jpeg.contents, camera.row))
-                return;
+                return ImportResult.SUCCESS;
             if (make_development_thumbnails(analysis.thumbnails, path, shown.row, development.developer))
-                return;
+                return ImportResult.SUCCESS;
         }
         
-        make_raw_thumbnails(analysis, path, facts);
+        return make_raw_thumbnails(analysis, path, facts);
     }
     
     // The thumbnails of the JPEG that the camera made with a RAW file, from its bytes, as a JPEG's are; false if they
