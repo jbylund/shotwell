@@ -1413,7 +1413,6 @@ public class ImportPage : CheckerboardPage {
             BatchImport batch_import = new BatchImport(jobs, dcamera.display_name, import_reporter,
                 null, already_imported);
             
-            batch_import.import_job_failed.connect(on_import_job_failed);
             batch_import.import_complete.connect(on_import_complete);
             
             LibraryWindow.get_app().enqueue_batch_import(batch_import, true);
@@ -1430,19 +1429,6 @@ public class ImportPage : CheckerboardPage {
         }
     }
     
-    private void on_import_job_failed(BatchImportResult result) {
-        if (result.file == null || result.result == ImportResult.SUCCESS)
-            return;
-            
-        // delete the copied file (the import may have deleted it already)
-        try {
-            result.file.delete(null);
-        } catch (Error err) {
-            if (!(err is IOError.NOT_FOUND))
-                message("Unable to delete downloaded file %s: %s", result.file.get_path(), err.message);
-        }
-    }
-
     private void on_import_complete() {
         // The camera is intentionally left open after a successful import so the user can
         // optionally delete the imported files from it (see delete_from_camera_async()).  The

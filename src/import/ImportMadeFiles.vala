@@ -100,7 +100,7 @@ public class ImportMadeFiles {
             try {
                 step.file.delete(null);
             } catch (Error err) {
-                // the import page of a camera deletes the download of a file that failed, and may be first
+                // a file is in the record before it is written, so a write that failed left none
                 if (!(err is IOError.NOT_FOUND))
                     warning("Unable to delete %s, which was made for a file that is not imported: %s",
                         step.file.get_path(), err.message);

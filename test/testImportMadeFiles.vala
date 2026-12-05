@@ -44,7 +44,7 @@ void undo_deletes_what_the_record_has_and_nothing_else() throws Error {
 
 void a_file_that_is_gone_already_is_not_an_error() throws Error {
     File dir = File.new_for_path(DirUtils.make_tmp("made-files-XXXXXX"));
-    File gone = dir.get_child("deleted-by-the-camera-page.jpg");
+    File gone = dir.get_child("never-written.jpg");
 
     var made = new ImportMadeFiles();
     made.add(gone);
