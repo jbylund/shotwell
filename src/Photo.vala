@@ -1466,8 +1466,12 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     }
     
     public override PhotoFileFormat get_preferred_thumbnail_format() {
-        return (get_file_format().can_write_image()) ? get_file_format() :
-            PhotoFileFormat.get_system_default_format();
+        return thumbnail_format_for(get_file_format());
+    }
+    
+    // The format that the thumbnails of a photo in `format` are kept in: its own if it can be written, JPEG otherwise
+    public static PhotoFileFormat thumbnail_format_for(PhotoFileFormat format) {
+        return format.can_write_image() ? format : PhotoFileFormat.get_system_default_format();
     }
 
     public override Gdk.Pixbuf? create_thumbnail(int scale) throws Error {

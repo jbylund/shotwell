@@ -359,17 +359,35 @@ public class ThumbnailCache : Object {
         }
     }
     
+    // The sizes of the thumbnails that generate_for_photo() makes, in the order of ALL_SIZES, of an image whose
+    // dimensions as it is shown (turned by its orientation) are `shown`: each is scaled from the image scaled to
+    // twice the size of BIG
+    public static Dimensions[] photo_thumbnail_sizes(Dimensions shown) {
+        Dimensions base_dim = (Size.BIG * 2).get_scaling().get_scaled_dimensions(shown);
+        Dimensions[] sizes = new Dimensions[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++)
+            sizes[ctr] = ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(base_dim);
+        
+        return sizes;
+    }
+    
+    // The sizes of the thumbnails that generate_for_untransformed_photo() makes, in the order of ALL_SIZES: each is
+    // scaled from the image as it is shown (`shown`)
+    public static Dimensions[] untransformed_thumbnail_sizes(Dimensions shown) {
+        Dimensions[] sizes = new Dimensions[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++)
+            sizes[ctr] = ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(shown);
+        
+        return sizes;
+    }
+    
     // This does not add the thumbnails to the ThumbnailCache, merely generates them for the
     // supplied image file.
     public static void generate_for_photo(Thumbnails thumbnails, PhotoFileReader reader,
         Orientation orientation, Dimensions original_dim) throws Error {
         // The largest thumbnail is made straight from the image and each of the smaller ones from
-        // the one before it, so that the scaling reads as few pixels as possible. The sizes are
-        // those of the thumbnails that used to be scaled from an image of twice the size of BIG
-        // (which is no longer made), so that they stay the same to the pixel.
-        Size max_size = Size.BIG * 2;
-        Dimensions rotated_dim = orientation.rotate_dimensions(
-            max_size.get_scaling().get_scaled_dimensions(original_dim));
+        // the one before it, so that the scaling reads as few pixels as possible
+        Dimensions[] sizes = photo_thumbnail_sizes(orientation.rotate_dimensions(original_dim));
         
         Dimensions dim = ALL_SIZES[0].get_scaling().get_scaled_dimensions(original_dim);
         Gdk.Pixbuf? current = null;
@@ -383,12 +401,12 @@ public class ThumbnailCache : Object {
         }
         current = orientation.rotate_pixbuf(current);
         
-        foreach (Size size in ALL_SIZES) {
-            dim = size.get_scaling().get_scaled_dimensions(rotated_dim);
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            dim = sizes[ctr];
             if (!dim.equals(Dimensions.for_pixbuf(current)))
                 current = GlycinReader.scale_down(current, dim.width, dim.height);
             
-            thumbnails.set(size, current);
+            thumbnails.set(ALL_SIZES[ctr], current);
         }
     }
     
@@ -402,10 +420,11 @@ public class ThumbnailCache : Object {
         Orientation orientation, Dimensions dim) throws Error {
         Gdk.Pixbuf pixbuf = orientation.rotate_pixbuf(reader.unscaled_read());
         Dimensions rotated_dim = orientation.rotate_dimensions(dim);
+        Dimensions[] sizes = untransformed_thumbnail_sizes(rotated_dim);
         
-        foreach (Size size in ALL_SIZES) {
-            Dimensions scaled = size.get_scaling().get_scaled_dimensions(rotated_dim);
-            thumbnails.set(size, rotated_dim.equals(scaled) ? pixbuf
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            Dimensions scaled = sizes[ctr];
+            thumbnails.set(ALL_SIZES[ctr], rotated_dim.equals(scaled) ? pixbuf
                 : pixbuf.scale_simple(scaled.width, scaled.height, Gdk.InterpType.BILINEAR));
         }
     }
@@ -716,8 +735,8 @@ public class ThumbnailCache : Object {
         // (which costs a copy of the pixels each way and about as much CPU again as the encode)
         if (format == PhotoFileFormat.JFIF && !pixbuf.has_alpha && pixbuf.n_channels == 3
             && pixbuf.bits_per_sample == 8) {
-            Bytes? encoded = JpegScaled.encode(pixbuf.get_pixels(), pixbuf.width, pixbuf.height,
-                pixbuf.rowstride, (int) DEFAULT_QUALITY);
+            Bytes? encoded = ThumbnailMaker.encode_rgb(pixbuf.get_pixels(), pixbuf.width, pixbuf.height,
+                pixbuf.rowstride);
             if (encoded != null) {
                 if (in_place) {
                     write_in_place(file, encoded);

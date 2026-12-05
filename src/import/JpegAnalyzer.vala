@@ -31,6 +31,13 @@ public class JpegAnalyzer {
         if (!JpegScaled.dimensions(jpeg.get_data(), out width, out height))
             throw new IOError.INVALID_DATA("not a JPEG");
         
+        return new JpegAnalysis(width, height, thumbnails_as(jpeg, width, height, rule, orientation));
+    }
+    
+    // The thumbnails of the JPEG `jpeg` that stand for a picture of width x height (as in its file, not turned):
+    // the JPEG itself, or one that a RAW file embeds, sized by the RAW image. Throws as analyze() does.
+    public static EncodedThumbnail[] thumbnails_as(Bytes jpeg, int width, int height, ThumbnailSizeRule rule,
+        int orientation = 1) throws Error {
         bool turned = orientation >= 5 && orientation <= 8;
         int[] widths, heights;
         rule(turned ? height : width, turned ? width : height, out widths, out heights);
@@ -39,6 +46,6 @@ public class JpegAnalyzer {
         if (thumbnails == null)
             throw new IOError.INVALID_DATA("the JPEG cannot be decoded to RGB or is smaller than its thumbnails");
         
-        return new JpegAnalysis(width, height, thumbnails);
+        return thumbnails;
     }
 }

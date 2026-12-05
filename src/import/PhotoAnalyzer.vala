@@ -76,18 +76,24 @@ public class DecodedPictureReader : PhotoFileReader {
 // embeds are decoded at the DCT scale of the first thumbnail and scaled by ThumbnailMaker; every other picture is
 // decoded once, by the sniffer, and its thumbnails are made by ThumbnailCache.generate_for_photo() and encoded here.
 public class PhotoAnalyzer {
-    // The sizes of the thumbnails of a picture of these dimensions (as it is shown, that is turned by its
-    // orientation), LARGE, BIG and MEDIUM. They are the sizes of the thumbnails that were scaled from an image
-    // of twice the size of BIG, which is what ThumbnailCache.generate_for_photo() makes, to the pixel.
+    // The sizes of the thumbnails of a picture as it is shown (turned by its orientation), LARGE, BIG and MEDIUM,
+    // by the rule of ThumbnailCache.generate_for_photo(), as a ThumbnailSizeRule
     public static void thumbnail_sizes(int width, int height, out int[] widths, out int[] heights) {
-        Dimensions shown = (ThumbnailCache.Size.BIG * 2).get_scaling().get_scaled_dimensions(Dimensions(width, height));
-
-        widths = new int[ThumbnailCache.ALL_SIZES.length];
-        heights = new int[ThumbnailCache.ALL_SIZES.length];
-        for (int ctr = 0; ctr < ThumbnailCache.ALL_SIZES.length; ctr++) {
-            Dimensions dim = ThumbnailCache.ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(shown);
-            widths[ctr] = dim.width;
-            heights[ctr] = dim.height;
+        split(ThumbnailCache.photo_thumbnail_sizes(Dimensions(width, height)), out widths, out heights);
+    }
+    
+    // The sizes of the thumbnails of the image of a photo that has no transformation, by the rule of
+    // ThumbnailCache.generate_for_untransformed_photo(), as a ThumbnailSizeRule
+    public static void thumbnail_sizes_of_image(int width, int height, out int[] widths, out int[] heights) {
+        split(ThumbnailCache.untransformed_thumbnail_sizes(Dimensions(width, height)), out widths, out heights);
+    }
+    
+    private static void split(Dimensions[] sizes, out int[] widths, out int[] heights) {
+        widths = new int[sizes.length];
+        heights = new int[sizes.length];
+        for (int ctr = 0; ctr < sizes.length; ctr++) {
+            widths[ctr] = sizes[ctr].width;
+            heights[ctr] = sizes[ctr].height;
         }
     }
 
@@ -148,18 +154,6 @@ public class PhotoAnalyzer {
         analysis.metadata = metadata;
     }
 
-    // The sizes of the thumbnails of the image of a photo that has no transformation, by the rule of
-    // ThumbnailCache.generate_for_untransformed_photo(): each from the dimensions of the image as it is shown.
-    public static void thumbnail_sizes_of_image(int width, int height, out int[] widths, out int[] heights) {
-        widths = new int[ThumbnailCache.ALL_SIZES.length];
-        heights = new int[ThumbnailCache.ALL_SIZES.length];
-        for (int ctr = 0; ctr < ThumbnailCache.ALL_SIZES.length; ctr++) {
-            Dimensions dim = ThumbnailCache.ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(Dimensions(width, height));
-            widths[ctr] = dim.width;
-            heights[ctr] = dim.height;
-        }
-    }
-    
     // Gives the analysis of a RAW file the JPEG that its camera made with it (a RAW+JPEG pair): the row of its
     // development from what the bytes tell, whatever the developer.
     // When the JPEG is what the photo shows (its developer is the camera's) the thumbnails are made from it; if they
@@ -324,18 +318,10 @@ public class PhotoAnalyzer {
             unowned LibRaw.Thumbnail thumbnail = processor.get_thumbnail();
             if (thumbnail.tformat == LibRaw.ThumbnailFormat.JPEG && thumbnail.thumb.length > 0) {
                 Dimensions dim = analysis.row.master.dim;
-                int orientation = (int) analysis.row.orientation;
-                bool turned = orientation >= 5;
-                int[] widths, heights;
-                thumbnail_sizes(turned ? dim.height : dim.width, turned ? dim.width : dim.height, out widths,
-                    out heights);
-                EncodedThumbnail[]? thumbnails = ThumbnailMaker.from_jpeg(new Bytes(thumbnail.thumb), widths,
-                    heights, orientation);
-                if (thumbnails != null) {
-                    analysis.thumbnails.encoded = thumbnails;
-                    
-                    return;
-                }
+                analysis.thumbnails.encoded = JpegAnalyzer.thumbnails_as(new Bytes(thumbnail.thumb), dim.width,
+                    dim.height, thumbnail_sizes, (int) analysis.row.orientation);
+                
+                return;
             }
         } catch (Error err) {
             debug("No thumbnail of %s from its embedded JPEG: %s", path, err.message);
@@ -394,8 +380,7 @@ public class PhotoAnalyzer {
     // Keeps `thumbnails` in `target`, as pixbufs or encoded (see make_thumbnails()). Not SUCCESS if they cannot be
     // encoded.
     private static ImportResult keep_thumbnails(PhotoThumbnails target, Thumbnails thumbnails, PhotoFileFormat format) {
-        PhotoFileFormat thumbnail_format = format.can_write_image() ? format : PhotoFileFormat.get_system_default_format();
-        if (thumbnail_format != PhotoFileFormat.JFIF) {
+        if (Photo.thumbnail_format_for(format) != PhotoFileFormat.JFIF) {
             target.pixbufs = thumbnails;
             
             return ImportResult.SUCCESS;
@@ -421,12 +406,9 @@ public class PhotoAnalyzer {
                 rowstride = thumbnail.rowstride;
             }
             
-            Bytes? jpeg = JpegScaled.encode(pixels.get_data(), thumbnail.width, thumbnail.height, rowstride,
-                ThumbnailMaker.QUALITY);
-            if (jpeg == null)
+            encoded[ctr] = ThumbnailMaker.encode(pixels, thumbnail.width, thumbnail.height, rowstride, ctr == 0);
+            if (encoded[ctr] == null)
                 return ImportResult.FILE_ERROR;
-            encoded[ctr] = new EncodedThumbnail(thumbnail.width, thumbnail.height, jpeg, (ctr == 0) ? pixels : null,
-                rowstride);
         }
         target.encoded = encoded;
         

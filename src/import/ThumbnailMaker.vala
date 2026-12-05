@@ -28,8 +28,8 @@ public class EncodedThumbnail {
 // everything that makes thumbnails.
 //
 // What the thumbnails look like is what docs/jpeg-thumbnail-findings.md measured: the encode is
-// quality 90 with every colour component at full resolution, as the thumbnail cache encodes
-// (ThumbnailCache.DEFAULT_QUALITY).
+// quality 90 with every colour component at full resolution. The thumbnail cache encodes its JPEG
+// thumbnails here too (encode_rgb()).
 public class ThumbnailMaker {
     public const int QUALITY = 90;
     
@@ -81,13 +81,27 @@ public class ThumbnailMaker {
                 rowstride = width * 3;
             }
             
-            Bytes? encoded = JpegScaled.encode(pixels.get_data(), width, height, rowstride, QUALITY);
-            if (encoded == null)
+            result[ctr] = encode(pixels, width, height, rowstride, ctr == 0);
+            if (result[ctr] == null)
                 return null;
-            
-            result[ctr] = new EncodedThumbnail(width, height, encoded, (ctr == 0) ? pixels : null, rowstride);
         }
         
         return result;
+    }
+    
+    // The thumbnail of 8 bit RGB `pixels`, encoded as the thumbnail cache keeps it; with its pixels if `keep_pixels`
+    // (the largest thumbnail). Null if the encoder fails.
+    public static EncodedThumbnail? encode(Bytes pixels, int width, int height, int rowstride, bool keep_pixels) {
+        Bytes? encoded = encode_rgb(pixels.get_data(), width, height, rowstride);
+        if (encoded == null)
+            return null;
+        
+        return new EncodedThumbnail(width, height, encoded, keep_pixels ? pixels : null, rowstride);
+    }
+    
+    // The JPEG of a thumbnail of 8 bit RGB `pixels`, as every thumbnail of the cache is encoded. Null if the
+    // encoder fails.
+    public static Bytes? encode_rgb(uint8[] pixels, int width, int height, int rowstride) {
+        return JpegScaled.encode(pixels, width, height, rowstride, QUALITY);
     }
 }
