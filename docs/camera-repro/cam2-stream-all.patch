@@ -1,0 +1,13 @@
+diff --git a/src/import/LibraryImportStages.vala b/src/import/LibraryImportStages.vala
+index c4a10155..4a7c7854 100644
+--- a/src/import/LibraryImportStages.vala
++++ b/src/import/LibraryImportStages.vala
+@@ -224,7 +224,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
+     private const int READ_THREADS = 4;
+     private const int64 BUDGET_MB = 2048;
+     // a file above this is streamed and not held (FileFacts); the GFX100's RAW files (about 256 MB) are held
+-    private const int64 LARGE_FILE_MB = 512;
++    private const int64 LARGE_FILE_MB = 1;
+     
+     private ImportID import_id;
+     private RawDeveloper default_raw_developer;

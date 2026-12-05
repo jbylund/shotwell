@@ -17,10 +17,14 @@
 public class ImportMadeFiles {
     public delegate void FileFunc(File file);
 
-    private Gee.ArrayList<File> files = new Gee.ArrayList<File>();
+    private Gee.ArrayList<File> files = new Gee.ArrayList<File>(file_equal);
     private Gee.ArrayList<File>? held = null;
     private FileFunc? journal;
     private FileFunc? release_func;
+
+    private static bool file_equal(File a, File b) {
+        return a.equal(b);
+    }
 
     public ImportMadeFiles(owned FileFunc? journal = null, owned FileFunc? release = null) {
         this.journal = (owned) journal;
@@ -47,8 +51,16 @@ public class ImportMadeFiles {
     // A file that was written and that its writer left blacklisted
     public void hold(File file) {
         if (held == null)
-            held = new Gee.ArrayList<File>();
+            held = new Gee.ArrayList<File>(file_equal);
         held.add(file);
+    }
+
+    // A name that the record gives up (a streamed file moved to another name): out of the record and off the
+    // blacklist
+    public void forget(File file) {
+        files.remove(file);
+        if (held != null && held.remove(file) && release_func != null)
+            release_func(file);
     }
 
     public int size {

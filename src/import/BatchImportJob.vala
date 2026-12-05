@@ -56,6 +56,15 @@ public abstract class BatchImportJob {
         throw new IOError.NOT_SUPPORTED("%s is not downloaded".printf(get_source_identifier()));
     }
     
+    // Downloads the file of a job that downloads() into `dest`, an empty file that the import claimed for it in the
+    // library, for a file too large to hold in memory. By default the bytes of download() are written to it.
+    //
+    // NOTE: called as download() is.
+    public virtual void download_to(File dest, Cancellable? cancellable = null) throws Error {
+        Bytes bytes = download(cancellable);
+        FileUtils.set_data(dest.get_path(), bytes.get_data());
+    }
+    
     // The bytes that download() gives, held in the budget of the import while they are in memory; 0 if not known
     public virtual uint64 get_download_size() {
         return 0;

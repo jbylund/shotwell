@@ -16,7 +16,8 @@
 //                           nothing.
 //   readers, N threads      Read each member of a unit once into memory and hash it: the first, and the others (the
 //                           JPEG of a pair) if the stages want them. The bytes are held in the ByteBudget. The bytes
-//                           of a download are hashed and not read.
+//                           of a download are hashed and not read. A member above `large_bytes` is not held: the
+//                           stages stream it (ImportStages.stream_member()).
 //   workers, M threads      ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(), which
 //                           writes the files of the import (the copy into the library, the development of a RAW
 //                           file). Neither may use the collections of the library, its database, or anything else
@@ -143,6 +144,13 @@ public abstract class ImportStages<S, A, W> : Object {
         return true;
     }
     
+    // Reads a member above the size that the pipeline holds in memory, in blocks, and hashes it; the stages may write
+    // it where it goes as it is read. The facts have no contents (FileFacts.copy). Called from the reader threads.
+    public virtual FileFacts stream_member(ImportItem<S, A, W> item, int member, string path, bool with_md5,
+        Cancellable cancellable) throws Error {
+        return BufferedFileReader.stream(path, null, with_md5, cancellable);
+    }
+    
     // Writes what the import writes for the file, with its bytes still in memory (the copy into the library, the
     // thumbnails, the developed image of a RAW file), and returns the record of it. A write that throws leaves
     // nothing behind: the outcome has only the error.
@@ -157,6 +165,8 @@ public class ImportPipeline<S, A, W> : Object {
     private int read_thread_count;
     private int work_thread_count;
     private ByteBudget budget;
+    // a file above this size is streamed (ImportStages.stream_member()), not held; 0: none is
+    private int64 large_bytes;
     private bool with_md5;
     
     private BoundedQueue<ImportItem<S, A, W>> read_queue;
@@ -183,7 +193,7 @@ public class ImportPipeline<S, A, W> : Object {
     private bool delivered_all = false;
     
     public ImportPipeline(ImportStages<S, A, W> stages, int read_threads, int work_threads, int64 budget_bytes,
-        bool with_md5 = false) {
+        bool with_md5 = false, int64 large_bytes = 0) {
         assert(read_threads >= 1 && work_threads >= 1);
         
         this.stages = stages;
@@ -191,6 +201,7 @@ public class ImportPipeline<S, A, W> : Object {
         this.work_thread_count = work_threads;
         this.budget = new ByteBudget(budget_bytes);
         this.with_md5 = with_md5;
+        this.large_bytes = large_bytes;
     }
     
     // Starts the stages and returns. Take the outcomes with take_outcome() until it gives null.
@@ -376,22 +387,33 @@ public class ImportPipeline<S, A, W> : Object {
                 if (item.facts.length == 0) {
                     // a unit that is there: the first member is read, with room in the budget for the others
                     int64 others = 0;
-                    for (int member = 1; member < members; member++)
-                        others += BufferedFileReader.size_of(stages.member_path(item.source, member));
+                    for (int member = 1; member < members; member++) {
+                        int64 size = BufferedFileReader.size_of(stages.member_path(item.source, member));
+                        if (!is_large(size))
+                            others += size;
+                    }
                     FileFacts?[] reads = new FileFacts?[members];
-                    reads[0] = BufferedFileReader.read(stages.member_path(item.source, 0), with_md5, budget,
-                        cancellable, others);
+                    string first = stages.member_path(item.source, 0);
+                    if (is_large(BufferedFileReader.size_of(first))) {
+                        // the hold of the others; freeing it gives it back if the stream throws
+                        BudgetHold? hold = (others > 0) ? new BudgetHold(budget, others) : null;
+                        if (hold != null && !hold.acquire(cancellable))
+                            throw new IOError.CANCELLED("%s: cancelled while waiting for room", first);
+                        reads[0] = stages.stream_member(item, 0, first, with_md5, cancellable);
+                        reads[0].hold = hold;
+                    } else {
+                        reads[0] = BufferedFileReader.read(first, with_md5, budget, cancellable, others);
+                    }
                     item.facts = (owned) reads;
                 }
                 // a download's bytes are in its read already, held in the budget (ImportPrepareFunc): hashed here
                 for (int member = 0; member < item.facts.length; member++) {
                     if (item.facts[member] != null && item.facts[member].hashes == null)
-                        BufferedFileReader.hash(item.facts[member], with_md5 && member == 0);
+                        BufferedFileReader.hash(item.facts[member], with_md5 && member == 0, cancellable);
                 }
                 for (int member = 1; member < members; member++) {
                     if (item.facts[member] == null && stages.wants_member(item, member))
-                        item.facts[member] = BufferedFileReader.read_member(stages.member_path(item.source, member),
-                            cancellable);
+                        item.facts[member] = read_member(item, member);
                 }
             } catch (Error err) {
                 release_reads(item);
@@ -413,6 +435,29 @@ public class ImportPipeline<S, A, W> : Object {
             work_queue.close();
         
         return true;
+    }
+    
+    private bool is_large(int64 size) {
+        return large_bytes > 0 && size > large_bytes;
+    }
+    
+    // A member after the first, as BufferedFileReader.read_member() reads it: one that cannot be read has no facts,
+    // and only a cancel throws
+    private FileFacts? read_member(ImportItem<S, A, W> item, int member) throws Error {
+        string path = stages.member_path(item.source, member);
+        if (!is_large(BufferedFileReader.size_of(path)))
+            return BufferedFileReader.read_member(path, cancellable);
+        
+        try {
+            return stages.stream_member(item, member, path, false, cancellable);
+        } catch (Error err) {
+            if (err is IOError.CANCELLED)
+                throw err;
+            
+            debug("Not reading %s with the file it goes with: %s", path, err.message);
+            
+            return null;
+        }
     }
     
     private bool work_loop() {

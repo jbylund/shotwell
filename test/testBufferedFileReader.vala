@@ -173,6 +173,60 @@ void a_file_that_grows_is_a_failure_of_the_file() throws Error {
     check_changed_while_waiting("grows", 1400);
 }
 
+
+// a file streamed into a claimed file: the same size, mtime and hashes as a read, no contents and nothing held,
+// and the copy has the bytes
+void a_streamed_file_is_hashed_as_a_read_and_copied() throws Error {
+    size_t block = BlockReader.BLOCK_SIZE;
+    size_t[] sizes = { 1, block, 3 * block + 7 };
+    foreach (size_t size in sizes) {
+        uint8[] content = make_content(size);
+        string path = write_file("stream-%zu".printf(size), content);
+        File dest = File.new_for_path(Path.build_filename(temp_dir, "stream-copy-%zu".printf(size)));
+        FileUtils.set_data(dest.get_path(), "claimed".data);
+        
+        FileFacts read = BufferedFileReader.read(path, true);
+        FileFacts streamed = BufferedFileReader.stream(path, dest, true);
+        assert(streamed.size == read.size && streamed.mtime == read.mtime);
+        assert(streamed.hashes.xxh3 == read.hashes.xxh3 && streamed.hashes.md5 == read.hashes.md5);
+        assert(streamed.contents == null && streamed.hold == null && streamed.copy == dest);
+        uint8[] copied;
+        FileUtils.get_data(dest.get_path(), out copied);
+        assert(copied.length == size && Memory.cmp(copied, content, size) == 0);
+        
+        FileFacts hashed_only = BufferedFileReader.stream(path, null, false);
+        assert(hashed_only.copy == null && hashed_only.hashes.xxh3 == read.hashes.xxh3);
+        
+        // a download that was written to its file is hashed from it
+        FileFacts downloaded = new FileFacts.downloaded_to(dest, null);
+        BufferedFileReader.hash(downloaded, false);
+        assert(downloaded.size == (int64) size && downloaded.hashes.xxh3 == read.hashes.xxh3);
+    }
+}
+
+// the names claimed for a unit go with its facts: release() deletes them unless the write took them
+void a_claim_that_is_not_taken_is_undone() throws Error {
+    File kept = File.new_for_path(write_file("claim-kept", make_content(10)));
+    File dropped = File.new_for_path(write_file("claim-dropped", make_content(10)));
+    
+    var taken_record = new ImportMadeFiles();
+    taken_record.record(kept);
+    FileFacts taken = new FileFacts(10, 0, null, null);
+    taken.set_claim({ kept }, taken_record);
+    File[]? names;
+    assert(taken.take_claim(out names) == taken_record && names.length == 1);
+    taken.release();
+    assert(kept.query_exists(null));
+    
+    var dropped_record = new ImportMadeFiles();
+    dropped_record.record(dropped);
+    FileFacts dropped_facts = new FileFacts(10, 0, null, null);
+    dropped_facts.set_claim({ dropped }, dropped_record);
+    dropped_facts.release();
+    assert(!dropped.query_exists(null));
+    dropped_facts.release();
+}
+
 void main(string[] args) {
     Test.init(ref args);
     try {
@@ -181,6 +235,8 @@ void main(string[] args) {
         error("%s", err.message);
     }
 
+    Test.add_func("/buffered-file-reader/stream", () => { try { a_streamed_file_is_hashed_as_a_read_and_copied(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/claim", () => { try { a_claim_that_is_not_taken_is_undone(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/sizes", () => { try { reads_files_of_every_size_around_a_block(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/md5", () => { try { the_md5_is_made_when_asked(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/errors", () => { try { a_file_that_cannot_be_read_holds_nothing(); } catch (Error err) { error("%s", err.message); } });

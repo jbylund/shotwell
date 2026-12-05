@@ -145,8 +145,8 @@ jpeg_scaled_test = executable('jpeg-scaled-test',
 test('jpeg-scaled', jpeg_scaled_test)
 
 buffered_file_reader_test = executable('buffered-file-reader-test',
-  ['testBufferedFileReader.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala',
-   'ImportResult.vala', 'ImportResultStubs.vala'],
+  ['testBufferedFileReader.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'ImportMadeFiles.vala', 'BlockReader.vala',
+   'ContentHash.vala', 'ImportResult.vala', 'ImportResultStubs.vala'],
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3'],
   c_args : ['-DGETTEXT_PACKAGE="shotwell"'],
@@ -164,7 +164,7 @@ thumbnail_maker_test = executable('thumbnail-maker-test',
 test('thumbnail-maker', thumbnail_maker_test)
 
 import_pipeline_test = executable('import-pipeline-test',
-  ['testImportPipeline.vala', 'ImportPipeline.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  ['testImportPipeline.vala', 'ImportPipeline.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'ImportMadeFiles.vala', 'BlockReader.vala', 'ContentHash.vala'],
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3'],
   dependencies: [gee, gio, posix, threads_lib_dep])
@@ -173,7 +173,7 @@ test('import-pipeline', import_pipeline_test)
 
 # not a test: a headless import made of the real parts of the v2 pipeline, to measure it (docs/import-pipeline-v2-plan.md)
 import_v2_driver = executable('import-v2-driver',
-  ['ImportV2Driver.vala', 'ImportPipeline.vala', 'JpegAnalyzer.vala', 'ThumbnailMaker.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  ['ImportV2Driver.vala', 'ImportPipeline.vala', 'JpegAnalyzer.vala', 'ThumbnailMaker.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'ImportMadeFiles.vala', 'BlockReader.vala', 'ContentHash.vala'],
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
   dependencies: [gee, gio, posix, sqlite, libjpeg, threads_lib_dep])

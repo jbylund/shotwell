@@ -91,29 +91,9 @@ public class ImportRequest : Object {
         return member_jobs[member];
     }
     
-    // The job downloads the members (a camera): prepare() does it
+    // The job downloads the members (a camera): LibraryImportStages.prepare() does it
     public bool needs_prepare() {
         return job.downloads();
-    }
-    
-    // Downloads the bytes of the members into their reads (FileFacts.downloaded(), which the readers hash), held in
-    // the budget of the pipeline: called by the pipeline on the thread that orders the files, for one unit at a
-    // time, in the order of the files (a camera cannot give two at once). Gives the item its members' reads.
-    public void prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable)
-        throws Error {
-        uint64 size = 0;
-        foreach (BatchImportJob member_job in member_jobs)
-            size += member_job.get_download_size();
-        BudgetHold? hold = null;
-        if (size > 0 && (hold = item.reserve((int64) size, cancellable)) == null)
-            throw new IOError.CANCELLED("Cancelled while waiting for room for %s", job.get_source_identifier());
-        
-        // the hold goes with the first member's read; if a download throws, freeing the reads gives it back
-        FileFacts?[] reads = new FileFacts?[member_count];
-        for (int member = 0; member < member_count; member++)
-            reads[member] = new FileFacts.downloaded(member_jobs[member].download(cancellable),
-                (member == 0) ? hold : null);
-        item.facts = (owned) reads;
     }
     
     public string get_path() {
@@ -183,14 +163,15 @@ public class VideoAnalysis {
     public VideoMetadata? metadata = null;
     public Error? error = null;
     
-    public static VideoAnalysis of(ImportRequest request) {
+    // `copy` is the file's copy in the library if it was streamed into it, which is read in place of the file
+    public static VideoAnalysis of(ImportRequest request, File? copy) {
         VideoAnalysis analysis = new VideoAnalysis();
         if (request.job.downloads())
             return analysis;
         
         analysis.read = true;
         try {
-            analysis.metadata = new VideoReader(request.file).read_metadata();
+            analysis.metadata = new VideoReader((copy != null) ? copy : request.file).read_metadata();
         } catch (Error err) {
             analysis.error = err;
         }
@@ -242,12 +223,18 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // measured against other values.
     private const int READ_THREADS = 4;
     private const int64 BUDGET_MB = 2048;
+    // a file above this is streamed and not held (FileFacts); the GFX100's RAW files (about 256 MB) are held
+    private const int64 LARGE_FILE_MB = 512;
     
     private ImportID import_id;
     private RawDeveloper default_raw_developer;
     private ImportIndex index;
     private ImportJournal journal;
+    private int64 large_bytes;
 #if BENCHMARK
+    // the members that were streamed, and the units of them that were moved from the folder of their guess
+    public static int streamed_files = 0;
+    public static int moved_units = 0;
     // every n-th file that is written fails to be written (SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY)
     private int fail_write_every = 0;
     // the write of the n-th file finds the disk full (SHOTWELL_BENCHMARK_DISK_FULL_AT)
@@ -255,11 +242,12 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
 #endif
     
     private LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index,
-        ImportJournal journal) {
+        ImportJournal journal, int64 large_bytes) {
         this.import_id = import_id;
         this.default_raw_developer = default_raw_developer;
         this.index = index;
         this.journal = journal;
+        this.large_bytes = large_bytes;
 #if BENCHMARK
         fail_write_every = get_test_variable("SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY");
         disk_full_at = get_test_variable("SHOTWELL_BENCHMARK_DISK_FULL_AT");
@@ -289,20 +277,22 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     public static ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten> start_pipeline(
         Gee.List<ImportRequest> requests, ImportID import_id, ImportIndex index, ImportJournal journal,
         Cancellable cancellable) {
+        int64 large_bytes = tuned("SHOTWELL_LARGE_FILE_MB", LARGE_FILE_MB, 1 << 20) * 1024 * 1024;
+        LibraryImportStages stages = new LibraryImportStages(import_id,
+            Config.Facade.get_instance().get_default_raw_developer(), index, journal, large_bytes);
         var items = new Gee.ArrayList<ImportItem<ImportRequest, ImportAnalysis, ImportWritten>>();
         foreach (ImportRequest request in requests) {
             if (request.needs_prepare())
-                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>.lazy(request.prepare, request));
+                items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>.lazy(stages.prepare, request));
             else
                 items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request));
         }
         
-        LibraryImportStages stages = new LibraryImportStages(import_id,
-            Config.Facade.get_instance().get_default_raw_developer(), index, journal);
         var pipeline = new ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>(stages,
             (int) tuned("SHOTWELL_HASH_THREADS", READ_THREADS, 64),
             (int) tuned("SHOTWELL_IMPORT_WORKERS", get_work_threads(), 64),
-            tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any());
+            tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any(),
+            large_bytes);
         pipeline.start(items, cancellable);
         
         return pipeline;
@@ -315,6 +305,139 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         return (value == null || value.length == 0) ? 0 : int.parse(value);
     }
 #endif
+    
+    // Downloads the members into their reads, held in the budget of the pipeline (FileFacts.downloaded(), which the
+    // readers hash), or, for one above the large size, into a name claimed for its unit (FileFacts.downloaded_to()).
+    // Called by the pipeline on the thread that orders the files, for one unit at a time, in the order of the files
+    // (a camera cannot give two at once).
+    private void prepare(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, Cancellable cancellable)
+        throws Error {
+        ImportRequest request = item.source;
+        uint64 size = 0;
+        for (int member = 0; member < request.member_count; member++) {
+            if (!is_large(request.job_of(member).get_download_size()))
+                size += request.job_of(member).get_download_size();
+        }
+        BudgetHold? hold = null;
+        if (size > 0 && (hold = item.reserve((int64) size, cancellable)) == null)
+            throw new IOError.CANCELLED("Cancelled while waiting for room for %s", request.job.get_source_identifier());
+        
+        // the hold goes with the first member's read; if a download throws, freeing the reads gives it back
+        FileFacts?[] reads = new FileFacts?[request.member_count];
+        ImportMadeFiles? made = null;
+        File[]? names = null;
+        try {
+            for (int member = 0; member < request.member_count; member++) {
+                BatchImportJob job = request.job_of(member);
+                BudgetHold? member_hold = (member == 0) ? hold : null;
+                if (!is_large(job.get_download_size())) {
+                    reads[member] = new FileFacts.downloaded(job.download(cancellable), member_hold);
+                    
+                    continue;
+                }
+                
+                if (names == null) {
+                    made = new_record();
+                    names = claim_guess(request, request.job.get_download_time(), made);
+                }
+                job.download_to(names[member], cancellable);
+                LibraryFiles.finish_file(names[member], job.get_download_attributes());
+                reads[member] = new FileFacts.downloaded_to(names[member], member_hold);
+                count_streamed();
+            }
+        } catch (Error err) {
+            if (made != null)
+                made.undo();
+            
+            throw err;
+        }
+        if (names != null)
+            reads[0].set_claim(names, made);
+        item.facts = (owned) reads;
+    }
+    
+    // A member above the large size, streamed into a name claimed for its unit if it is copied (the first member
+    // to be streamed claims the unit's names, which go with the first member's facts), else only hashed
+    public override FileFacts stream_member(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, int member,
+        string path, bool with_md5, Cancellable cancellable) throws Error {
+        ImportRequest request = item.source;
+        if (!request.copies_file())
+            return BufferedFileReader.stream(path, null, with_md5, cancellable);
+        
+        FileFacts? first = item.facts_of(0);
+        File[]? names = (first != null) ? first.get_claimed() : null;
+        ImportMadeFiles? made = null;
+        if (names == null) {
+            made = new_record();
+            int64 mtime = (first != null) ? first.mtime : mtime_of(path);
+            names = claim_guess(request, new DateTime.from_unix_utc(mtime), made);
+        }
+        
+        try {
+            FileFacts facts = BufferedFileReader.stream(path, names[member], with_md5, cancellable);
+            LibraryFiles.finish_file(names[member], request.file_of(member));
+            if (made != null)
+                ((first != null) ? first : facts).set_claim(names, made);
+            count_streamed();
+            
+            return facts;
+        } catch (Error err) {
+            if (made != null)
+                made.undo();
+            
+            throw err;
+        }
+    }
+    
+    private bool is_large(uint64 size) {
+        return large_bytes > 0 && size > large_bytes;
+    }
+    
+    private static int64 mtime_of(string path) {
+        Posix.Stat info;
+        
+        return (Posix.stat(path, out info) == 0) ? (int64) info.st_mtime : 0;
+    }
+    
+    private ImportMadeFiles new_record() {
+        return new ImportMadeFiles(journal.add, LibraryMonitor.unblacklist_file);
+    }
+    
+    // The names the members of a unit have in the library before the date of its metadata is known: in the folder of
+    // `time`, which is the folder of the unit when its metadata has the same day or no date (write_files())
+    private File[] claim_guess(ImportRequest request, DateTime? time, ImportMadeFiles made) throws Error {
+        File[] names = LibraryFiles.claim_unit(unit_basenames(request), null, time, made.tell);
+        foreach (File name in names) {
+            made.record(name);
+            made.hold(name);
+        }
+        
+        return names;
+    }
+    
+    // The names that the members are given in the library: their own, or what the job of a download gives
+    private static string[] unit_basenames(ImportRequest request) {
+        string[] basenames = {};
+        for (int member = 0; member < request.member_count; member++) {
+            basenames += request.job.downloads() ? request.job_of(member).get_basename()
+                : request.file_of(member).get_basename();
+        }
+        
+        return basenames;
+    }
+    
+    private static void count_streamed() {
+#if BENCHMARK
+        AtomicInt.inc(ref streamed_files);
+#endif
+    }
+    
+    // A streamed member, for the analysis of a photo, which reads the bytes: the file it was streamed into, or the
+    // file itself, mapped
+    private static void map_streamed(FileFacts? facts, File file) throws Error {
+        if (facts != null && facts.contents == null)
+            facts.contents = new MappedFile(((facts.copy != null) ? facts.copy : file).get_path(), false).get_bytes();
+    }
     
     // a unit's members are the request's (for a download, the paths the job has them under)
     public override int member_count(ImportRequest request) {
@@ -342,12 +465,15 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             return new ImportAnalysis.skipped();
         
         if (request.is_video)
-            return new ImportAnalysis.of_video(VideoAnalysis.of(request));
+            return new ImportAnalysis.of_video(VideoAnalysis.of(request, facts.copy));
         
         // member 1, the JPEG that the camera made with a RAW file, read with it. One that could not be read has no
         // row from its bytes: a unit that is copied then fails to write (write_files()), and one imported where it
         // is gets the JPEG's row from its file (RawDevelopment.camera())
         FileFacts? camera_jpeg = (request.format == PhotoFileFormat.RAW) ? item.facts_of(1) : null;
+        map_streamed(facts, file);
+        if (camera_jpeg != null)
+            map_streamed(camera_jpeg, request.file_of(1));
         
         PhotoAnalysis photo = PhotoAnalyzer.analyze(request.get_path(), facts, import_id, camera_jpeg);
         if (photo.result != ImportResult.SUCCESS)
@@ -363,18 +489,21 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         if (!analysis.is_kept())
             return null;
         
-        ImportWritten written = new ImportWritten(new ImportMadeFiles(journal.add, LibraryMonitor.unblacklist_file));
 #if BENCHMARK
         if (fail_write_every > 0 && (item.sequence + 1) % fail_write_every == 0)
             throw new FileError.ACCES("%s: not written (SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY)", item.source.get_path());
         if (disk_full_at > 0 && item.sequence + 1 == disk_full_at)
             throw new IOError.NO_SPACE("%s: not written (SHOTWELL_BENCHMARK_DISK_FULL_AT)", item.source.get_path());
 #endif
+        // the names claimed for a streamed member are the record's from here on
+        File[]? claimed;
+        ImportMadeFiles? claim = item.facts_of(0).take_claim(out claimed);
+        ImportWritten written = new ImportWritten((claim != null) ? claim : new_record());
         try {
             if (item.source.is_video)
-                write_video(item, analysis, written);
+                write_video(item, analysis, written, claimed);
             else
-                write_photo(item, analysis, written);
+                write_photo(item, analysis, written, claimed);
         } catch (Error err) {
             written.made.undo();
             
@@ -393,7 +522,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // go into the record before they are made under their names, and the writer leaves them blacklisted. A file that
     // is not copied is imported where it is, with its JPEG.
     private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata,
-        ImportWritten written) throws Error {
+        ImportWritten written, File[]? claimed) throws Error {
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         File[] members = new File[request.member_count];
@@ -412,17 +541,23 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             // only a member after the first can be without a read: the camera JPEG
             if (read == null)
                 throw new FileError.FAILED("The JPEG %s has no bytes".printf(file.get_path()));
+            // a streamed member is in its claimed file already; its contents are a mapping of that file
+            Bytes? contents = (read.copy != null) ? null : read.contents;
             unit += downloads
-                ? new LibraryFiles.UnitFile(job.get_basename(), read.contents, job.get_download_attributes())
-                : new LibraryFiles.UnitFile(file.get_basename(), read.contents, file);
+                ? new LibraryFiles.UnitFile(job.get_basename(), contents, job.get_download_attributes())
+                : new LibraryFiles.UnitFile(file.get_basename(), contents, file);
         }
         
         DateTime? time = downloads ? request.job.get_download_time() : new DateTime.from_unix_utc(facts.mtime);
-        // the journal is told of each name before it is claimed; the record has only the names that were claimed
-        written.files = LibraryFiles.write_unit(unit, metadata, time, written.made.tell);
-        foreach (File file in written.files) {
-            written.made.record(file);
-            written.made.hold(file);
+        if (claimed != null) {
+            written.files = place_claimed(request, unit, metadata, time, claimed, written.made);
+        } else {
+            // the journal is told of each name before it is claimed; the record has only the names that were claimed
+            written.files = LibraryFiles.write_unit(unit, metadata, time, written.made.tell);
+            foreach (File file in written.files) {
+                written.made.record(file);
+                written.made.hold(file);
+            }
         }
         
         // the reports name a download by its copy (BatchImport.reported_file())
@@ -430,11 +565,36 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             index.rename(facts.hashes.xxh3, item.sequence, written.file);
     }
     
+    // A unit whose names were claimed before its metadata was read (claim_guess()): moved to the folder that its
+    // metadata gives if that is another one, and its members in memory written into its names. A move claims the
+    // names in the other folder, renames the files over them, and gives up the names of the guess.
+    private File[] place_claimed(ImportRequest request, LibraryFiles.UnitFile[] unit, MediaMetadata? metadata,
+        DateTime? time, File[] claimed, ImportMadeFiles made) throws Error {
+        File[] files = claimed;
+        if (!LibraryFiles.folder_for(metadata, time).equal(claimed[0].get_parent())) {
+            files = LibraryFiles.claim_unit(unit_basenames(request), metadata, time, made.tell);
+            foreach (File file in files) {
+                made.record(file);
+                made.hold(file);
+            }
+            for (int member = 0; member < files.length; member++) {
+                claimed[member].move(files[member], FileCopyFlags.OVERWRITE | FileCopyFlags.NOFOLLOW_SYMLINKS);
+                made.forget(claimed[member]);
+            }
+#if BENCHMARK
+            AtomicInt.inc(ref moved_units);
+#endif
+        }
+        LibraryFiles.write_claimed(files, unit);
+        
+        return files;
+    }
+    
     private void write_photo(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, ImportAnalysis analysis,
-        ImportWritten written) throws Error {
+        ImportWritten written, File[]? claimed) throws Error {
         PhotoAnalysis photo = analysis.photo;
         FileFacts facts = item.facts_of(0);
-        write_files(item, photo.metadata, written);
+        write_files(item, photo.metadata, written, claimed);
         File final_file = written.file;
         // the row has the modification time of the file in the library, whatever the copy gave it
         written.final_timestamp = query_file_modified(final_file);
@@ -511,14 +671,14 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     }
     
     private void write_video(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, ImportAnalysis analysis,
-        ImportWritten written) throws Error {
+        ImportWritten written, File[]? claimed) throws Error {
         VideoAnalysis video = analysis.video;
         ImportRequest request = item.source;
         FileFacts facts = item.facts_of(0);
         // the copy is made in the folder that the metadata of the video gives, as LibraryFiles.duplicate() chooses
         // it (without metadata, by the modification time of the file); GStreamer then reads what it needs of the
         // copy (the preview frame, the duration)
-        write_files(item, video.metadata, written);
+        write_files(item, video.metadata, written, claimed);
         File final_file = written.file;
         
         // a video that cannot be made ready is refused, and what was written for it is undone with the others

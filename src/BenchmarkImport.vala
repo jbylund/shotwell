@@ -327,6 +327,10 @@ internal class LazyCopyJob : BatchImportJob {
         return read_contents(source, cancellable);
     }
 
+    public override void download_to(File dest, Cancellable? cancellable = null) throws Error {
+        BufferedFileReader.stream(source.get_path(), dest, false, cancellable);
+    }
+
     private static Bytes read_contents(File file, Cancellable? cancellable) throws Error {
         uint8[] data;
         file.load_contents(cancellable, out data, null);
@@ -945,6 +949,8 @@ private bool finish() {
     json.append_printf("  \"imported_signals\": %s,\n", imported_signals.to_string());
     json.append_printf("  \"ordered_prepare_items\": %d,\n", batch_import.ordered_prepare_count);
     json.append_printf("  \"fatal_errors\": %d,\n", fatal_errors);
+    json.append_printf("  \"large_files_streamed\": %d,\n", AtomicInt.get(ref LibraryImportStages.streamed_files));
+    json.append_printf("  \"large_units_moved\": %d,\n", AtomicInt.get(ref LibraryImportStages.moved_units));
     json.append_printf("  \"peak_rss_mb_before_import\": %.1f,\n", peak_rss_before_kb / 1024.0);
     json.append_printf("  \"progress_bytes\": { \"done\": %s, \"total\": %s },\n",
         batch_import.bench_completed_bytes.to_string(), batch_import.bench_total_bytes.to_string());

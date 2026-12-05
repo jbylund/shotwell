@@ -88,17 +88,24 @@ internal class CameraImportJob : BatchImportJob {
         return load_image(fulldir, filename, cancellable);
     }
     
-    // Downloads folder/filename off the camera into memory. When cancellable is cancelled, gphoto2 aborts the
-    // transfer through the context's cancel func and this throws IOError.CANCELLED.
-    private Bytes load_image(string folder, string filename, Cancellable? cancellable) throws Error {
+    public override void download_to(File dest, Cancellable? cancellable = null) throws Error {
+        with_cancel(cancellable, () => {
+            GPhoto.save_file_to(context, camera, fulldir, filename, GPhoto.CameraFileType.NORMAL, dest);
+        });
+    }
+    
+    private delegate void Transfer() throws Error;
+    
+    // Runs a transfer that gphoto2 aborts, through the context's cancel func, when `cancellable` is cancelled: it
+    // then throws IOError.CANCELLED
+    private void with_cancel(Cancellable? cancellable, Transfer transfer) throws Error {
         if (cancellable != null)
             context.set_cancel_func((ctx) => cancellable.is_cancelled() ? GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK);
         else
             context.set_cancel_func(null);
         
-        Bytes? contents = null;
         try {
-            contents = GPhoto.load_file_into_buffer(context, camera, folder, filename, GPhoto.CameraFileType.NORMAL);
+            transfer();
         } finally {
             // a stale Cancellable must not be referenced by later, unrelated transfers
             context.set_cancel_func(null);
@@ -106,6 +113,15 @@ internal class CameraImportJob : BatchImportJob {
         
         if (cancellable != null && cancellable.is_cancelled())
             throw new IOError.CANCELLED("Camera download cancelled by user");
+    }
+    
+    // Downloads folder/filename off the camera into memory. When cancellable is cancelled, gphoto2 aborts the
+    // transfer through the context's cancel func and this throws IOError.CANCELLED.
+    private Bytes load_image(string folder, string filename, Cancellable? cancellable) throws Error {
+        Bytes? contents = null;
+        with_cancel(cancellable, () => {
+            contents = GPhoto.load_file_into_buffer(context, camera, folder, filename, GPhoto.CameraFileType.NORMAL);
+        });
         if (contents == null)
             throw new GPhotoError.LIBRARY("No contents for %s/%s", folder, filename);
         

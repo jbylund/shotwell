@@ -64,12 +64,68 @@ public class BufferedFileReader {
     }
     
     // Hashes the bytes of facts that were made without hashes (a download's, FileFacts.downloaded()), as read()
-    // hashes a file
-    public static void hash(FileFacts facts, bool with_md5) {
+    // hashes a file: in memory, or in the file it was written to (FileFacts.downloaded_to())
+    public static void hash(FileFacts facts, bool with_md5, Cancellable? cancellable = null) throws Error {
         // the hashes are streamed, so one update over the whole is the same as one for each block
         ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
-        builder.update(facts.contents.get_data(), facts.contents.length);
+        if (facts.contents != null) {
+            builder.update(facts.contents.get_data(), facts.contents.length);
+        } else {
+            string path = facts.copy.get_path();
+            check_unchanged(path, facts.size, BlockReader.read_file(path, (block, length) => {
+                builder.update(block, length);
+            }, cancellable));
+        }
         facts.hashes = builder.get_hashes();
+    }
+    
+    // Reads the file at `path` in blocks, without holding it, hashes each block, and writes it to `dest` (an empty
+    // file that was claimed for it) if there is one. The facts have no contents: their bytes are in `dest`
+    // (FileFacts.copy), or only in the file. Throws as read() throws, and for an error of the write.
+    public static FileFacts stream(string path, File? dest, bool with_md5, Cancellable? cancellable = null)
+        throws Error {
+        Posix.Stat info;
+        if (Posix.stat(path, out info) != 0)
+            throw BlockReader.make_error(path, Posix.errno);
+        if (!Posix.S_ISREG(info.st_mode))
+            throw new IOError.NOT_REGULAR_FILE("%s: not a regular file", path);
+        
+        string? dest_path = (dest != null) ? dest.get_path() : null;
+        int fd = -1;
+        if (dest_path != null && (fd = Posix.open(dest_path, Posix.O_WRONLY | Posix.O_TRUNC | Posix.O_CLOEXEC)) < 0)
+            throw BlockReader.make_error(dest_path, Posix.errno);
+        
+        ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
+        try {
+            int64 read = BlockReader.read_file(path, (block, length) => {
+                builder.update(block, length);
+                if (fd >= 0)
+                    write_all(fd, block, length, dest_path);
+            }, cancellable);
+            check_unchanged(path, (int64) info.st_size, read);
+        } finally {
+            if (fd >= 0)
+                Posix.close(fd);
+        }
+        
+        FileFacts facts = new FileFacts((int64) info.st_size, (int64) info.st_mtime, builder.get_hashes(), null);
+        facts.copy = dest;
+        
+        return facts;
+    }
+    
+    private static void write_all(int fd, uint8[] block, size_t length, string path) throws Error {
+        size_t done = 0;
+        while (done < length) {
+            ssize_t count = Posix.write(fd, (uint8*) block + done, length - done);
+            if (count < 0) {
+                if (Posix.errno == Posix.EINTR)
+                    continue;
+                
+                throw BlockReader.make_error(path, Posix.errno);
+            }
+            done += count;
+        }
     }
     
     // Throws FileReadError.CHANGED if the file is not `size` bytes long, as it was when it was looked at before it was

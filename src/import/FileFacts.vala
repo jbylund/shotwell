@@ -15,6 +15,11 @@
 // The reader makes the facts of a file that is there. A download's are made by the prepare function of its item,
 // which has its bytes, and are hashed by the reader: until then `hashes` is null, and nothing reads them.
 //
+// A file above the size the pipeline holds in memory is streamed (docs/import-pipeline-design.md, P1): its bytes are
+// in `copy`, the file they were written to in the library, or only in the file itself if it is not copied, and
+// `contents` is null until the analysis maps the file. The names claimed for its unit, and the record they are in,
+// go with the first member's facts until the write takes them; release() deletes them if it does not.
+//
 // The path and the place of the file in the order of the import are the item's (ImportItem), which holds the facts.
 public class FileFacts {
     public int64 size;
@@ -24,8 +29,11 @@ public class FileFacts {
     // the whole file; null once released
     public Bytes? contents;
     public BudgetHold? hold;
+    public File? copy = null;
+    private File[]? claimed = null;
+    private ImportMadeFiles? claim = null;
     
-    public FileFacts(int64 size, int64 mtime, ContentHashes? hashes, Bytes contents, BudgetHold? hold = null) {
+    public FileFacts(int64 size, int64 mtime, ContentHashes? hashes, Bytes? contents, BudgetHold? hold = null) {
         this.size = size;
         this.mtime = mtime;
         this.hashes = hashes;
@@ -38,10 +46,39 @@ public class FileFacts {
         this(contents.length, 0, null, contents, hold);
     }
     
-    // Lets go of the bytes and gives back what they hold in the budget. Safe to call more than once.
+    // A download that was written straight to `copy`, before the reader hashes it
+    public FileFacts.downloaded_to(File copy, BudgetHold? hold) throws Error {
+        this(copy.query_info(FileAttribute.STANDARD_SIZE, FileQueryInfoFlags.NONE).get_size(), 0, null, null, hold);
+        this.copy = copy;
+    }
+    
+    public void set_claim(File[] claimed, ImportMadeFiles claim) {
+        this.claimed = claimed;
+        this.claim = claim;
+    }
+    
+    public File[]? get_claimed() {
+        return claimed;
+    }
+    
+    // The record of the claimed names, for the write, which then owns it; null if none
+    public ImportMadeFiles? take_claim(out File[]? names) {
+        names = (owned) claimed;
+        ImportMadeFiles? taken = (owned) claim;
+        claimed = null;
+        
+        return taken;
+    }
+    
+    // Lets go of the bytes, gives back what they hold in the budget, and deletes the names claimed for the unit if
+    // the write did not take them. Safe to call more than once.
     public void release() {
         contents = null;
         if (hold != null)
             hold.release();
+        File[]? names;
+        ImportMadeFiles? unclaimed = take_claim(out names);
+        if (unclaimed != null)
+            unclaimed.undo();
     }
 }

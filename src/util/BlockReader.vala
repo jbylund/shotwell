@@ -94,7 +94,8 @@ public class BlockReader {
         return total;
     }
 
-    private static Error make_error(string path, int errno_value) {
+    // The error of `errno_value` (an IOError), with the path in its message
+    public static Error make_error(string path, int errno_value) {
         Error error = IOError.from_errno(errno_value);
 
         return new Error.literal(error.domain, error.code, "%s: %s".printf(path, error.message));

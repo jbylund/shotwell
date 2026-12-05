@@ -134,12 +134,13 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
 // One file of a unit that the import writes into the library (write_unit()): its bytes, the name it has outside
 // the library, and the file whose attributes it is given (as File.copy() with ALL_METADATA gives them), or null: a
 // camera's file has none of its own.
+// `contents` is null for a file that was streamed into its claimed name (write_claimed()).
 public class UnitFile {
     public string basename;
-    public Bytes contents;
+    public Bytes? contents;
     public File? attributes_of;
     
-    public UnitFile(string basename, Bytes contents, File? attributes_of) {
+    public UnitFile(string basename, Bytes? contents, File? attributes_of) {
         this.basename = basename;
         this.contents = contents;
         this.attributes_of = attributes_of;
@@ -164,26 +165,51 @@ public class UnitFile {
 // This function is thread-safe.
 public File[] write_unit(UnitFile[] files, MediaMetadata? metadata, DateTime? time, ClaimFunc? named = null)
     throws Error {
+    string[] basenames = {};
+    foreach (UnitFile file in files)
+        basenames += file.basename;
+    File[] dests = claim_unit(basenames, metadata, time, named);
+    write_claimed(dests, files);
+    
+    return dests;
+}
+
+// write_unit() up to the write: the names of the unit, claimed and blacklisted, in the order of `basenames`
+public File[] claim_unit(string[] basenames, MediaMetadata? metadata, DateTime? time, ClaimFunc? named = null)
+    throws Error {
     File dir = make_folder_for(metadata, time);
     string stem, master_ext;
-    disassemble_filename(convert_basename(files[0].basename), out stem, out master_ext);
+    disassemble_filename(convert_basename(basenames[0]), out stem, out master_ext);
     string?[] extensions = { master_ext };
-    for (int i = 1; i < files.length; i++) {
+    for (int i = 1; i < basenames.length; i++) {
         string name, ext;
-        disassemble_filename(convert_basename(files[i].basename), out name, out ext);
+        disassemble_filename(convert_basename(basenames[i]), out name, out ext);
         extensions += ext;
     }
     
     File[]? dests = global::generate_unique_unit(dir, stem, extensions, named);
     if (dests == null)
-        throw new FileError.FAILED("Unable to generate a unique name for %s".printf(files[0].basename));
+        throw new FileError.FAILED("Unable to generate a unique name for %s".printf(basenames[0]));
     
     foreach (File dest in dests)
         LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_unit");
     
+    return dests;
+}
+
+// The date folder that write_unit() puts a unit in, made if it is not there
+public File folder_for(MediaMetadata? metadata, DateTime? time) throws Error {
+    return make_folder_for(metadata, time);
+}
+
+// The rest of write_unit(): writes the files that have contents into their claimed names. If one cannot be written,
+// the files of the unit are deleted and taken off the blacklist, and the error is thrown.
+public void write_claimed(File[] dests, UnitFile[] files) throws Error {
     try {
-        for (int i = 0; i < files.length; i++)
-            write_file(dests[i], files[i]);
+        for (int i = 0; i < files.length; i++) {
+            if (files[i].contents != null)
+                write_file(dests[i], files[i]);
+        }
     } catch (Error err) {
         message("There was a problem writing %s: %s", dests[0].get_path(), err.message);
         foreach (File dest in dests) {
@@ -197,8 +223,6 @@ public File[] write_unit(UnitFile[] files, MediaMetadata? metadata, DateTime? ti
         
         throw err;
     }
-    
-    return dests;
 }
 
 private void write_file(File dest, UnitFile file) throws Error {
@@ -206,17 +230,22 @@ private void write_file(File dest, UnitFile file) throws Error {
     var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
 #endif
     FileUtils.set_data(dest.get_path(), file.contents.get_data());
-    
-    if (file.attributes_of != null) {
+    finish_file(dest, file.attributes_of);
+}
+
+// Gives a file that was written into the library the attributes of `attributes_of` (as File.copy() with
+// ALL_METADATA gives them) if there is one, and adds 0600 to its mode
+public void finish_file(File dest, File? attributes_of) {
+    if (attributes_of != null) {
         try {
-            FileInfo info = file.attributes_of.query_info(dest.build_attribute_list_for_copy(
+            FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
                 FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
             dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
         } catch (Error err) {
             // File.copy() does not fail for the attributes either. An attribute that the file system cannot
             // set (the list has a few like that) is reported after all the others have been set.
             if (!(err is IOError.NOT_SUPPORTED))
-                warning("Could not give the attributes of %s to %s: %s", file.attributes_of.get_path(),
+                warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
                     dest.get_path(), err.message);
         }
     }

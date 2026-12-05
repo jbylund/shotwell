@@ -98,8 +98,9 @@ Gee.ArrayList<ImportItem<TestUnit, string, Object?>> copies(Gee.ArrayList<Import
 
 // every outcome, in the order of the files
 Gee.ArrayList<ImportItem<TestUnit, string, Object?>> run(Gee.ArrayList<ImportItem<TestUnit, string, Object?>> items, FakeStages stages, int readers,
-    int workers, int64 budget, Cancellable? cancellable = null, int cancel_after = -1) throws Error {
-    ImportPipeline<TestUnit, string, Object?> pipeline = new ImportPipeline<TestUnit, string, Object?>(stages, readers, workers, budget);
+    int workers, int64 budget, Cancellable? cancellable = null, int cancel_after = -1, int64 large = 0) throws Error {
+    ImportPipeline<TestUnit, string, Object?> pipeline = new ImportPipeline<TestUnit, string, Object?>(stages, readers, workers, budget,
+        false, large);
     pipeline.start(items, cancellable);
 
     var outcomes = new Gee.ArrayList<ImportItem<TestUnit, string, Object?>>();
@@ -464,6 +465,46 @@ void a_slow_main_context_holds_at_most_the_window() throws Error {
             window.to_string(), workers);
 }
 
+
+// a file above the large size is given to stream_member(), not held: no contents, and nothing in the budget
+class StreamStages : FakeStages {
+    public int streamed = 0;
+    
+    public override FileFacts stream_member(ImportItem<TestUnit, string, Object?> item, int member, string path,
+        bool with_md5, Cancellable cancellable) throws Error {
+        AtomicInt.inc(ref streamed);
+        return base.stream_member(item, member, path, with_md5, cancellable);
+    }
+    
+    public override string analyze(ImportItem<TestUnit, string, Object?> item) throws Error {
+        FileFacts facts = item.facts_of(0);
+        assert((facts.contents == null) == (facts.size > 2500));
+        
+        return "%s:%s".printf(facts.size.to_string(), facts.hashes.xxh3);
+    }
+    
+    public override Object? write(ImportItem<TestUnit, string, Object?> item, string analysis) throws Error {
+        return null;
+    }
+}
+
+void a_large_file_is_streamed_with_the_same_analysis() throws Error {
+    var items = make_files(200, 0, 0);
+    int large = 0;
+    foreach (var item in items) {
+        if (BufferedFileReader.size_of(item.source.path) > 2500)
+            large++;
+    }
+    assert(large > 0 && large < 200);
+    
+    var held = run(copies(items), new FakeStages(), 2, 3, 1 << 20);
+    StreamStages stages = new StreamStages();
+    var streamed = run(copies(items), stages, 2, 3, 1 << 20, null, -1, 2500);
+    assert(stages.streamed == large);
+    for (int i = 0; i < 200; i++)
+        assert(streamed[i].is_success() && streamed[i].analysis == held[i].analysis);
+}
+
 void main(string[] args) {
     Test.init(ref args);
     try {
@@ -472,6 +513,7 @@ void main(string[] args) {
         error("%s", err.message);
     }
 
+    Test.add_func("/import-pipeline/large", () => { try { a_large_file_is_streamed_with_the_same_analysis(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/lazy", () => { try { lazy_files_are_made_in_order_one_at_a_time(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/in-order", () => { try { gives_every_file_an_outcome_in_order(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/threads", () => { try { does_not_depend_on_the_number_of_threads(); } catch (Error err) { error("%s", err.message); } });
