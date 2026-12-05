@@ -17,7 +17,7 @@ The goal is `import-v2-one-way-goal.md`. The branch is `joe/import-v2-one-way`, 
   - The camera check (0 differences) and the hide check (SAME on 3 cards) did not change.
 - Product code: +239 −295 lines, net −56 (measured).
 - Not slower (measured): P8 1768.5 against 1774 files/s (p 0.82), main thread 0.483 against 0.494 ms a file (p 0.15); the other cases are level in files/s, `raw600` and `real3k` in 8 runs (p 0.80 each). `raw600`'s main thread is 9% higher in 8 runs at p 0.06, the other way round in 3: not significant, noted to watch.
-- For the owner: whether a later copy of a file that failed should give that file's reason ("Unable to decode file") in place of "File error". See "Not done".
+- Decided after the round (the owner, 2026-12-05): a later copy of a file that failed stays a "File error"; it does not take the failed file's reason.
 
 ## Where it started
 
@@ -85,7 +85,7 @@ The reader throws `FileReadError.CHANGED` when the bytes read are not the size t
 
 On `oneway-c1` (measured): `s1-n99-pairs` ends at 2,828,275,945 of 2,828,275,945, `s1-n99` at 2,424,981,762 of 2,424,981,762; `dupes` with every write failing has 3 write failures and 2 `FILE_ERROR`, and 0 "already imported"; `dupes` alone is as before (2 duplicates of the imported files). The unit tests pass.
 
-E is in the bench's `formats-bad` too (measured, found after the steps, in the runs of step 5): its empty and text-only files have the same contents in each format, and the first of each (`webp_empty.webp`, `webp_text.webp`) fails to decode. On `oneway-base` and `oneway-c0` 19 of the later ones are "already in the database" as duplicates of those two, which are not in the library; on `oneway-c1` to `oneway-c5` they are "File error" (the other 3 duplicates, of a photo that is imported, stay). The matrix did not show it: `formats-bad` is an invariant case, which is not compared with the base. A later copy of a file that failed now says "File error", not the earlier file's reason ("Unable to decode file"), because it was not analyzed: whether it should give the earlier file's result is the owner's (see "Not done").
+E is in the bench's `formats-bad` too (measured, found after the steps, in the runs of step 5): its empty and text-only files have the same contents in each format, and the first of each (`webp_empty.webp`, `webp_text.webp`) fails to decode. On `oneway-base` and `oneway-c0` 19 of the later ones are "already in the database" as duplicates of those two, which are not in the library; on `oneway-c1` to `oneway-c5` they are "File error" (the other 3 duplicates, of a photo that is imported, stay). The matrix did not show it: `formats-bad` is an invariant case, which is not compared with the base. A later copy of a file that failed now says "File error", not the earlier file's reason ("Unable to decode file"), because it was not analyzed: the owner decided after the round to keep it so.
 
 ## Step 2: one rule for a duplicate (`f64bfbf0`)
 
@@ -181,7 +181,7 @@ Read from the code, `c885e3d7` against the head of the round (`1744a3e9`):
 ## Not done, or not checked
 
 - **A file rewritten with the same size while it is read** is not seen: the check is on the size, as decided (read from the code). Seeing it would take a time or a hash of the file again.
-- **A later copy of a file that failed** says "File error" (E's fix), not the failed file's own reason: in `formats-bad`, 19 empty and text files that are copies of a file that could not be decoded (step 1, measured). Giving the later file the earlier one's result would be a change to what the import gives: the owner's.
+- **A later copy of a file that failed** says "File error" (E's fix), not the failed file's own reason: in `formats-bad`, 19 empty and text files that are copies of a file that could not be decoded (step 1, measured). The owner decided after the round to keep it so (2026-12-05).
 - **The `UNSUPPORTED_FORMAT` refusal in the listing** is read from the code; the run of step 5 has only `NOT_AN_IMAGE` names. **An unreadable non-image given by itself** was not tried (the runs are as root).
 - **A camera file whose bytes have another date than gphoto's preview** goes into another folder from step 4 (read from the code); the camera check has none, and no real camera was tried.
 - **The hide and camera checks' base builds** are the last round's (`camh-simple-c7`, `cam-simple-c7`), from the same product code; they were not built again from `c885e3d7`.
