@@ -28,8 +28,8 @@ public class EncodedThumbnail {
 // everything that makes thumbnails.
 //
 // What the thumbnails look like is what docs/jpeg-thumbnail-findings.md measured: the encode is
-// quality 90 with every colour component at full resolution, as the thumbnails of the application always
-// were.
+// quality 90 with every colour component at full resolution, as the thumbnail cache encodes
+// (ThumbnailCache.DEFAULT_QUALITY).
 public class ThumbnailMaker {
     public const int QUALITY = 90;
     

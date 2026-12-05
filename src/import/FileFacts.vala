@@ -3,9 +3,8 @@
  */
 
 // What the import knows about one file, read once and read by every stage after it
-// (docs/import-pipeline-design.md, P3). It replaces the objects that carried the same facts from one
-// stage to the next, each with a different subset: the work of the feeder, the prepared file, the
-// parameters of the import, the sniffer's detected information.
+// (docs/import-pipeline-design.md, P3): the one object that carries the facts of a file from one stage
+// to the next.
 //
 // The bytes of the file stay in `contents` until the file is imported or dropped, so that the hash, the
 // metadata, the decode and the copy into the library are all made from the one read of the file. They

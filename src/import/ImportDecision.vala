@@ -10,7 +10,7 @@
 // What the workers of an import found a file to be
 public enum ImportAnalysisKind {
     // not imported for a reason found before the file was looked into (what it is called, the test variables):
-    // the report names the job, as it always did
+    // the report names the job
     REFUSED_BY_NAME,
     // not imported for a reason found in the file, or because a video that was written could not be made
     // ready: the report names the refused file
@@ -169,7 +169,7 @@ public class ImportDecision {
         return decision;
     }
 
-    // What the library decides about a file, in the order it has always decided:
+    // What the library decides about a file, in this order:
     //   1. the import was stopped by a failure: every file left that has no error is a failure of it
     //   2. a file that could not be read (or made), and a file refused by its name, is a failure
     //   3. what the library has to say about the contents: a duplicate is reported as one, whatever else is

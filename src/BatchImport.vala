@@ -520,8 +520,7 @@ public class BatchImport : Object {
             
             // The import worker made the thumbnails of a RAW+JPEG pair from the image it
             // expected the photo to show. If the photo shows anything else, they are
-            // regenerated from what it shows once they have been written, as attaching the
-            // camera JPEG with a notification did before
+            // regenerated from what it shows once they have been written
             if (written.camera_jpeg != null) {
                 BackingPhotoRow? thumbnails_backing = written.thumbnails.backing;
                 regenerate_thumbnails = thumbnails_backing == null || !photo.is_untransformed_development(

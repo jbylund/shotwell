@@ -6,7 +6,7 @@
 // P4): the row of the library, the keywords the photo is imported with, and its thumbnails. It is made from
 // the bytes of the file by PhotoAnalyzer, and is what the commit stage turns into a LibraryPhoto.
 public class PhotoAnalysis {
-    // SUCCESS unless the file is not a photo that can be imported (what the old import reported for it)
+    // SUCCESS unless the file is not a photo that can be imported (then the result that the report gives it)
     public ImportResult result = ImportResult.SUCCESS;
     // The row as far as the bytes tell: everything but the path of the file in the library, the import and the
     // event, which the writer and the committer know
@@ -27,7 +27,7 @@ public class PhotoThumbnails {
     // LARGE then BIG then MEDIUM (ThumbnailCache.Size), as JPEG files
     public EncodedThumbnail[]? encoded = null;
     // or, for a photo whose thumbnails are kept in its own format (PNG, TIFF, BMP: formats that can be written),
-    // the pixbufs, which the thumbnail writer writes in that format as it always did
+    // the pixbufs, which the thumbnail writer writes in that format
     public Thumbnails? pixbufs = null;
     // the image the thumbnails were made from, and its developer, for a RAW+JPEG pair (see
     // ThumbnailCache.generate_for_untransformed_photo()): null if they are made from the RAW file
@@ -48,7 +48,7 @@ public class PhotoThumbnails {
 }
 
 // A picture that is already decoded, as the reader of the photo for ThumbnailCache.generate_for_photo(), so that the
-// thumbnails of a photo of any format are made by the code that always made them, from one decode.
+// thumbnails of a photo of any format are made by the thumbnail cache's code, from one decode.
 public class DecodedPictureReader : PhotoFileReader {
     private Gdk.Pixbuf pixbuf;
     
@@ -71,11 +71,10 @@ public class DecodedPictureReader : PhotoFileReader {
 }
 
 // The analysis of a photo of any format from its bytes: the format and the size by the sniffers (which work on the
-// bytes the reader has, and say what is wrong with a file that is not a photo, as they always did), the row from the
+// bytes the reader has, and say what is wrong with a file that is not a photo), the row from the
 // metadata (describe()), and the thumbnails by the way that suits the format: a JPEG and the JPEG that a RAW file
 // embeds are decoded at the DCT scale of the first thumbnail and scaled by ThumbnailMaker; every other picture is
-// decoded once, by the sniffer, and its thumbnails are made by ThumbnailCache.generate_for_photo(), the code that
-// always made them, and encoded here.
+// decoded once, by the sniffer, and its thumbnails are made by ThumbnailCache.generate_for_photo() and encoded here.
 public class PhotoAnalyzer {
     // The sizes of the thumbnails of a picture of these dimensions (as it is shown, that is turned by its
     // orientation), LARGE, BIG and MEDIUM. They are the sizes of the thumbnails that were scaled from an image
@@ -201,7 +200,7 @@ public class PhotoAnalyzer {
         analysis.thumbnails.developer = RawDeveloper.CAMERA;
     }
     
-    // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the import always gave for it.
+    // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the report gives for it.
     // `path` is the file's, for the messages and the readers that need one. `camera_jpeg` is the JPEG that the
     // camera made with a RAW file (a RAW+JPEG pair), read by the caller; `shows_camera_jpeg` is whether the photo
     // shows it (the developer is not Shotwell's).
@@ -315,7 +314,7 @@ public class PhotoAnalyzer {
     }
     
     // The thumbnails of a RAW file: from the JPEG that the camera embeds, as a JPEG's are; any other preview, or none,
-    // by the RAW reader as it always did.
+    // by the RAW reader.
     private static void make_raw_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
             GRaw.Processor processor = new GRaw.Processor();
@@ -350,7 +349,7 @@ public class PhotoAnalyzer {
     
     // The thumbnails of a picture that a reader gives, by the code that makes them from a file, and encoded. A photo
     // that can be written in its own format (a PNG, a TIFF, a BMP) keeps its thumbnails in it, as pixbufs for the
-    // thumbnail writer; the others are JPEG files, with any alpha laid over white as the encoder always did.
+    // thumbnail writer; the others are JPEG files, with any alpha laid over white.
     private static void make_thumbnails(PhotoAnalysis analysis, PhotoFileReader reader, PhotoFileFormat format) {
         Thumbnails thumbnails = new Thumbnails();
         try {
