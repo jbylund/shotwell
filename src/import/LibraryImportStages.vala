@@ -418,9 +418,12 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         }
         
         DateTime? time = downloads ? request.job.get_download_time() : new DateTime.from_unix_utc(facts.mtime);
-        written.files = LibraryFiles.write_unit(unit, metadata, time, written.made.add);
-        foreach (File file in written.files)
+        // the journal is told of each name before it is claimed; the record has only the names that were claimed
+        written.files = LibraryFiles.write_unit(unit, metadata, time, written.made.tell);
+        foreach (File file in written.files) {
+            written.made.record(file);
             written.made.hold(file);
+        }
         
         // the reports name a download by its copy (BatchImport.reported_file())
         if (downloads)

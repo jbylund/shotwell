@@ -71,6 +71,8 @@ public class BatchImport : Object {
     private ImportJournal? journal = null;
     private Cancellable pipeline_cancellable = new Cancellable();
     private ImportResult abort_result = ImportResult.SUCCESS;
+    // the first failure that stops the import has been signalled (fatal_error)
+    private bool fatal_signalled = false;
 #if BENCHMARK
     // the files of the import that its jobs made when their turn came
     public int ordered_prepare_count = 0;
@@ -148,8 +150,8 @@ public class BatchImport : Object {
         this.mark_duplicates_online = mark_duplicates_online;
     }
     
-    // False for a failure that stops the import (one that is not the user's), which is signalled as fatal_error
-    // each time it is reported
+    // False for a failure that stops the import (one that is not the user's). The first is signalled as
+    // fatal_error; the files the stop leaves are reported with its result, and not signalled again
     private bool report_failure(BatchImportResult import_result) {
         manifest.add_result(import_result);
         
@@ -159,7 +161,10 @@ public class BatchImport : Object {
         if (!import_result.result.is_nonuser_abort())
             return true;
 
-        fatal_error(import_result.result, import_result.errmsg);
+        if (!fatal_signalled) {
+            fatal_signalled = true;
+            fatal_error(import_result.result, import_result.errmsg);
+        }
 
         return false;
     }

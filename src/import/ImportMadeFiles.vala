@@ -29,9 +29,19 @@ public class ImportMadeFiles {
 
     // A file that the import writes, before it is written
     public void add(File file) {
-        files.add(file);
+        record(file);
+        tell(file);
+    }
+
+    // Into the journal only: a name about to be claimed, which may be given back
+    public void tell(File file) {
         if (journal != null)
             journal(file);
+    }
+
+    // Into the record only: a name that was claimed, and was told before
+    public void record(File file) {
+        files.add(file);
     }
 
     // A file that was written and that its writer left blacklisted

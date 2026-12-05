@@ -163,16 +163,26 @@ public class ImportDecision {
         return decision;
     }
 
+    private static ImportDecision failed_for_error(ImportCase file) {
+        ImportDecision error = failed(ImportResult.convert_error(file.error, ImportResult.FILE_ERROR),
+            ImportReportNaming.FROM_ERROR);
+        error.warning = "Import error %s: %s".printf(file.path, file.error.message);
+
+        return error;
+    }
+
     // What the library decides about a file, in this order:
     //   1. the import was stopped by a failure: every file left that has no error, or that the stop cancelled, is
     //      a failure of it
     //   2. a file that could not be read (or made) is a failure
-    //   3. what the library has to say about the contents: a duplicate is reported as one, whatever else is
+    //   3. a file whose copy failed, or whose error stops the import (a full disk), is a failure: a failed copy
+    //      brings nothing back and is no duplicate
+    //   4. what the library has to say about the contents: a duplicate is reported as one, whatever else is
     //      wrong with it, and a photo or a video in the trash or offline is brought back
-    //   4. the analysis or the write failed
-    //   5. a file refused for what is in it (or a video that could not be made ready), or one that the workers
+    //   5. the analysis failed
+    //   6. a file refused for what is in it (or a video that could not be made ready), or one that the workers
     //      took for a duplicate that the library no longer has
-    //   6. the file is imported
+    //   7. the file is imported
     public static ImportDecision decide(ImportCase file, ImportLibraryView library, ImportResult abort_result,
         bool untrash_duplicates, bool mark_duplicates_online) {
         if (abort_result != ImportResult.SUCCESS && (file.error == null || file.error is IOError.CANCELLED))
@@ -187,17 +197,18 @@ public class ImportDecision {
             return unread;
         }
 
+        if (file.error != null && !(file.error is IOError.CANCELLED)) {
+            ImportResult result = ImportResult.convert_error(file.error, ImportResult.FILE_ERROR);
+            if ((file.copied && file.copy == null) || result.is_nonuser_abort())
+                return failed_for_error(file);
+        }
+
         ImportDecision? known = ask_library(file, library, untrash_duplicates, mark_duplicates_online);
         if (known != null)
             return known;
 
-        if (file.error != null) {
-            ImportDecision error = failed(ImportResult.convert_error(file.error, ImportResult.FILE_ERROR),
-                ImportReportNaming.FROM_ERROR);
-            error.warning = "Import error %s: %s".printf(file.path, file.error.message);
-
-            return error;
-        }
+        if (file.error != null)
+            return failed_for_error(file);
 
         switch (file.kind) {
             case ImportAnalysisKind.REFUSED:

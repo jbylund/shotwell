@@ -188,7 +188,7 @@ void the_library_decides_in_its_order() {
     Source t = new Source("t");
     Source off = new Source("o");
 
-    // 6. imported
+    // 7. imported
     row("a photo", "IMPORT +noted", (f, l, o) => {});
     row("a video", "IMPORT +noted", (f, l, o) => { f.is_video = true; f.kind = ImportAnalysisKind.VIDEO; });
 
@@ -239,15 +239,37 @@ void the_library_decides_in_its_order() {
         f.analyzed = false;
     });
 
-    // 3. what the library has: a file it has registered
+    // 3. a failed copy, or an error that stops the import, is a failure before the library is asked
+    row("a copied file whose copy failed, of a photo in the trash whose master is gone: a failure",
+        "FAILED FILE_WRITE_ERROR FROM_ERROR warning", (f, l, o) => {
+        f.copied = true;
+        f.error = new FileError.ACCES("denied");
+        f.analyzed = false;
+        l.master_there = false;
+        l.duplicate_photo = true;
+        l.trashed_photo_by_hashes = t;
+    });
+    row("a file whose write found the disk full, of a duplicate: the stop", "FAILED DISK_FULL FROM_ERROR warning",
+        (f, l, o) => {
+        f.error = new IOError.NO_SPACE("full");
+        f.analyzed = false;
+        l.duplicate_photo = true;
+    });
+
+    row("a file whose write found the disk broken: the stop", "FAILED DISK_FAILURE FROM_ERROR warning", (f, l, o) => {
+        f.error = new IOError.FAILED("broken");
+        f.analyzed = false;
+    });
+
+    // 4. what the library has: a file it has registered
     row("registered", "EXISTS source=p", (f, l, o) => { l.photo = p; });
     row("registered and offline: marked online", "EXISTS source=p mark-online=p", (f, l, o) => {
         l.photo = p;
         l.photo_state = ImportLibraryState.OFFLINE;
     });
-    row("registered, whatever went wrong with the write", "EXISTS source=p", (f, l, o) => {
+    row("registered, whatever went wrong with the write (short of a stop)", "EXISTS source=p", (f, l, o) => {
         l.photo = p;
-        f.error = new IOError.FAILED("broken");
+        f.error = new IOError.PERMISSION_DENIED("denied");
         f.analyzed = false;
     });
     row("registered, whatever is wrong in the file", "EXISTS source=p", (f, l, o) => {
@@ -262,7 +284,7 @@ void the_library_decides_in_its_order() {
         l.video_state = ImportLibraryState.OFFLINE;
     });
 
-    // 3. a video with the same contents
+    // 4. a video with the same contents
     row("a duplicate video offline by its file", "REVIVED v video MARK_ONLINE", (f, l, o) => {
         f.is_video = true;
         l.duplicate_video = true;
@@ -287,13 +309,13 @@ void the_library_decides_in_its_order() {
         l.duplicate_video = true;
     });
 
-    // 3. an earlier file of this import
+    // 4. an earlier file of this import
     row("an earlier file of the import", "EXISTS file=/src/b.jpg", (f, l, o) => {
         l.earlier = File.new_for_path("/src/b.jpg");
         l.duplicate_photo = true;
     });
 
-    // 3. a photo with the same contents
+    // 4. a photo with the same contents
     row("a duplicate photo in the trash by its file", "REVIVED t photo UNTRASH +noted", (f, l, o) => {
         l.duplicate_photo = true;
         l.trashed_photo_by_file = t;
@@ -386,30 +408,13 @@ void the_library_decides_in_its_order() {
         l.offline_photo_by_file = off;
     });
 
-    // a failed copy is a failure before the library is asked: it brings back nothing, and is no duplicate
-    row("a copied file whose copy failed, of a photo in the trash whose master is gone: a failure",
-        "FAILED FILE_WRITE_ERROR FROM_ERROR warning", (f, l, o) => {
-        f.copied = true;
-        f.error = new FileError.ACCES("denied");
-        f.analyzed = false;
-        l.master_there = false;
-        l.duplicate_photo = true;
-        l.trashed_photo_by_hashes = t;
-    });
-    row("a file whose write found the disk full, of a duplicate: the stop", "FAILED DISK_FULL FROM_ERROR warning",
-        (f, l, o) => {
-        f.error = new IOError.NO_SPACE("full");
-        f.analyzed = false;
-        l.duplicate_photo = true;
-    });
-
-    // 4. the analysis or the write failed
-    row("the analysis or the write failed", "FAILED DISK_FAILURE FROM_ERROR warning +noted", (f, l, o) => {
-        f.error = new IOError.FAILED("broken");
+    // 5. the analysis failed
+    row("the analysis failed", "FAILED FILE_ERROR FROM_ERROR warning +noted", (f, l, o) => {
+        f.error = new FileError.FAILED("unreadable");
         f.analyzed = false;
     });
 
-    // 5. refused for what is in it, or a duplicate that is gone
+    // 6. refused for what is in it, or a duplicate that is gone
     row("refused for what is in it", "FAILED UNSUPPORTED_FORMAT BY_REFUSED_FILE +noted", (f, l, o) => {
         f.kind = ImportAnalysisKind.REFUSED;
         f.analysis_result = ImportResult.UNSUPPORTED_FORMAT;
