@@ -53,11 +53,14 @@ public class ImportRequest : Object {
     public ImportFileKind kind { get; private set; }
     public PhotoFileFormat format { get; private set; }
     public bool is_video { get { return kind == ImportFileKind.VIDEO; } }
+    // the bytes of its members, as the listing counted them in the total of the import's progress
+    public uint64 listed_size { get; private set; }
     
-    public ImportRequest(BatchImportJob job, File file, bool copy_to_library) {
+    public ImportRequest(BatchImportJob job, File file, bool copy_to_library, uint64 listed_size) {
         member_files = { file };
         member_jobs = { job };
         this.copy_to_library = copy_to_library;
+        this.listed_size = listed_size;
         PhotoFileFormat format;
         kind = ImportFileKind.of(file, out format);
         this.format = format;
@@ -70,6 +73,7 @@ public class ImportRequest : Object {
         copy_to_library = raw.copy_to_library;
         kind = raw.kind;
         format = raw.format;
+        listed_size = raw.listed_size + jpeg.listed_size;
     }
     
     public File file_of(int member) {

@@ -95,7 +95,7 @@ public class ImportList {
                 FolderWalk.walk(dir, job.recurse(),
                     (file) => { return true; },
                     (file, file_size) => {
-                        ImportRequest request = new ImportRequest(job, file, copy_to_library);
+                        ImportRequest request = new ImportRequest(job, file, copy_to_library, file_size);
                         if (!request.kind.is_imported())
                             return;
                         
@@ -111,8 +111,10 @@ public class ImportList {
             }
         } else {
             // if did not get the file size, do so now
-            if (!determined_size)
-                total_bytes += query_total_file_size(file_or_dir, cancellable);
+            if (!determined_size) {
+                size = query_total_file_size(file_or_dir, cancellable);
+                total_bytes += size;
+            }
             
             // a file that is there is given as it is; a download, under the path the job has it under
             File? file = null;
@@ -124,7 +126,7 @@ public class ImportList {
                 
                 return;
             }
-            requests.add(new ImportRequest(job, file, copy_to_library));
+            requests.add(new ImportRequest(job, file, copy_to_library, size));
         }
     }
     

@@ -184,12 +184,10 @@ public class BatchImport : Object {
         }
     }
     
-    // The part of the progress of a file of the pipeline: its size as it was read (of its first file, for a
-    // RAW+JPEG pair), or 0 if it was not read
+    // The part of the progress of a unit of the pipeline: the bytes of its members, as the listing counted them in
+    // the total
     private static uint64 progress_size(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        FileFacts? read = outcome.facts_of(0);
-        
-        return (read != null && read.size > 0) ? (uint64) read.size : 0;
+        return outcome.source.listed_size;
     }
     
     // the failures of the listing, which read no file
