@@ -795,6 +795,16 @@ public class ImportPage : CheckerboardPage {
         });
     }
     
+    // The refresh that on_media_added_removed() put off, if there is one
+    private void refresh_for_library_now() {
+        if (library_refresh_id == 0)
+            return;
+        
+        Source.remove(library_refresh_id);
+        library_refresh_id = 0;
+        refresh_for_library();
+    }
+    
     private void refresh_for_library() {
         library_refreshed_us = get_monotonic_time();
         with_thumbnail_answers(is_hiding_imported(), () => search_filter.refresh());
@@ -1489,8 +1499,11 @@ public class ImportPage : CheckerboardPage {
             assert(local_ref == null);
             local_ref = this;
             
-            BatchImport batch_import = new BatchImport(jobs, dcamera.display_name, import_reporter,
-                already_imported);
+            BatchImport batch_import = new BatchImport(jobs, dcamera.display_name, (manifest) => {
+                // the view hides what the import brought in before the report is shown
+                refresh_for_library_now();
+                import_reporter(manifest);
+            }, already_imported);
             
             batch_import.import_complete.connect(on_import_complete);
             
