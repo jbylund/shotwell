@@ -36,6 +36,9 @@ public class LibraryContents : Object {
     }
 
     private LibraryContents() {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_LIBRARY_CONTENTS); bench_scope.start();
+#endif
         MediaSourceHoldingTank photo_trash = LibraryPhoto.global.get_trashcan();
         MediaSourceHoldingTank photo_offline = LibraryPhoto.global.get_offline_bin();
         MediaSourceHoldingTank video_trash = Video.global.get_trashcan();
@@ -123,6 +126,9 @@ public class LibraryContents : Object {
     }
 
     private void on_photos_altered(Gee.Iterable<DataObject>? added, Gee.Iterable<DataObject>? removed) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_LIBRARY_CONTENTS); bench_scope.start();
+#endif
         Change change = new Change();
         if (added != null) {
             foreach (DataObject object in added)
@@ -136,6 +142,9 @@ public class LibraryContents : Object {
     }
 
     private void on_photos_held(Gee.Collection<DataSource>? added, Gee.Collection<DataSource>? removed) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_LIBRARY_CONTENTS); bench_scope.start();
+#endif
         if (added != null) {
             foreach (DataSource source in added)
                 add_photo((LibraryPhoto) source, false, null);
@@ -147,6 +156,9 @@ public class LibraryContents : Object {
     }
 
     private void on_videos_altered(Gee.Iterable<DataObject>? added, Gee.Iterable<DataObject>? removed) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_LIBRARY_CONTENTS); bench_scope.start();
+#endif
         Change change = new Change();
         if (added != null) {
             foreach (DataObject object in added)
@@ -160,6 +172,9 @@ public class LibraryContents : Object {
     }
 
     private void on_videos_held(Gee.Collection<DataSource>? added, Gee.Collection<DataSource>? removed) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_LIBRARY_CONTENTS); bench_scope.start();
+#endif
         if (added != null) {
             foreach (DataSource source in added)
                 add_video((Video) source, false, null);

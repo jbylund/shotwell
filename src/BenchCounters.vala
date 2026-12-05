@@ -56,6 +56,7 @@ public enum Probe {
     MAIN_FLUSH_COMMIT,          // in a flush: the thaw and the commit of the transaction, with the notifications
     MAIN_GTK_FRAME,             // one frame of the library window: its update, layout and paint (BenchmarkImport)
     MAIN_MONITOR_FILE_EVENT,    // DirectoryMonitor: a file monitor's event, or the file's info for it
+    MAIN_LIBRARY_CONTENTS,      // LibraryContents: its first read of the collections, and its handlers of their signals
     MAIN_MONITOR_UPDATES,       // MediaMonitor.on_flush_pending_updates()
     // BatchImport worker stages
     WORKER_PREPARE_FILES_JOB,   // the single feeder job, for the whole batch
