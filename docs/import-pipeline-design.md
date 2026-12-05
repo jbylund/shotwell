@@ -76,6 +76,19 @@ are for the machine above and are to be measured again on others.
   copy while reading, and the metadata from what has been read so far.
 - **Test.** The import records bytes read from the device and through `read()`; the test fails above the
   limits. In place it is 1.21x today (F12).
+- **As built (2026-12-05, the safe round).** A file at or under `LARGE_FILE_MB` (512 MB; `SHOTWELL_LARGE_FILE_MB`
+  in a benchmark build) is read whole, as above. A larger one is streamed (`ImportStages.stream_member()`): the
+  reader claims the names of its unit in the folder of the file's modification time (a download's: its job's
+  time), writes each block into the claimed file as it hashes it, and holds nothing in the budget. The claim goes
+  with the unit's first `FileFacts` until the write takes it, and is deleted if it does not (a duplicate, a
+  refusal, an error, a cancel). A photo is analyzed from a mapping of its copy (`MappedFile`), and a video's
+  metadata is read from the copy. The write moves the unit when the date of its metadata gives another folder
+  than the guess. A camera file above the size is downloaded straight into its claimed name
+  (`BatchImportJob.download_to()`, `gp_file_new_from_fd`) and hashed from there. Measured on two 700 MB videos
+  (bench set `large-video`): peak memory 1,502 MB before, 104 to 118 MB streamed (85 to 91 MB before the import
+  starts); a folder import reads 1,400 MB (`rchar`) for 1,400 MB of files. A download is read once more from its copy, for
+  the hash (2,800 MB `rchar`, 1,400 MB from the disk). A file above the size that is not copied is read once
+  for its hash, and a photo of it once more (mapped) for its analysis.
 
 ### P2. The hash is made during that read, and is cheap
 
@@ -167,10 +180,11 @@ are for the machine above and are to be measured again on others.
   copy, a file that is evicted from the page cache before its copy). In the old import the queue of
   prepared files grew to 1,300 entries in a run of 3,000 files, which cost nothing only because the entries
   are small (Plan 13.5; the byte budget is the answer for files that are not).
-- **Design.** [proposed, mostly built] `ByteBudget` (with `acquire_or_cancel`), `BoundedQueue` and
+- **Design.** [proposed, mostly built] `ByteBudget` (`acquire()`, with an optional cancellable), `BoundedQueue` and
   `ReorderBuffer` (`take_until` for a consumer that has to hand on what it has when the next result is late):
   PR 56, PR 57, `joe/xxh3/04-parallel-hash`. A hold on the budget is released exactly once, also when the
-  file is dropped (`BudgetHold`).
+  file is dropped (`BudgetHold`). As built: a file above `LARGE_FILE_MB` is streamed (P1) and holds nothing in
+  the budget, so the one file larger than the budget that the budget lets through is at most 512 MB.
 - **Test.** Peak memory in a long import is below the budget plus a margin; cancelling at any stage leaves
   no partial copy, no thread, no held budget.
 
@@ -287,7 +301,10 @@ are for the machine above and are to be measured again on others.
   download) and the camera JPEG of a pair in one call (`LibraryFiles.write_unit()`), the development of a RAW
   file, and the thumbnails under the id that the row is to have. The monitor's blacklist stays: the files are on
   it from their names on, until the photo is in the collections. What an import wrote is in its journal
-  (`ImportJournal`), so that a failed unit, or a crash, can be undone (`ImportMadeFiles`).
+  (`ImportJournal`), so that a failed unit, or a crash, can be undone (`ImportMadeFiles`). Every file is written
+  in place, under its claimed name, so no temporary file is left next to it: the copy with
+  `FileUtils.set_contents_full()` and `NONE`, a thumbnail with its own `open()` and `write()`
+  (`set_contents_full()` made P8 7% slower for the thumbnails, `import-v2-safe-report.md`, step 3).
 
 ### P17. One failure does not stop the others
 
@@ -349,11 +366,11 @@ The comment at the top of `src/import/ImportPipeline.vala` describes the threads
 **Failure and cancellation** at any step release the buffer and the budget (the hold of P7) and report the
 file; the writer removes what it has written for that file.
 
-**Large files and videos** [open]: above the budget, the reader streams (hash and copy as it reads) and the
-metadata comes from the first megabytes; the video metadata (GStreamer) needs a file, which is read again
-from where it was written. That is a second read for videos, and it is acceptable: they are 0.1% of the files
-and 4% of the bytes of the library that this was measured on (about 47 GB of 1,087 GB are video, zip and
-other). Videos can stay on their present path in the first versions.
+**Large files and videos**: above `LARGE_FILE_MB` the reader streams (hash and copy as it reads), and the
+analysis reads the copy: a photo's bytes through a mapping, a video's metadata and preview frame (GStreamer) from
+the file (P1, as built). Below it, a video is read whole and its preview frame read again from its copy, as
+before: videos are 0.1% of the files and 4% of the bytes of the library that this was measured on (about 47 GB of
+1,087 GB are video, zip and other).
 
 ## 5. Interfaces [proposed]
 
