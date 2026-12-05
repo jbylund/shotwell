@@ -149,7 +149,9 @@ PY
     result="$(docker run --rm -e THUMBNAIL_TOLERANCE="${THUMBNAIL_TOLERANCE:-}" -v "$work_volume:/work" -v "$here:/bench:ro" "$image" python3 -I /bench/equiv.py "$old" "$new" 2>&1)"
     code=$?
     [ $report_code -ne 0 ] && code=1
-    echo "$entry: $( [ $code -eq 0 ] && echo SAME || echo DIFFERENT ) | $report | $(echo "$result" | tail -1)"
+    # with THUMBNAIL_TOLERANCE, how far the thumbnails that are not the same bytes are from each other at most
+    moved="$(echo "$result" | grep -o 'the same picture to [0-9.]*' | awk '{print $NF}')"
+    echo "$entry: $( [ $code -eq 0 ] && echo SAME || echo DIFFERENT ) | $report |${moved:+ thumbnails within $moved of 255 |} $(echo "$result" | tail -1)"
     [ $code -ne 0 ] && { echo "$result" | head -20; status=1; }
     docker run --rm -v "$work_volume:/work" "$image" rm -rf "$old" "$new"
 done
