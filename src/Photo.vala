@@ -468,6 +468,11 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         master_reimported(metadata);
     }
     
+    // The hashes that the library's index keeps of the photo (LibraryIndex) changed from these
+    protected virtual void notify_hashes_changed(string? old_xxh3, string? old_thumbnail_xxh3,
+        string? old_thumbnail_md5, PhotoFileFormat old_format) {
+    }
+    
     protected virtual void notify_editable_reimported(PhotoMetadata? metadata) {
         editable_reimported(metadata);
     }
@@ -1211,6 +1216,9 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         
         PhotoTable.get_instance().reimport(reimport_state.row);
         
+        string? old_xxh3, old_thumbnail_xxh3, old_thumbnail_md5;
+        PhotoFileFormat old_format;
+        get_index_hashes(out old_xxh3, out old_thumbnail_xxh3, out old_thumbnail_md5, out old_format);
         lock (row) {
             // Copy row while preserving reference to master.
             BackingPhotoRow original_master = row.master;
@@ -1220,6 +1228,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             if (!reimport_state.metadata_only)
                 remove_all_transformations(false);
         }
+        
+        notify_hashes_changed(old_xxh3, old_thumbnail_xxh3, old_thumbnail_md5, old_format);
         
         if (reimport_state.metadata != null)
             apply_user_metadata_for_reimport(reimport_state.metadata);
@@ -1747,15 +1757,35 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     }
     
     // Gives a photo that has no XXH3 its hashes (see HashBackfill). Nothing about the photo
-    // changes for the user, so nobody is told.
+    // changes for the user, so only the library's index is told.
     public void set_xxh3(string xxh3, string? thumbnail_xxh3) {
+        string? old_thumbnail_xxh3 = null;
+        string? thumbnail_md5 = null;
+        PhotoFileFormat format = PhotoFileFormat.UNKNOWN;
         lock (row) {
             if (row.xxh3 != null)
                 return;
             
+            old_thumbnail_xxh3 = row.thumbnail_xxh3;
+            thumbnail_md5 = row.thumbnail_md5;
+            format = row.master.file_format;
             PhotoTable.get_instance().set_xxh3(row.photo_id, xxh3, thumbnail_xxh3);
             row.xxh3 = xxh3;
             row.thumbnail_xxh3 = thumbnail_xxh3;
+        }
+        
+        notify_hashes_changed(null, old_thumbnail_xxh3, thumbnail_md5, format);
+    }
+    
+    // The hashes that the library's index keeps of the photo (LibraryIndex): the XXH3 of its master, the XXH3
+    // and the MD5 of its thumbnail as the row has them, and the format of its master
+    public void get_index_hashes(out string? xxh3, out string? thumbnail_xxh3, out string? thumbnail_md5,
+        out PhotoFileFormat format) {
+        lock (row) {
+            xxh3 = row.xxh3;
+            thumbnail_xxh3 = row.thumbnail_xxh3;
+            thumbnail_md5 = row.thumbnail_md5;
+            format = row.master.file_format;
         }
     }
     
@@ -2021,14 +2051,19 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
         
         bool success;
+        string? old_xxh3, old_thumbnail_xxh3, old_thumbnail_md5;
+        PhotoFileFormat old_format;
         lock (row) {
+            get_index_hashes(out old_xxh3, out old_thumbnail_xxh3, out old_thumbnail_md5, out old_format);
             success = PhotoTable.get_instance().master_exif_updated(get_photo_id(), info.get_size(),
                 timestamp, detected.md5, detected.exif_md5, detected.thumbnail_md5, detected.xxh3,
                 detected.thumbnail_xxh3, row);
         }
         
-        if (success)
+        if (success) {
+            notify_hashes_changed(old_xxh3, old_thumbnail_xxh3, old_thumbnail_md5, old_format);
             notify_altered(new Alteration.from_list("metadata:exif,metadata:md5"));
+        }
     }
 
     // PhotoSource
@@ -4418,6 +4453,10 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
     public virtual signal void master_reimported(LibraryPhoto photo, PhotoMetadata? metadata) {
     }
     
+    // The hashes that the library's index keeps of `photo` changed from these (Photo.get_index_hashes())
+    public signal void hashes_changed(LibraryPhoto photo, string? old_xxh3, string? old_thumbnail_xxh3,
+        string? old_thumbnail_md5, PhotoFileFormat old_format);
+    
     public virtual signal void editable_reimported(LibraryPhoto photo, PhotoMetadata? metadata) {
     }
     
@@ -5034,6 +5073,11 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         base.notify_master_reimported(metadata);
         
         global.notify_master_reimported(this, metadata);
+    }
+    
+    protected override void notify_hashes_changed(string? old_xxh3, string? old_thumbnail_xxh3,
+        string? old_thumbnail_md5, PhotoFileFormat old_format) {
+        global.hashes_changed(this, old_xxh3, old_thumbnail_xxh3, old_thumbnail_md5, old_format);
     }
     
     protected override void notify_editable_reimported(PhotoMetadata? metadata) {

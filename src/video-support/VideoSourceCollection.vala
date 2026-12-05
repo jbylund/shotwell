@@ -3,6 +3,9 @@
  */
 
 public class VideoSourceCollection : MediaSourceCollection {
+    // A video that had no XXH3 has one now (Video.set_xxh3())
+    public signal void xxh3_set(Video video);
+    
     public enum State {
         UNKNOWN,
         ONLINE,

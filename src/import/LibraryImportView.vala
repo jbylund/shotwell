@@ -9,32 +9,24 @@ public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
     // contents in this import
     public ImportIndex index { get; private set; }
     
-    // Reads the contents the library has, for the index: make it when the import starts
+    // Takes the contents the library has (LibraryContents), for the index: make it when the import starts
     public LibraryImportView() {
 #if NO_DUPE_DETECTION
-        index = new ImportIndex(new Gee.HashSet<string>(), null, false);
+        index = new ImportIndex(LibraryContentsSnapshot.of({}), null, false);
 #else
 #if BENCHMARK
         int64 rss_before = BenchCounters.rss_kb();
         int64 start = BenchCounters.now_us();
-        Gee.HashSet<string> known = get_known_hashes();
+        LibraryContentsSnapshot known = LibraryContents.get_instance().index.snapshot_contents();
         Gee.HashMap<string, File> revivable = get_revivable();
         BenchCounters.index_read_us = BenchCounters.now_us() - start;
         BenchCounters.index_rss_growth_kb = BenchCounters.rss_kb() - rss_before;
         BenchCounters.index_entries = known.size;
         index = new ImportIndex(known, revivable);
 #else
-        index = new ImportIndex(get_known_hashes(), get_revivable());
+        index = new ImportIndex(LibraryContents.get_instance().index.snapshot_contents(), get_revivable());
 #endif
 #endif
-    }
-    
-    // The contents the library has, of photos and videos in any state
-    private static Gee.HashSet<string> get_known_hashes() {
-        Gee.HashSet<string> known = PhotoTable.get_instance().get_all_xxh3();
-        known.add_all(VideoTable.get_instance().get_all_xxh3());
-        
-        return known;
     }
     
     // The master file of each photo and video that an import can bring back (ImportDecision): the photos in the

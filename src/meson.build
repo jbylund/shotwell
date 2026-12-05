@@ -90,6 +90,8 @@ executable(
         'import/JpegAnalyzer.vala',
         'import/PhotoAnalyzer.vala',
         'import/ImportIndex.vala',
+        'import/LibraryIndex.vala',
+        'import/LibraryContents.vala',
         'import/RawJpegPairing.vala',
         'import/FolderWalk.vala',
         'import/ImportList.vala',
