@@ -265,12 +265,14 @@ class ImportPreview : MediaSourceItem {
     
     private static Gdk.Pixbuf placeholder_preview = null;
     
+    // The file that the library has of this one, or null: worked out when the preview is made, and again when the
+    // library changes in a way that can change it (refresh_imported())
     private DuplicatedFile? duplicated_file;
     
     public ImportPreview(ImportSource source) {
         base(source, Dimensions(), source.get_name(), null);
         
-        this.duplicated_file = null;
+        this.duplicated_file = find_in_library();
 
         // scale down pixbuf if necessary
         Gdk.Pixbuf pixbuf = null;
@@ -311,20 +313,64 @@ class ImportPreview : MediaSourceItem {
     }
     
     public bool is_already_imported() {
+        return duplicated_file != null;
+    }
+    
+    public DuplicatedFile? get_duplicated_file() {
+        return duplicated_file;
+    }
+    
+    // Works out again whether the library has the file; true if the answer changed
+    public bool refresh_imported() {
+        bool was = is_already_imported();
+        duplicated_file = find_in_library();
+        
+        return was != is_already_imported();
+    }
+    
+    // The hashes of the preview of a photo, which a photo of the library can match (find_in_library())
+    public string[] get_thumbnail_keys() {
+        PhotoImportSource? photo_import_source = get_import_source() as PhotoImportSource;
+        ContentHashes? preview_hashes = (photo_import_source != null) ? photo_import_source.get_preview_hashes()
+            : null;
+        string[] keys = {};
+        if (preview_hashes != null && preview_hashes.xxh3 != null)
+            keys += preview_hashes.xxh3;
+        if (preview_hashes != null && preview_hashes.md5 != null)
+            keys += preview_hashes.md5;
+        
+        return keys;
+    }
+    
+    // The base name of a RAW file or a video, as find_in_library() compares it with the library's, or null
+    public string? get_name_key() {
+        PhotoImportSource? photo_import_source = get_import_source() as PhotoImportSource;
+        if (photo_import_source != null && photo_import_source.get_file_format() != PhotoFileFormat.RAW)
+            return null;
+        
+        return name_key(get_import_source().get_filename());
+    }
+    
+    // Two names are the same to find_in_library() (utf8_ci_compare()) if their keys are
+    public static string name_key(string name) {
+        return name.down().collate_key();
+    }
+    
+    private DuplicatedFile? find_in_library() {
         PhotoImportSource photo_import_source = get_import_source() as PhotoImportSource;
         if (photo_import_source != null) {
             ContentHashes? preview_hashes = photo_import_source.get_preview_hashes();
             PhotoFileFormat file_format = photo_import_source.get_file_format();
             
-            // ignore trashed duplicates
-            if (preview_hashes != null && !preview_hashes.is_empty()
-                && LibraryPhoto.has_nontrash_duplicate(null, preview_hashes, null, file_format)) {
-                
-                duplicated_file = DuplicatedFile.create_from_photo_id(
-                    LibraryPhoto.get_nontrash_duplicate(null, preview_hashes, null, file_format));
-                
-                return true;
+            // a photo of the library, not in the trash and not offline, with the same thumbnail
+#if !NO_DUPE_DETECTION
+            if (preview_hashes != null && !preview_hashes.is_empty()) {
+                int64 id = LibraryContents.get_instance().index.photo_of_thumbnail(preview_hashes.xxh3,
+                    preview_hashes.md5, (file_format == PhotoFileFormat.UNKNOWN) ? -1 : file_format.serialize());
+                if (id >= 0)
+                    return DuplicatedFile.create_from_photo_id(PhotoID(id));
             }
+#endif
             
             // Because gPhoto doesn't reliably return thumbnails for RAW files, and because we want
             // to avoid downloading huge RAW files during an "import all" only to determine they're
@@ -342,18 +388,13 @@ class ImportPreview : MediaSourceItem {
                         DateTime photo_exposure_time = photo_import_source.get_exposure_time();
                         DateTime duplicated_photo_exposure_time = duplicated_photo.get_exposure_time();
                         
-                        if (photo_exposure_time.equal(duplicated_photo_exposure_time)) {
-                            duplicated_file = DuplicatedFile.create_from_photo_id(
-                                LibraryPhoto.global.get_basename_filesize_duplicate(
-                                get_import_source().get_filename(), (int64) filesize));
-
-                            return true;
-                        }
+                        if (photo_exposure_time.equal(duplicated_photo_exposure_time))
+                            return DuplicatedFile.create_from_photo_id(duplicated_photo_id);
                     }
                 }
             }
             
-            return false;
+            return null;
         }
         
         VideoImportSource video_import_source = get_import_source() as VideoImportSource;
@@ -362,28 +403,13 @@ class ImportPreview : MediaSourceItem {
             // a sidecar file), it will be unavailable to Shotwell during the import process, so
             // no comparison is available.  Instead, like RAW files, use name and filesize to
             // do a less-reliable but better-than-nothing comparison
-            if (Video.global.has_basename_filesize_duplicate(video_import_source.get_filename(),
-                video_import_source.get_filesize())) {
-                
-                duplicated_file = DuplicatedFile.create_from_video_id(
-                    Video.global.get_basename_filesize_duplicate(
-                    video_import_source.get_filename(),
-                    video_import_source.get_filesize()));
-                
-                return true;
-            }
-            
-            return false;
+            VideoID video_id = Video.global.get_basename_filesize_duplicate(video_import_source.get_filename(),
+                video_import_source.get_filesize());
+            if (video_id.is_valid())
+                return DuplicatedFile.create_from_video_id(video_id);
         }
         
-        return false;
-    }
-    
-    public DuplicatedFile? get_duplicated_file() {
-        if (!is_already_imported())
-            return null;
-        
-        return duplicated_file;
+        return null;
     }
     
     public ImportSource get_import_source() {
@@ -547,6 +573,9 @@ public class ImportPage : CheckerboardPage {
     private ImportPage? local_ref = null;
     private ImportPageSearchViewFilter search_filter = new ImportPageSearchViewFilter();
     private HideImportedViewFilter hide_imported_filter = new HideImportedViewFilter();
+    private Gee.HashMultiMap<string, ImportPreview> previews_by_thumbnail =
+        new Gee.HashMultiMap<string, ImportPreview>();
+    private Gee.HashMultiMap<string, ImportPreview> previews_by_name = new Gee.HashMultiMap<string, ImportPreview>();
     private CameraViewTracker tracker;
 
     public enum RefreshResult {
@@ -584,9 +613,10 @@ public class ImportPage : CheckerboardPage {
         // Show subtitles.
         get_view().set_property(CheckerboardItem.PROP_SHOW_SUBTITLES, true);
         
-        // monitor Photos for removals, as that will change the result of the ViewFilter
-        LibraryPhoto.global.contents_altered.connect(on_media_added_removed);
-        Video.global.contents_altered.connect(on_media_added_removed);
+        // the previews by their keys, and the library's changes that can change their answer to
+        // is_already_imported()
+        get_view().contents_altered.connect(on_previews_added_removed);
+        LibraryContents.get_instance().changed.connect(on_library_changed);
         
         init_item_context_menu("ImportContextMenu");
         init_page_context_menu("ImportContextMenu");
@@ -594,8 +624,7 @@ public class ImportPage : CheckerboardPage {
     }
     
     ~ImportPage() {
-        LibraryPhoto.global.contents_altered.disconnect(on_media_added_removed);
-        Video.global.contents_altered.disconnect(on_media_added_removed);
+        LibraryContents.get_instance().changed.disconnect(on_library_changed);
     }
     public override Gtk.Box get_toolbar() {
         if (toolbar == null) {
@@ -750,8 +779,42 @@ public class ImportPage : CheckerboardPage {
         update_toolbar_state();
     }
     
-    private void on_media_added_removed() {
-        search_filter.refresh();
+    private void on_previews_added_removed(Gee.Iterable<DataObject>? added, Gee.Iterable<DataObject>? removed) {
+        if (added != null) {
+            foreach (DataObject object in added) {
+                ImportPreview preview = (ImportPreview) object;
+                foreach (string key in preview.get_thumbnail_keys())
+                    previews_by_thumbnail.set(key, preview);
+                string? name = preview.get_name_key();
+                if (name != null)
+                    previews_by_name.set(name, preview);
+            }
+        }
+        if (removed != null) {
+            foreach (DataObject object in removed) {
+                ImportPreview preview = (ImportPreview) object;
+                foreach (string key in preview.get_thumbnail_keys())
+                    previews_by_thumbnail.remove(key, preview);
+                string? name = preview.get_name_key();
+                if (name != null)
+                    previews_by_name.remove(name, preview);
+            }
+        }
+    }
+    
+    // Works out again the answer of the previews that the change can alter, and filters again those whose answer
+    // changed
+    private void on_library_changed(LibraryContents.Change change) {
+        Gee.HashSet<ImportPreview> touched = new Gee.HashSet<ImportPreview>();
+        foreach (string key in change.thumbnails)
+            touched.add_all(previews_by_thumbnail.get(key));
+        foreach (string name in change.names)
+            touched.add_all(previews_by_name.get(ImportPreview.name_key(name)));
+        
+        foreach (ImportPreview preview in touched) {
+            if (preview.refresh_imported())
+                preview.notify_altered(new Alteration("metadata", "already-imported"));
+        }
     }
 
     private void on_display_titles(GLib.SimpleAction action, Variant? value) {

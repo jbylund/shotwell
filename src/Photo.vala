@@ -1514,15 +1514,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         return false;
     }
     
-    protected static PhotoID[]? get_duplicate_ids(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-#if !NO_DUPE_DETECTION
-        return PhotoTable.get_instance().get_duplicate_ids(file, thumbnail, full, file_format);
-#else
-        return null;
-#endif
-    }
-    
     // Conforms to GetDatabaseSourceKey
     public static int64 get_photo_key(DataSource source) {
         return ((LibraryPhoto) source).get_photo_id().id;
@@ -4856,10 +4847,6 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
                           // this is just the behavior that we want
     }
     
-    public bool has_basename_filesize_duplicate(string basename, int64 filesize) {
-        return get_basename_filesize_duplicate(basename, filesize).is_valid();
-    }
-    
     public LibraryPhoto? get_trashed_by_file(File file) {
         LibraryPhoto? photo = (LibraryPhoto?) get_trashcan().fetch_by_master_file(file);
         if (photo == null)
@@ -5330,26 +5317,6 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         base.destroy();
     }
     
-    public static bool has_nontrash_duplicate(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-        return get_nontrash_duplicate(file, thumbnail, full, file_format).is_valid();
-    }
-    
-    public static PhotoID get_nontrash_duplicate(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-        PhotoID[]? ids = get_duplicate_ids(file, thumbnail, full, file_format);
-        
-        if (ids == null || ids.length == 0)
-            return PhotoID(); // return an invalid PhotoID
-        
-        foreach (PhotoID id in ids) {
-            LibraryPhoto photo = LibraryPhoto.global.fetch(id);
-            if (photo != null && !photo.is_trashed())
-                return id;
-        }
-        
-        return PhotoID();
-    }
 
     protected override bool has_user_generated_metadata() {
         Gee.List<Tag>? tags = Tag.global.fetch_for_source(this);

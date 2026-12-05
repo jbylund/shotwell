@@ -88,7 +88,7 @@ public class LibraryImportView : Object, ImportLibraryView<ImportRequest> {
 #if NO_DUPE_DETECTION
         return -1;
 #else
-        PhotoID[] ids = PhotoTable.get_instance().get_duplicate_ids(source.file, null, hashes, source.format);
+        PhotoID[] ids = PhotoTable.get_instance().get_duplicate_ids(source.file, hashes, source.format);
         
         return (ids.length > 0) ? ids[0].id : -1;
 #endif

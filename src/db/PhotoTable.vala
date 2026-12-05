@@ -1084,13 +1084,11 @@ public class PhotoTable : DatabaseTable {
     //
     // A row is matched on the hash of the algorithm that it has: by its XXH3 if it has one, and
     // otherwise by its MD5 (a legacy row, see LegacyHashes). So the MD5 in the hashes is only
-    // needed when a legacy row could be the same file. A row that has no full hash at all is
-    // matched by its thumbnail hash, in the same way.
-    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-        bool have_thumbnail = thumbnail != null && !thumbnail.is_empty();
+    // needed when a legacy row could be the same file. (The camera page matches thumbnails by the
+    // same rule, in memory: LibraryIndex.photo_of_thumbnail().)
+    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? full, PhotoFileFormat file_format) {
         bool have_full = full != null && !full.is_empty();
-        assert(file != null || have_thumbnail || have_full);
+        assert(file != null || have_full);
         
         Gee.ArrayList<string> values = new Gee.ArrayList<string>();
         Gee.ArrayList<string> terms = new Gee.ArrayList<string>();
@@ -1105,23 +1103,6 @@ public class PhotoTable : DatabaseTable {
                 terms.add("(xxh3 IS NULL AND md5=?)");
                 values.add(full.md5);
             }
-        }
-        
-        if (have_thumbnail) {
-            Gee.ArrayList<string> thumbnail_terms = new Gee.ArrayList<string>();
-            if (thumbnail.xxh3 != null) {
-                thumbnail_terms.add("thumbnail_xxh3=?");
-                values.add(thumbnail.xxh3);
-            }
-            
-            if (thumbnail.md5 != null) {
-                thumbnail_terms.add("(thumbnail_xxh3 IS NULL AND thumbnail_md5=?)");
-                values.add(thumbnail.md5);
-            }
-            
-            // when a full hash is given, only the rows that have none are matched by thumbnail
-            string guard = have_full ? "xxh3 IS NULL AND md5 IS NULL AND " : "";
-            terms.add("(%s(%s))".printf(guard, string.joinv(" OR ", thumbnail_terms.to_array())));
         }
         
         string sql = "SELECT id FROM PhotoTable WHERE";
@@ -1168,9 +1149,8 @@ public class PhotoTable : DatabaseTable {
         return stmt;
     }
 
-    public PhotoID[] get_duplicate_ids(File? file, ContentHashes? thumbnail, ContentHashes? full,
-        PhotoFileFormat file_format) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail, full, file_format);
+    public PhotoID[] get_duplicate_ids(File? file, ContentHashes? full, PhotoFileFormat file_format) {
+        Sqlite.Statement stmt = get_duplicate_stmt(file, full, file_format);
         
         PhotoID[] ids = new PhotoID[0];
 

@@ -177,8 +177,4 @@ public class VideoSourceCollection : MediaSourceCollection {
         return VideoID(); // the default constructor of the VideoID struct creates an invalid
                           // video id, which is just what we want in this case
     }
-
-    public bool has_basename_filesize_duplicate(string basename, uint64 filesize) {
-        return get_basename_filesize_duplicate(basename, filesize).is_valid();
-    }
 }
