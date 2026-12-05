@@ -196,6 +196,18 @@ void the_library_decides_in_its_order() {
         o.abort_result = ImportResult.DISK_FULL;
         l.photo = p;
     });
+    // a file that the stop cancelled, before or after it was read, is a failure of the stop
+    row("stopped: a file the stop cancelled before it was read", "FAILED DISK_FULL BY_SOURCE", (f, l, o) => {
+        o.abort_result = ImportResult.DISK_FULL;
+        f.error = new IOError.CANCELLED("cancelled");
+        f.hashes = null;
+        f.analyzed = false;
+    });
+    row("stopped: a file the stop cancelled after it was read", "FAILED DISK_FULL BY_SOURCE", (f, l, o) => {
+        o.abort_result = ImportResult.DISK_FULL;
+        f.error = new IOError.CANCELLED("cancelled");
+        f.analyzed = false;
+    });
     row("stopped: a file with an error is reported for its error", "FAILED DISK_FAILURE BY_SOURCE warning", (f, l, o) => {
         o.abort_result = ImportResult.DISK_FULL;
         f.error = new IOError.FAILED("broken");

@@ -238,6 +238,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // for the equivalence matrix: every n-th file fails, or is skipped
     private int fail_every = 0;
     private int skip_every = 0;
+    // every n-th file that is written fails to be written (SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY)
+    private int fail_write_every = 0;
 #endif
     
     private LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index,
@@ -249,6 +251,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
 #if BENCHMARK
         fail_every = get_test_variable("SHOTWELL_FAIL_EVERY");
         skip_every = get_test_variable("SHOTWELL_SKIP_EVERY");
+        fail_write_every = get_test_variable("SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY");
 #endif
     }
     
@@ -372,6 +375,10 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             return null;
         
         ImportWritten written = new ImportWritten(new ImportMadeFiles(journal.add, LibraryMonitor.unblacklist_file));
+#if BENCHMARK
+        if (fail_write_every > 0 && (item.sequence + 1) % fail_write_every == 0)
+            throw new FileError.ACCES("%s: not written (SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY)", item.source.get_path());
+#endif
         try {
             if (item.source.is_video)
                 write_video(item, analysis.video, written);

@@ -74,6 +74,9 @@ public class BatchImport : Object {
 #if BENCHMARK
     // the files of the import that its jobs made when their turn came
     public int ordered_prepare_count = 0;
+    // the bytes done and the total of the progress, at the end of the import
+    public uint64 bench_completed_bytes { get { return completed_bytes; } }
+    public uint64 bench_total_bytes { get { return total_bytes; } }
 #endif
     
     // Called at the end of the batched jobs.  Can be used to report the result of the import

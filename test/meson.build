@@ -145,10 +145,12 @@ jpeg_scaled_test = executable('jpeg-scaled-test',
 test('jpeg-scaled', jpeg_scaled_test)
 
 buffered_file_reader_test = executable('buffered-file-reader-test',
-  ['testBufferedFileReader.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala'],
+  ['testBufferedFileReader.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'BlockReader.vala', 'ContentHash.vala',
+   'ImportResult.vala', 'ImportResultStubs.vala'],
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3'],
-  dependencies: [gee, gio, posix, threads_lib_dep])
+  c_args : ['-DGETTEXT_PACKAGE="shotwell"'],
+  dependencies: [gee, gio, posix, gdk_pixbuf, threads_lib_dep])
 
 test('buffered-file-reader', buffered_file_reader_test)
 

@@ -488,7 +488,44 @@ public void start(string dir) {
         return;
     }
 
+    // SHOTWELL_BENCHMARK_REIMPORT=renamed: the files are imported once, and the import that is measured imports
+    // copies of them whose names say another format (renamed_copies())
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_REIMPORT") == "renamed") {
+        prepare_library(false);
+
+        return;
+    }
+
     start_import();
+}
+
+// Copies of the files of the corpus, in a folder of their own, each named as a PNG: a.jpg is a.jpg.png. The
+// import that is measured imports this folder instead of the corpus.
+private void renamed_copies() {
+    File copies = File.new_for_path(Environment.get_tmp_dir()).get_child("shotwell-bench-renamed");
+    try {
+        copies.make_directory_with_parents(null);
+        copy_renamed(source_dir, copies);
+    } catch (Error err) {
+        error("benchmark: copying %s to %s: %s", source_dir.get_path(), copies.get_path(), err.message);
+    }
+    source_dir = copies;
+}
+
+private void copy_renamed(File dir, File into) throws Error {
+    FileEnumerator enumerator = dir.enumerate_children("standard::name,standard::type",
+        FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+    FileInfo? info = null;
+    while ((info = enumerator.next_file(null)) != null) {
+        File child = dir.get_child(info.get_name());
+        if (info.get_file_type() == FileType.DIRECTORY) {
+            File sub = into.get_child(info.get_name());
+            sub.make_directory(null);
+            copy_renamed(child, sub);
+        } else if (info.get_file_type() == FileType.REGULAR) {
+            child.copy(into.get_child(info.get_name() + ".png"), FileCopyFlags.NONE, null, null);
+        }
+    }
 }
 
 private Gee.ArrayList<BatchImportJob> make_jobs() {
@@ -505,12 +542,16 @@ private BatchImport? prepare_import = null;
 private int library_files_before = -1;
 private int files_deleted = 0;
 
-private void prepare_library() {
+// `arrange`: the library is arranged (arrange_library()); else the import that is measured imports renamed copies
+private void prepare_library(bool arrange = true) {
     prepare_import = new BatchImport(make_jobs(), "benchmark_prepare", null);
     prepare_import.import_complete.connect((manifest) => {
         // after the rest of the import's work on the main loop, as for the import that is measured
         Timeout.add(DEFAULT_SETTLE_MSEC, () => {
-            arrange_library(manifest);
+            if (arrange)
+                arrange_library(manifest);
+            else
+                renamed_copies();
             start_import();
 
             return false;
@@ -897,6 +938,8 @@ private bool finish() {
     json.append_printf("  \"imported_bytes\": %s,\n", imported_bytes.to_string());
     json.append_printf("  \"imported_signals\": %s,\n", imported_signals.to_string());
     json.append_printf("  \"ordered_prepare_items\": %d,\n", batch_import.ordered_prepare_count);
+    json.append_printf("  \"progress_bytes\": { \"done\": %s, \"total\": %s },\n",
+        batch_import.bench_completed_bytes.to_string(), batch_import.bench_total_bytes.to_string());
     json.append_printf("  \"results\": { \"success\": %d, \"failed\": %d, \"camera_failed\": %d, "
         + "\"write_failed\": %d, \"skipped_photos\": %d, \"skipped_files\": %d, \"aborted\": %d, "
         + "\"already_imported\": %d, \"corrupt_files\": %d },\n", manifest.success.size,

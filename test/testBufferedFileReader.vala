@@ -131,6 +131,48 @@ void waits_for_room_in_the_budget() throws Error {
 
 int second_done_flag = 0;
 
+// A file that changes after the reader has looked at it (here: while the reader waits for room in the budget) is a
+// failure of that file (FILE_ERROR), not a failure of the disk, which would stop the import; and nothing is left
+// held in the budget. `new_size` is the size the file has when it is read.
+void check_changed_while_waiting(string name, size_t new_size) throws Error {
+    string other = write_file(name + "-first", make_content(1000));
+    string path = write_file(name, make_content(1000));
+    ByteBudget budget = new ByteBudget(1500);
+    FileFacts first = BufferedFileReader.read(other, false, budget);
+
+    Error? failure = null;
+    Thread<bool> reader = new Thread<bool>(name, () => {
+        try {
+            FileFacts facts = BufferedFileReader.read(path, false, budget);
+            facts.release();
+        } catch (Error err) {
+            failure = err;
+        }
+        return true;
+    });
+
+    // the reader has looked at the file, and waits for room
+    Thread.usleep(300000);
+    FileUtils.set_data(path, make_content(new_size));
+    first.release();
+    reader.join();
+
+    if (failure == null)
+        error("%s: a file of 1000 bytes that is %s bytes when it is read was read", name, new_size.to_string());
+    ImportResult result = ImportResult.convert_error(failure, ImportResult.FILE_ERROR);
+    if (result != ImportResult.FILE_ERROR)
+        error("%s: %s is %s, not FILE_ERROR", name, failure.message, result.to_string());
+    assert(budget.get_held() == 0);
+}
+
+void a_file_that_shrinks_is_a_failure_of_the_file() throws Error {
+    check_changed_while_waiting("shrinks", 400);
+}
+
+void a_file_that_grows_is_a_failure_of_the_file() throws Error {
+    check_changed_while_waiting("grows", 1400);
+}
+
 void main(string[] args) {
     Test.init(ref args);
     try {
@@ -144,6 +186,8 @@ void main(string[] args) {
     Test.add_func("/buffered-file-reader/errors", () => { try { a_file_that_cannot_be_read_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/cancelled", () => { try { a_cancelled_read_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/buffered-file-reader/budget", () => { try { waits_for_room_in_the_budget(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/shrinks", () => { try { a_file_that_shrinks_is_a_failure_of_the_file(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/buffered-file-reader/grows", () => { try { a_file_that_grows_is_a_failure_of_the_file(); } catch (Error err) { error("%s", err.message); } });
     int result = Test.run();
 
     try {
