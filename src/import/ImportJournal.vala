@@ -2,11 +2,10 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// The names of the files that an import wrote into the library (copies, downloads, developments, thumbnails), one
-// per line, in a file of the data directory, so that what a killed process wrote and never registered can be
-// deleted at the next start. The workers append a name before the file is made under it. The
-// journal is deleted when the import ends. At start-up, before the LibraryMonitor starts, clean_up() reads what
-// journals are left: a file that no photo or video has is deleted.
+// The names of the files that an import wrote into the library, one per line, in a file of the data
+// directory, so that what a killed process wrote and never registered can be deleted at the next start. The
+// workers append a name before the file is made under it. The journal is deleted when the import ends.
+// At start-up, before the LibraryMonitor starts, clean_up() deletes each file that no photo or video has.
 public class ImportJournal {
     private const string PREFIX = "import-";
     private const string SUFFIX = ".journal";

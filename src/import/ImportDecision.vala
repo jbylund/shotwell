@@ -2,50 +2,40 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// What the committer of an import decides about one file, as a function of what the workers made of it and of what
-// the library has. ImportDecision.decide() asks the library through ImportLibraryView and changes nothing but the
-// import's own table of the contents it has seen; BatchImport does what the decision says. This file uses no type of
-// the rest of Shotwell but ImportResult and ContentHashes, so that a unit test can give decide() a library of its own.
+// What the committer of an import decides about one file, as a function of what the workers made of it and of what the
+// library has. decide() asks the library through ImportLibraryView and changes nothing but the import's own table of
+// the contents it has seen; BatchImport does what the decision says. This file uses no type of the rest of Shotwell but
+// ImportResult and ContentHashes, so that a unit test can give decide() a library of its own.
 
-// What the workers of an import found a file to be
 public enum ImportAnalysisKind {
-    // not imported for a reason found in the file, or because a video that was written could not be made
-    // ready: the report names the refused file
+    // refused for a reason in the file, or a video that could not be made ready
     REFUSED,
-    // the contents are a duplicate as far as the workers know: nothing was made
+    // a duplicate as far as the workers know: nothing was made
     SKIPPED,
-    // to be imported, as a photo
     PHOTO,
-    // to be imported, as a video
     VIDEO
 }
 
-// How the library has a file that it has registered
 public enum ImportLibraryState {
     // as the master of a photo or a video that is online, or as the editable or a development of a photo
     REGISTERED,
-    // as the master of one that is offline
     OFFLINE,
-    // as the master of one in the trash
     TRASH
 }
 
-// What decide() asks the library. The photos and the videos are opaque to it: it gives them back in the decision.
+// What decide() asks the library. Photos and videos are opaque to it: it gives them back in the decision.
 public interface ImportLibraryView : Object {
-    // The photo, or the video, that has `file`, and how; null if there is none
     public abstract Object? photo_of_file(File file, out ImportLibraryState state);
     public abstract Object? video_of_file(File file, out ImportLibraryState state);
 
-    // The id of the first video, or photo, of the library with this file or these contents, or -1 if there is none
-    // (DatabaseTable.get_duplicate_row_ids(): the same contents whatever the file is named)
+    // The id of the first video, or photo, with this file or these contents, or -1
+    // (DatabaseTable.get_duplicate_row_ids(): same contents, any file name)
     public abstract int64 duplicate_video_id(File file, ContentHashes hashes);
     public abstract int64 duplicate_photo_id(File file, ContentHashes hashes);
 
-    // Whether the master file of a photo or a video of the library is on the disk, and is not `copy`: the file
-    // that this import wrote, which can have the name of a master that is gone
+    // `copy` is the file this import wrote: it can have the name of a master that is gone
     public abstract bool has_master_file(Object source, File? copy);
     
-    // An offline video, a photo in the trash, or an offline photo, by its master file or by its contents
     public abstract Object? offline_video_of_file(File file);
     public abstract Object? offline_video_of_hashes(ContentHashes hashes);
     public abstract Object? trashed_photo_of_file(File file);
@@ -53,28 +43,19 @@ public interface ImportLibraryView : Object {
     public abstract Object? offline_photo_of_file(File file);
     public abstract Object? offline_photo_of_hashes(ContentHashes hashes);
 
-    // The file of this import that came before the file at `sequence` with these contents (ImportIndex), or null
     public abstract File? earlier_in_import(ContentHashes hashes, int64 sequence);
 }
 
-// What decide() knows about one outcome of the pipeline
 public class ImportCase {
-    // the file, and its place in the order of the files
     public File? file = null;
     public int64 sequence = -1;
-    // how the report names the file otherwise: its path (or the job's destination)
     public string path = "";
     public bool is_video = false;
-    // the file is copied or downloaded into the library by the import (whether it was written or not), and is not
-    // imported where it is
+    // copied or downloaded into the library (written or not), not imported in place
     public bool copied = false;
-    // the copy, once it is written; null otherwise
     public File? copy = null;
-    // the hashes of the file; null if it could not be read (or made)
     public ContentHashes? hashes = null;
-    // the error of the read, the analysis or the write
     public Error? error = null;
-    // what the workers found, if they made an analysis
     public bool analyzed = false;
     public ImportAnalysisKind kind = ImportAnalysisKind.PHOTO;
     public ImportResult analysis_result = ImportResult.SUCCESS;
@@ -82,31 +63,21 @@ public class ImportCase {
 }
 
 public enum ImportDecisionKind {
-    // not imported: reported with `result`
     FAILED,
-    // the library has the file or its contents: reported as PHOTO_EXISTS
     EXISTS,
-    // the library has its contents in a photo or a video that is brought back, and counted as imported
     REVIVED,
-    // to be imported
     IMPORT
 }
 
-// How the report of a FAILED file names it
 public enum ImportReportNaming {
-    // the file, the source of its job, and its path
     BY_SOURCE,
-    // the file, its path twice, and the error, as FILE_ERROR
     FROM_ERROR,
-    // the refused file, and its path twice
     BY_REFUSED_FILE
 }
 
-// What is done to a photo or a video that is brought back
 public enum ImportRevival {
     // nothing (a photo in the trash whose master is the file, when duplicates are not taken out of the trash)
     AS_IT_IS,
-    // its master is the file, and it is online
     MARK_ONLINE,
     // its master is the file, it is taken out of the trash, and its edits are removed
     UNTRASH
@@ -115,27 +86,20 @@ public enum ImportRevival {
 public class ImportDecision {
     public ImportDecisionKind kind;
 
-    // FAILED: the result, and how the report names the file
     public ImportResult result = ImportResult.SUCCESS;
     public ImportReportNaming naming = ImportReportNaming.BY_SOURCE;
-    // a warning to log with the report
     public string? warning = null;
 
-    // EXISTS: what the file duplicates: a photo or a video that has the file (its master is named), a file of this
-    // import, or the id of a photo or a video
     public Object? duplicate_source = null;
     public File? duplicate_file = null;
     public int64 duplicate_photo_id = -1;
     public int64 duplicate_video_id = -1;
-    // EXISTS: a photo or a video that has the file and is offline: it is marked online
     public Object? mark_online = null;
 
-    // REVIVED: the photo or the video, and what is done to it
     public Object? revived = null;
     public bool revived_is_video = false;
     public ImportRevival revival = ImportRevival.AS_IT_IS;
-    // REVIVED: it keeps its own master file, because the file is to be copied into the library and the master is
-    // still there; otherwise its master is the file (its copy, when the file is copied)
+    // REVIVED: it keeps its master file when the file is copied and the master is still there
     public bool in_place = false;
 
     private ImportDecision(ImportDecisionKind kind) {
@@ -171,17 +135,14 @@ public class ImportDecision {
         return error;
     }
 
-    // What the library decides about a file, in this order:
-    //   1. the import was stopped by a failure: every file left that has no error, or that the stop cancelled, is
-    //      a failure of it
-    //   2. a file that could not be read (or made) is a failure
-    //   3. a file whose copy failed, or whose error stops the import (a full disk), is a failure: a failed copy
-    //      brings nothing back and is no duplicate
-    //   4. what the library has to say about the contents: a duplicate is reported as one, whatever else is
-    //      wrong with it, and a photo or a video in the trash or offline is brought back
+    // The order of the checks matters:
+    //   1. the import was stopped by a failure: every file with no error, or with the stop's cancel, fails with it
+    //   2. a file that could not be read (or made) fails
+    //   3. a failed copy, or an error that stops the import (a full disk), fails: it is no duplicate
+    //   4. the library knows the contents: a duplicate is reported as one whatever else is wrong; a photo or a
+    //      video in the trash or offline is brought back
     //   5. the analysis failed
-    //   6. a file refused for what is in it (or a video that could not be made ready), or one that the workers
-    //      took for a duplicate that the library no longer has
+    //   6. refused for what is in it, or taken for a duplicate that the library no longer has
     //   7. the file is imported
     public static ImportDecision decide(ImportCase file, ImportLibraryView library, ImportResult abort_result,
         bool untrash_duplicates, bool mark_duplicates_online) {
@@ -215,9 +176,7 @@ public class ImportDecision {
                 return failed(file.analysis_result, ImportReportNaming.BY_REFUSED_FILE);
 
             case ImportAnalysisKind.SKIPPED:
-                // the contents were known when the file was looked at, and are not any more (the photo has been
-                // removed since, or the earlier file of the import that had them was not imported): nothing was
-                // made for the file
+                // the contents were known when the file was read and are not any more: nothing was made for it
                 ImportDecision gone = failed(ImportResult.FILE_ERROR, ImportReportNaming.BY_SOURCE);
                 gone.warning = ("Not importing %s: its contents were in the library or in an earlier file of the "
                     + "import when it was read, and are not in the library now").printf(file.path);
@@ -249,7 +208,6 @@ public class ImportDecision {
                 return exists_as(video, state);
         }
 
-        // a video with these contents: brought back if it is offline
         int64 video_id = file.is_video ? library.duplicate_video_id(path, hashes) : -1;
         if (video_id >= 0) {
             if (mark_duplicates_online) {

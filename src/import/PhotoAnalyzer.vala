@@ -2,38 +2,30 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// Everything the import of a photo knows about it before anything is written (docs/import-pipeline-design.md,
-// P4): the row of the library, the keywords the photo is imported with, and its thumbnails. It is made from
-// the bytes of the file by PhotoAnalyzer, and is what the commit stage turns into a LibraryPhoto.
+// Everything the import of a photo knows about it before anything is written (docs/import-pipeline-design.md, P4): the
+// row, the keywords and the thumbnails. PhotoAnalyzer makes it from the bytes.
 public class PhotoAnalysis {
     // SUCCESS unless the file is not a photo that can be imported (then the result that the report gives it)
     public ImportResult result = ImportResult.SUCCESS;
-    // The row as far as the bytes tell: everything but the path of the file in the library, the import and the
-    // event, which the writer and the committer know
+    // The row as far as the bytes tell: all but the path in the library, the import and the event
     public PhotoRow row = new PhotoRow();
     public Gee.Collection<string>? keywords = null;
     public Gee.Set<string>? hierarchical_keywords = null;
     // The metadata the row was made from; the writer picks the folder of the copy by its creation time
     public PhotoMetadata? metadata = null;
-    // its thumbnails, and the image they were made from
     public PhotoThumbnails thumbnails = new PhotoThumbnails();
-    // For a RAW file that was imported with the JPEG its camera made (a RAW+JPEG pair): the row that is the JPEG's
-    // development, which the writer completes with the file it made of it
+    // For a RAW+JPEG pair: the row of the JPEG's development, which the writer completes with the file it made of it
     public BackingPhotoRow? camera_backing = null;
-    // A RAW+JPEG pair has no thumbnails here: the writer makes them from the image its photo shows, once it has
-    // developed the RAW file (PhotoAnalyzer.make_pair_thumbnails())
+    // A pair has no thumbnails here: the writer makes them once it has developed the RAW file (make_pair_thumbnails())
     public bool pair = false;
 }
 
-// The thumbnails of a photo, as the import writes them, and the image they were made from
 public class PhotoThumbnails {
     // LARGE then BIG then MEDIUM (ThumbnailCache.Size), as JPEG files
     public EncodedThumbnail[]? encoded = null;
-    // or, for a photo whose thumbnails are kept in its own format (PNG, TIFF, BMP: formats that can be written),
-    // the pixbufs, which the thumbnail writer writes in that format
+    // or, for a format that can be written (PNG, TIFF, BMP), pixbufs, which the thumbnail writer writes in that format
     public Thumbnails? pixbufs = null;
-    // the image the thumbnails were made from, and its developer, for a RAW+JPEG pair (see
-    // ThumbnailCache.generate_for_untransformed_photo()): null if they are made from the RAW file
+    // the image the thumbnails came from, and its developer, for a pair (generate_for_untransformed_photo()); else null
     public BackingPhotoRow? backing = null;
     public RawDeveloper developer = RawDeveloper.CAMERA;
 
@@ -50,8 +42,7 @@ public class PhotoThumbnails {
     }
 }
 
-// A picture that is already decoded, as the reader of the photo for ThumbnailCache.generate_for_photo(), so that the
-// thumbnails of a photo of any format are made by the thumbnail cache's code, from one decode.
+// A picture that is already decoded, as the reader for ThumbnailCache.generate_for_photo(): one decode for any format.
 public class DecodedPictureReader : PhotoFileReader {
     private Gdk.Pixbuf pixbuf;
     
@@ -73,20 +64,16 @@ public class DecodedPictureReader : PhotoFileReader {
     }
 }
 
-// The analysis of a photo of any format from its bytes: the format and the size by the sniffers (which work on the
-// bytes the reader has, and say what is wrong with a file that is not a photo), the row from the
-// metadata (describe()), and the thumbnails by the way that suits the format: a JPEG and the JPEG that a RAW file
-// embeds are decoded at the DCT scale of the first thumbnail and scaled by ThumbnailMaker; every other picture is
-// decoded once, by the sniffer, and its thumbnails are made by ThumbnailCache.generate_for_photo() and encoded here.
+// The analysis of a photo of any format from its bytes. A JPEG, and the JPEG that a RAW file embeds, are decoded at the
+// DCT scale of the first thumbnail and scaled by ThumbnailMaker; every other picture is decoded once, by the sniffer,
+// and made into thumbnails by ThumbnailCache.generate_for_photo().
 public class PhotoAnalyzer {
-    // The sizes of the thumbnails of a picture as it is shown (turned by its orientation), LARGE, BIG and MEDIUM,
-    // by the rule of ThumbnailCache.generate_for_photo(), as a ThumbnailSizeRule
+    // The sizes of the thumbnails of a picture as shown (turned): the rule of generate_for_photo()
     public static void thumbnail_sizes(int width, int height, out int[] widths, out int[] heights) {
         split(ThumbnailCache.photo_thumbnail_sizes(Dimensions(width, height)), out widths, out heights);
     }
     
-    // The sizes of the thumbnails of the image of a photo that has no transformation, by the rule of
-    // ThumbnailCache.generate_for_untransformed_photo(), as a ThumbnailSizeRule
+    // The sizes of the thumbnails of a photo with no transformation: the rule of generate_for_untransformed_photo()
     public static void thumbnail_sizes_of_image(int width, int height, out int[] widths, out int[] heights) {
         split(ThumbnailCache.untransformed_thumbnail_sizes(Dimensions(width, height)), out widths, out heights);
     }
@@ -100,9 +87,8 @@ public class PhotoAnalyzer {
         }
     }
 
-    // Fills the row, the keywords and the metadata of the analysis of a photo of any format from what the bytes
-    // tell. `dim` is the size of the image in the file: the dimensions of the metadata are not to be trusted,
-    // they can lie or not be present.
+    // Fills the row, the keywords and the metadata from the bytes. `dim` is the size of the image: the metadata's can
+    // lie.
     public static void describe(PhotoAnalysis analysis, FileFacts facts, ImportID import_id,
         PhotoMetadata? metadata, Dimensions dim, PhotoFileFormat format) {
         Orientation orientation = Orientation.TOP_LEFT;
@@ -157,9 +143,8 @@ public class PhotoAnalyzer {
         analysis.metadata = metadata;
     }
 
-    // Gives the analysis of a RAW file the JPEG that its camera made with it (a RAW+JPEG pair): the row of its
-    // development from what the bytes tell, whatever the developer. A JPEG whose size the bytes do not tell has no
-    // row here: the writer reads it from the copy (RawDevelopment.camera()).
+    // Gives the analysis of a RAW file the JPEG that its camera made with it: the row of its development. A JPEG whose
+    // size the bytes do not tell has no row here: the writer reads it from the copy (RawDevelopment.camera()).
     private static void add_camera_jpeg(PhotoAnalysis analysis, FileFacts jpeg) {
         int width = 0, height = 0;
         if (!JpegScaled.dimensions(jpeg.contents.get_data(), out width, out height))
@@ -181,10 +166,8 @@ public class PhotoAnalyzer {
         analysis.camera_backing = backing;
     }
     
-    // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason the report gives for it.
-    // `path` is the file's, for the messages and the readers that need one. `camera_jpeg` is the JPEG that the
-    // camera made with a RAW file (a RAW+JPEG pair), read by the caller; the thumbnails of a pair are not made here
-    // (PhotoAnalysis.pair).
+    // Never throws: a file that cannot be imported is a PhotoAnalysis with the reason for the report. `camera_jpeg` is
+    // the JPEG of a pair, read by the caller; the thumbnails of a pair are not made here (PhotoAnalysis.pair).
     //
     // NOTE: This method is thread-safe.
     public static PhotoAnalysis analyze(string path, FileFacts facts, ImportID import_id, FileFacts? camera_jpeg = null) {
@@ -215,7 +198,6 @@ public class PhotoAnalyzer {
             return analysis;
         }
         
-        // verify basic mechanics of photo: RGB 8-bit encoding
         if (detected.colorspace != Gdk.Colorspace.RGB || detected.channels < 3 || detected.bits_per_channel != 8) {
             message("Not importing %s: Unsupported color format", path);
             analysis.result = ImportResult.UNSUPPORTED_FORMAT;
@@ -233,8 +215,7 @@ public class PhotoAnalyzer {
             return analysis;
         }
         
-        // the thumbnails by the format that the bytes have, which is the row's (a file whose name says another
-        // format is imported as what it is)
+        // by the format of the bytes, not of the name: a file is imported as what it is
         switch (format) {
             case PhotoFileFormat.JFIF:
                 analysis.result = make_jpeg_thumbnails(analysis, path, facts);
@@ -253,9 +234,8 @@ public class PhotoAnalyzer {
         return analysis;
     }
     
-    // The thumbnails of a JPEG: at the DCT scale of the first one, or, for a picture that is smaller than its
-    // thumbnails (they are scaled up) or that libjpeg cannot make RGB of (glycin decodes it), by the reader of the
-    // format, as the thumbnails of the other formats are made.
+    // The thumbnails of a JPEG: at the DCT scale of the first one; a small or non-RGB picture goes to the reader of the
+    // format.
     private static ImportResult make_jpeg_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
             JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) analysis.row.orientation);
@@ -271,8 +251,7 @@ public class PhotoAnalyzer {
         return make_thumbnails(analysis, reader, PhotoFileFormat.JFIF);
     }
     
-    // The thumbnails of a RAW file: from the JPEG that the camera embeds, as a JPEG's are; any other preview, or none,
-    // by the RAW reader.
+    // The thumbnails of a RAW file: from the JPEG the camera embeds; any other preview, or none, by the RAW reader.
     private static ImportResult make_raw_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
             GRaw.Processor processor = new GRaw.Processor();
@@ -297,9 +276,9 @@ public class PhotoAnalyzer {
         return make_thumbnails(analysis, reader, PhotoFileFormat.RAW);
     }
     
-    // The thumbnails of a picture that a reader gives, by the code that makes them from a file, and encoded. A photo
-    // that can be written in its own format (a PNG, a TIFF, a BMP) keeps its thumbnails in it, as pixbufs for the
-    // thumbnail writer; the others are JPEG files, with any alpha laid over white.
+    // The thumbnails of a picture that a reader gives, made by the code that makes them from a file, and encoded. A
+    // photo that can be written in its own format keeps pixbufs for the thumbnail writer; the others are JPEG files,
+    // with alpha laid over white.
     private static ImportResult make_thumbnails(PhotoAnalysis analysis, PhotoFileReader reader,
         PhotoFileFormat format) {
         Thumbnails thumbnails = new Thumbnails();
@@ -313,11 +292,9 @@ public class PhotoAnalyzer {
     }
     
     // The thumbnails of a RAW+JPEG pair (PhotoAnalysis.pair), which the writer makes once it has developed the RAW
-    // file, from the image that the photo shows: `development` is what the default developer gave
-    // (RawDevelopment.make()), and for CAMERA the image is `camera`, the camera JPEG's development (null if the JPEG
-    // was not written), made from `jpeg`, its bytes, or else its file. If that image cannot be read, the thumbnails
-    // are the RAW file's own, as for a RAW file alone. `analysis` gets them; not SUCCESS if they cannot be made (the
-    // result of the error).
+    // file, from the image that the photo shows: `development` is what the default developer gave; for CAMERA the image
+    // is `camera` (null if the JPEG was not written), made from `jpeg` or its file. If it cannot be read, the
+    // thumbnails are the RAW file's own. Not SUCCESS if they cannot be made.
     //
     // NOTE: This method is thread-safe.
     public static ImportResult make_pair_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts, FileFacts? jpeg,
@@ -334,8 +311,7 @@ public class PhotoAnalyzer {
         return make_raw_thumbnails(analysis, path, facts);
     }
     
-    // The thumbnails of the JPEG that the camera made with a RAW file, from its bytes, as a JPEG's are; false if they
-    // cannot be made that way
+    // The thumbnails of the camera JPEG of a pair, from its bytes; false if they cannot be made that way
     private static bool make_camera_jpeg_thumbnails(PhotoThumbnails target, string path, Bytes jpeg,
         BackingPhotoRow backing) {
         try {
@@ -353,7 +329,8 @@ public class PhotoAnalyzer {
         return true;
     }
     
-    // The thumbnails of a development of a RAW file, from its file, as ThumbnailCache.generate_for_untransformed_photo()
+    // The thumbnails of a development of a RAW file, from its file, as
+    // ThumbnailCache.generate_for_untransformed_photo()
     // makes them; false if they cannot be made. `path` names the photo in the log.
     private static bool make_development_thumbnails(PhotoThumbnails target, string path, BackingPhotoRow backing,
         RawDeveloper developer) {
@@ -376,8 +353,7 @@ public class PhotoAnalyzer {
         return true;
     }
     
-    // Keeps `thumbnails` in `target`, as pixbufs or encoded (see make_thumbnails()). Not SUCCESS if they cannot be
-    // encoded.
+    // Keeps `thumbnails` in `target`, as pixbufs or encoded. Not SUCCESS if they cannot be encoded.
     private static ImportResult keep_thumbnails(PhotoThumbnails target, Thumbnails thumbnails, PhotoFileFormat format) {
         if (Photo.thumbnail_format_for(format) != PhotoFileFormat.JFIF) {
             target.pixbufs = thumbnails;

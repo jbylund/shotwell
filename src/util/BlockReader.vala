@@ -3,15 +3,12 @@
  */
 
 // Reads a file once, from the front to the end, in large blocks, and hands every block to a
-// function (C2 of docs/import-performance-plan.md). The function can hash the bytes, write them
-// somewhere, or both: whatever needs the contents of the file gets them from this one read,
-// instead of every user reading the file again.
+// function (C2 of docs/import-performance-plan.md). Whatever needs the contents of the file (a hash,
+// a write) gets them from this one read.
 //
-// The blocks are large (1 MB): with the 64 KB reads that md5_file() and content_hash_file() make,
-// a RAW file of 20 MB is 320 read() calls. The file is declared as read sequentially, so the kernel
-// reads ahead further. The buffer is allocated once per call and reused, so a call holds one block
-// of memory however large the file is. Calls from several threads at the same time are fine: they
-// share nothing.
+// The blocks are large (1 MB) to save read() calls, and the file is declared as read sequentially.
+// The buffer is allocated once per call and reused. Calls from several threads at the same time are
+// fine: they share nothing.
 public class BlockReader {
     public const size_t BLOCK_SIZE = 1024 * 1024;
 
@@ -28,9 +25,8 @@ public class BlockReader {
         return read_blocks(path, null, func, cancellable, block_size);
     }
 
-    // The same, but the blocks are read straight into `target`, one after the other, and `func` (if
-    // there is one) gets the part of `target` that each block is in, which stays valid: the whole
-    // file is in `target` at the end, and no block is copied. Stops at the end of `target`, so a
+    // The same, but the blocks are read straight into `target`, and `func` (if there is one) gets the
+    // part of `target` that each block is in, which stays valid. Stops at the end of `target`, so a
     // file that is longer than it is not read to its end; the number of bytes read tells.
     public static int64 read_file_into(string path, uint8[] target, BlockFunc? func = null,
         Cancellable? cancellable = null, size_t block_size = BLOCK_SIZE) throws Error {
@@ -45,10 +41,9 @@ public class BlockReader {
         if (fd < 0)
             throw make_error(path, Posix.errno);
 
-        // the whole file, read from front to end; an error here only means no read ahead
+        // an error here only means no read ahead
         Posix.posix_fadvise(fd, 0, 0, Posix.POSIX_FADV_SEQUENTIAL);
 
-        // one block that is reused, unless the blocks are read into the target
         uint8[]? buffer = (target == null) ? new uint8[block_size] : null;
         int64 total = 0;
         try {
@@ -109,7 +104,6 @@ public class BlockReader {
         }
     }
 
-    // The error of `errno_value` (an IOError), with the path in its message
     public static Error make_error(string path, int errno_value) {
         Error error = IOError.from_errno(errno_value);
 

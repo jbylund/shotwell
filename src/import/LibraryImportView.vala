@@ -2,14 +2,12 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// What the library has, for ImportDecision.decide(): its collections and tables, and the contents of the files of
-// this import seen so far
+// What the library has, for ImportDecision.decide(), and the contents of the files of this import seen so far
 public class LibraryImportView : Object, ImportLibraryView {
-    // the index of the workers: the contents the library had when the import started, and the first file of each
-    // contents in this import
+    // for the workers: the contents the library had at the start, and the first file of each contents in this import
     public ImportIndex index { get; private set; }
     
-    // Reads the contents the library has, for the index: make it when the import starts
+    // Make it when the import starts
     public LibraryImportView() {
 #if NO_DUPE_DETECTION
         index = new ImportIndex(new Gee.HashSet<string>(), null, false);
@@ -29,7 +27,6 @@ public class LibraryImportView : Object, ImportLibraryView {
 #endif
     }
     
-    // The contents the library has, of photos and videos in any state
     private static Gee.HashSet<string> get_known_hashes() {
         Gee.HashSet<string> known = PhotoTable.get_instance().get_all_xxh3();
         known.add_all(VideoTable.get_instance().get_all_xxh3());

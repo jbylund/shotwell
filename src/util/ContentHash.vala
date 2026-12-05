@@ -2,9 +2,8 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// The hash that identifies the content of a file or of a block of bytes: the full hash of a
-// photo or video, the hash of an EXIF thumbnail, the hash of a camera preview. Every place
-// that computes one goes through here, so the algorithm is chosen in a single place.
+// The hash that identifies the content of a file or of a block of bytes. Every place that computes
+// one goes through here, so the algorithm is chosen in a single place.
 
 // XXH3 (128 bits, written as the 32 hex characters of its canonical form) of data that arrives in pieces, for
 // callers that read the file themselves
@@ -21,7 +20,6 @@ public class ContentHasher {
     }
 }
 
-// The XXH3 of a local file, from one read of it in large blocks (BlockReader)
 public string content_hash_file(File file) throws Error {
 #if BENCHMARK
     var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
@@ -71,7 +69,7 @@ public class ContentHashes {
         return false;
     }
     
-    // The same as matches(), except that two empty hashes are the same too
+    // As matches(), but two empty hashes are the same
     public bool same_as(ContentHashes? other) {
         if (other == null)
             return is_empty();
@@ -100,7 +98,6 @@ public class ContentHashesBuilder {
             md5.update((uchar[]) data, length);
     }
     
-    // Valid once
     public ContentHashes get_hashes() {
         return new ContentHashes(xxh3.get_string(), (md5 != null) ? md5.get_string() : null);
     }

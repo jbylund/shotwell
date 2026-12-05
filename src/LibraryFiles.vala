@@ -34,8 +34,7 @@ private File? generate_unique_file(string basename, MediaMetadata? metadata, Dat
     return global::generate_unique_file(dir, newbasename, out collision);
 }
 
-// The date folder of the library for a file, made if it is not there: by the creation time in `metadata`, else by
-// `ts` (which probably comes from the file's modified time), else by the current time.
+// The date folder of the library for a file, made if it is not there
 private File make_folder_for(MediaMetadata? metadata, DateTime? ts) throws Error {
     DateTime? timestamp = ts;
     if (metadata != null) {
@@ -131,10 +130,8 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     return dest;
 }
 
-// One file of a unit that the import writes into the library (write_unit()): its bytes, the name it has outside
-// the library, and the file whose attributes it is given (as File.copy() with ALL_METADATA gives them), or null: a
-// camera's file has none of its own.
-// `contents` is null for a file that was streamed into its claimed name (write_claimed()).
+// One file of a unit that write_unit() writes. `attributes_of` is the file whose attributes it is given, or
+// null (a camera's file). `contents` is null for a file that was streamed into its claimed name.
 public class UnitFile {
     public string basename;
     public Bytes? contents;
@@ -147,20 +144,19 @@ public class UnitFile {
     }
 }
 
-// Writes a unit of files (a master, and the files that go with it, such as the JPEG of a RAW+JPEG pair) from the
-// bytes in memory into the library, in one flow, whatever their source:
+// Writes a unit of files (a master, and the files that go with it, such as the JPEG of a RAW+JPEG pair) from
+// memory into the library:
 //
-// 1. It names the unit. The master, the first of `files`, gets the date folder (make_folder_for(), from `metadata`
-//    and `time`) and its own name; every other file takes the master's stem with its own extension, next to it.
-//    The names are made lower-case if that is set (convert_basename()).
-// 2. It claims the names together (generate_unique_unit(), `named` told of each one first): a collision numbers the
-//    stem of the whole unit.
-// 3. It blacklists the files from the LibraryMonitor, where they stay for the caller to take off (the import: when
-//    the photo is in the collections of the library), and writes the bytes.
-// 4. It gives each file the attributes of its `attributes_of`, and adds 0600 (user read and write) to its mode.
+// 1. It names the unit. The master, the first of `files`, gets the date folder and its own name; every other
+//    file takes the master's stem with its own extension, next to it.
+// 2. It claims the names together (`named` is told of each one first): a collision numbers the stem of the
+//    whole unit.
+// 3. It blacklists the files from the LibraryMonitor, where they stay for the caller to take off, and writes
+//    the bytes.
+// 4. It gives each file the attributes of its `attributes_of`, and adds 0600 to its mode.
 //
 // Returns the files in the order of `files`. If a file cannot be written, the files of the unit are deleted and
-// taken off the blacklist, and the error is thrown.
+// the error is thrown.
 //
 // This function is thread-safe.
 public File[] write_unit(UnitFile[] files, MediaMetadata? metadata, DateTime? time, ClaimFunc? named = null)
@@ -174,7 +170,7 @@ public File[] write_unit(UnitFile[] files, MediaMetadata? metadata, DateTime? ti
     return dests;
 }
 
-// write_unit() up to the write: the names of the unit, claimed and blacklisted, in the order of `basenames`
+// write_unit() up to the write: the names of the unit, claimed and blacklisted
 public File[] claim_unit(string[] basenames, MediaMetadata? metadata, DateTime? time, ClaimFunc? named = null)
     throws Error {
     File dir = make_folder_for(metadata, time);
@@ -197,13 +193,11 @@ public File[] claim_unit(string[] basenames, MediaMetadata? metadata, DateTime? 
     return dests;
 }
 
-// The date folder that write_unit() puts a unit in, made if it is not there
 public File folder_for(MediaMetadata? metadata, DateTime? time) throws Error {
     return make_folder_for(metadata, time);
 }
 
-// The rest of write_unit(): writes the files that have contents into their claimed names. If one cannot be written,
-// the files of the unit are deleted and taken off the blacklist, and the error is thrown.
+// The rest of write_unit(): writes the files that have contents into their claimed names.
 public void write_claimed(File[] dests, UnitFile[] files) throws Error {
     try {
         for (int i = 0; i < files.length; i++) {
@@ -216,7 +210,6 @@ public void write_claimed(File[] dests, UnitFile[] files) throws Error {
             try {
                 dest.delete(null);
             } catch (Error delete_err) {
-                // nothing more to do about it
             }
             LibraryMonitor.unblacklist_file(dest);
         }
@@ -235,8 +228,7 @@ private void write_file(File dest, UnitFile file) throws Error {
     finish_file(dest, file.attributes_of);
 }
 
-// Gives a file that was written into the library the attributes of `attributes_of` (as File.copy() with
-// ALL_METADATA gives them) if there is one, and adds 0600 to its mode
+// Gives `dest` the attributes of `attributes_of` (as File.copy() with ALL_METADATA does) if there is one
 public void finish_file(File dest, File? attributes_of) {
     if (attributes_of != null) {
         try {
@@ -244,8 +236,7 @@ public void finish_file(File dest, File? attributes_of) {
                 FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
             dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
         } catch (Error err) {
-            // File.copy() does not fail for the attributes either. An attribute that the file system cannot
-            // set (the list has a few like that) is reported after all the others have been set.
+            // as File.copy() does not fail for it: the others are set before this is reported
             if (!(err is IOError.NOT_SUPPORTED))
                 warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
                     dest.get_path(), err.message);
@@ -255,7 +246,6 @@ public void finish_file(File dest, File? attributes_of) {
     make_writable(dest);
 }
 
-// Adds 0600 (user read and write) to the mode of a file
 private void make_writable(File dest) {
     try {
         FileInfo info = dest.query_info(FileAttribute.UNIX_MODE, FileQueryInfoFlags.NONE);

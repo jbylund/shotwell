@@ -2,19 +2,14 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// Puts the results of work that finishes in any order back into the order the work was started in.
+// Puts the results of work that finishes in any order back into the order the work was started in. Each piece of
+// work gets a sequence number when it starts. Its thread calls put() with the number and the result, in any order.
+// One consumer takes the results in the order of the numbers.
 //
-// Each piece of work gets a sequence number when it is started: 0, 1, 2 and so on, one number
-// once. Its thread calls put() with the number and the result, in any order. One consumer takes
-// the results in the order of the numbers.
+// The thread that hands out the numbers calls wait_for_room() before each one, so that the results that wait for a
+// slow piece of work are limited, and close() with the count at the end. After the last one, take() returns null.
 //
-// The thread that hands out the numbers calls wait_for_room() before it hands out the next one,
-// so that the results that wait for a slow piece of work are limited, and close() with the number
-// of numbers it handed out; after the last one, take() returns null. Results must therefore be of
-// a type that can be null (objects).
-//
-// A consumer that must not block (a main loop) sets an arrival function: it is called when the next
-// number arrives, and after close(), and the consumer then takes with take_until() and a deadline
+// A consumer that must not block (a main loop) sets an arrival function, and takes with take_until() and a deadline
 // that has passed.
 public delegate void ReorderArrivalFunc();
 
@@ -23,8 +18,8 @@ public class ReorderBuffer<G> {
     private Cond arrived = Cond();
     private Cond advanced = Cond();
 
-    // slots[i] is the result of the sequence number next + i; null until it has arrived. Created in the
-    // constructor: a field initializer would run before the type of G is known
+    // slots[i] is the result of the sequence number next + i; created in the constructor, as the type of G is not known
+    // before
     private Gee.ArrayList<G?> slots;
     private int64 next = 0;
     private int64 total = -1;
@@ -36,16 +31,15 @@ public class ReorderBuffer<G> {
         slots = new Gee.ArrayList<G?>();
     }
 
-    // The function is called with the lock of the buffer held: it must not call into the buffer.
+    // The function is called with the lock held: it must not call into the buffer.
     public void set_arrival_func(owned ReorderArrivalFunc? func) {
         mutex.lock();
         arrival_func = (owned) func;
         mutex.unlock();
     }
 
-    // Blocks while `sequence` is `room` or more ahead of the next number to be taken. For the thread that
-    // hands out the numbers, in order: then at most `room` numbers are out at a time, and put() can be used
-    // by threads that finish in any order without waiting.
+    // Blocks while `sequence` is `room` or more ahead of the next number to be taken. For the thread that hands out the
+    // numbers: put() then never waits.
     public void wait_for_room(int64 sequence, int64 room) {
         assert(room > 0);
 
@@ -81,9 +75,8 @@ public class ReorderBuffer<G> {
         return take_until(int64.MAX, out timed_out);
     }
 
-    // Like take(), but gives up when the monotonic clock (get_monotonic_time()) reaches
-    // deadline_us: timed_out is then true and the result null. For a consumer that has something
-    // else to do when the next number is slow, such as handing on what it already has.
+    // Like take(), but gives up when get_monotonic_time() reaches deadline_us: timed_out is then true and the result
+    // null.
     public G? take_until(int64 deadline_us, out bool timed_out) {
         timed_out = false;
 

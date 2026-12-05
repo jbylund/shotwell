@@ -18,8 +18,8 @@ public class ByteBudget {
         this.limit = limit;
     }
 
-    // Waits while too much is held, and holds `bytes`. With a cancellable, the wait stops when it is cancelled (it
-    // is looked at every 100 ms): false, and nothing is held.
+    // Waits while too much is held, and holds `bytes`. With a cancellable, the wait stops when it is cancelled: false,
+    // nothing held.
     public bool acquire(int64 bytes, Cancellable? cancellable = null) {
         mutex.lock();
         while (held > 0 && held + bytes > limit) {
@@ -58,9 +58,7 @@ public class ByteBudget {
     }
 }
 
-// The bytes of one file in a ByteBudget. They are given back by release(), or when the hold is
-// freed, whichever comes first, and only once, so a file that is dropped on the way cannot keep
-// them.
+// The bytes of one file in a ByteBudget. They are given back once, by release() or when the hold is freed.
 public class BudgetHold {
     private ByteBudget budget;
     private int64 bytes;

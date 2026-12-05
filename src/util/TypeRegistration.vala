@@ -4,21 +4,17 @@
 // Vala registers the GType of a class that has no base class the first time the class is used, with
 // g_type_register_fundamental (g_type_fundamental_next (), ...). The two calls are not atomic: if two
 // threads register two such classes at the same moment they get the same type id, one registration
-// fails (the type is 0), and the g_once_init_leave_pointer of that class then never leaves, so that
-// the next thread that uses the class waits for ever.
+// fails, and the next thread that uses the class waits for ever.
 //
 // The classes that the threads of the import and of the library monitor use first are registered here,
-// on the main thread, before any thread is started. A class that a thread is the first to use must be
-// listed; the list is the classes that a headless import of JPEGs, RAW files, RAW+JPEG pairs, other
-// formats and videos registers on a thread (found by logging the calls of g_type_register_fundamental
-// of an import, see docs/startup-time-notes.md). In a -Dbenchmark build a registration on another thread
-// after this function stops the process with the name of the class (util/type-registration-check.c), so
-// that a missing entry is a failure of the benchmark and the equivalence matrix, not a hang.
+// on the main thread, before any thread is started. The list is what a headless import of every file
+// format registers on a thread (docs/startup-time-notes.md). In a -Dbenchmark build a registration on
+// another thread after this function stops the process with the name of the class
+// (util/type-registration-check.c), so that a missing entry fails the benchmark and does not hang.
 namespace TypeRegistration {
 
 public void register_types_used_by_threads() {
-    // The get_type functions are declared G_GNUC_CONST, so the C compiler drops a call whose value
-    // is not used: every value is checked.
+    // G_GNUC_CONST: the C compiler drops a call whose value is not used, so every value is checked.
     Type[] types = {
         typeof(ImportList),
         typeof(BudgetHold),
@@ -63,7 +59,6 @@ public void register_types_used_by_threads() {
         assert(type != Type.INVALID);
 
 #if BENCHMARK
-    // from here on a registration on any other thread stops the process (util/type-registration-check.c)
     set_main_thread();
 #endif
 }

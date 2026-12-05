@@ -2,15 +2,13 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// What an import made in the library for one of its files: the files it wrote (a copy, the copy of the JPEG of a
-// pair, a download, the development of a RAW file, the thumbnails). Each file goes into the import's journal when
-// it is recorded (`journal`). When the file is not imported, undo() deletes them, in the reverse of the order they
-// were made. A file that the import did not make (one imported where it is) is
+// What an import made in the library for one of its files: a copy, a download, the development of a RAW
+// file, the thumbnails. Each file goes into the import's journal (`journal`). When the file is not imported,
+// undo() deletes them, last made first. A file that the import did not make (one imported where it is) is
 // never in the record, so it is never deleted.
 //
-// The files that the writers left blacklisted from the LibraryMonitor (held(): the files in the library, which the
-// monitor is not to take for new ones before the photo is in the collections of the library) are taken off it by
-// `release`, by release() or by undo().
+// Held files are left blacklisted from the LibraryMonitor, so that it does not take them for new files before
+// the photo is in the collections. release() and undo() take them off the blacklist.
 //
 // The record is filled on a worker of the pipeline and undone or released on the main context, one after the other:
 // the queues of the pipeline order them.
@@ -31,13 +29,12 @@ public class ImportMadeFiles {
         this.release_func = (owned) release;
     }
 
-    // A file that the import writes, before it is written
     public void add(File file) {
         record(file);
         tell(file);
     }
 
-    // Into the journal only: a name about to be claimed, which may be given back
+    // A name about to be claimed, which may be given back: into the journal only
     public void tell(File file) {
         if (journal != null)
             journal(file);
@@ -48,15 +45,13 @@ public class ImportMadeFiles {
         files.add(file);
     }
 
-    // A file that was written and that its writer left blacklisted
     public void hold(File file) {
         if (held == null)
             held = new Gee.ArrayList<File>(file_equal);
         held.add(file);
     }
 
-    // A name that the record gives up (a streamed file moved to another name): out of the record and off the
-    // blacklist
+    // A name that the record gives up (a streamed file moved to another name)
     public void forget(File file) {
         files.remove(file);
         if (held != null && held.remove(file) && release_func != null)
@@ -69,7 +64,6 @@ public class ImportMadeFiles {
         }
     }
     
-    // Takes the held files off the blacklist
     public void release() {
         if (held == null)
             return;
@@ -81,8 +75,7 @@ public class ImportMadeFiles {
         held = null;
     }
 
-    // Deletes the files of the record, from the last to the first, but `kept` (a file the library uses after all),
-    // empties it, and releases the held files
+    // `kept` is a file the library uses after all
     public void undo(File? kept = null) {
         for (int i = files.size - 1; i >= 0; i--) {
             File file = files[i];

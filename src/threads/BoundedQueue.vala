@@ -2,14 +2,11 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// A first-in first-out queue of at most `capacity` items, for handing work from one stage of a
-// pipeline to the next.
+// A first-in first-out queue of at most `capacity` items, for handing work from one stage of a pipeline to the
+// next. put() blocks while the queue is full and take() blocks while it is empty.
 //
-// put() blocks while the queue is full and take() blocks while it is empty, so a fast stage cannot
-// run ahead of a slow one by more than the capacity.
-//
-// The producer calls close() when it has no more items. take() then hands out what is left and
-// returns null after that. Items must therefore be of a type that can be null (objects).
+// The producer calls close() when it has no more items. take() then hands out what is left and returns null after
+// that, so items must be of a type that can be null (objects).
 public class BoundedQueue<G> {
     private Mutex mutex = Mutex();
     private Cond not_full = Cond();

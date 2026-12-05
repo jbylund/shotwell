@@ -2,33 +2,27 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-// Which files of an import are a RAW file and its JPEG from the camera. A RAW file and a JPEG are a pair when
-// they are in the same folder and have the same name without the extension (IMG_0001.CR2 and IMG_0001.JPG);
-// the pair is imported as one photo that has the JPEG as the development that the camera made.
+// Which files of an import are a RAW file and its JPEG from the camera. They are a pair when they are in the
+// same folder and have the same name without the extension (IMG_0001.CR2 and IMG_0001.JPG). The pair is
+// imported as one photo that has the JPEG as the development that the camera made.
 //
-// A name is ambiguous when its folder has more than one RAW file or more than one JPEG of it (IMG_1.CR2, IMG_1.JPG
-// and IMG_1.JPEG): nothing in the names says which JPEG the camera made with the RAW file, and a wrong guess would
-// hide a JPEG inside a photo that is not its own. None of the files of an ambiguous name is paired; each is a file of
-// its own.
+// A name is ambiguous when its folder has more than one RAW file or more than one JPEG of it: nothing says
+// which JPEG the camera made, and a wrong guess would hide a JPEG inside a photo that is not its own. No file
+// of an ambiguous name is paired.
 //
-// This is a function of the names only, so that every source of files (a folder, a list of files given to the
-// import, a camera) pairs them in the same way, and so that it is tested alone. The import's listing pairs the
-// files of every source with it (ImportList.find_pairs()), and the camera's page shows the pairs it gives.
+// This is a function of the names only, so that every source of files pairs them in the same way and it is
+// tested alone (ImportList.find_pairs() uses it).
 public class RawJpegPairing {
     public delegate bool ExtensionTest(string extension);
     
-    // Finds the pairs among `paths` (full paths of files). `ambiguous` gets the folder and name (without the
-    // extension) of each name that is not paired because it is ambiguous, for the caller to report.
-    //
     // Returns, for each RAW file that has a JPEG, the index in `paths` of the RAW file and of its JPEG.
+    // `ambiguous` gets the folder and name (without the extension) of each ambiguous name, for the caller to report.
     public static Gee.Map<int, int> find_pairs(Gee.List<string> paths, ExtensionTest is_raw, ExtensionTest is_jpeg,
         Gee.List<string>? ambiguous = null) {
-        // the RAW files and the JPEGs of each folder and name, in the order of `paths`
         Gee.HashMap<string, Gee.ArrayList<int>> raws = new Gee.HashMap<string, Gee.ArrayList<int>>();
         Gee.HashMap<string, Gee.ArrayList<int>> jpegs = new Gee.HashMap<string, Gee.ArrayList<int>>();
         Gee.ArrayList<string> names = new Gee.ArrayList<string>();
         for (int ctr = 0; ctr < paths.size; ctr++) {
-            // the extension is after the last dot; a name that only begins with a dot has none
             string stem;
             string? extension;
             disassemble_filename(Path.get_basename(paths.get(ctr)), out stem, out extension);

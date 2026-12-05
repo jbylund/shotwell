@@ -3,9 +3,8 @@
  */
 
 // The files of an import: what its jobs give, in order, a folder walked with the rules of FolderWalk, and the
-// RAW+JPEG pairs found (RawJpegPairing), for every source. A file that a job downloads when its turn comes (a camera)
-// is a request for the path the job has it under; ImportRequest.prepare() downloads it. What goes wrong while listing
-// is in `failures`, with the result the import reports for it.
+// RAW+JPEG pairs found (RawJpegPairing). A file that a job downloads (a camera) is a request for the path the
+// job has it under. What goes wrong while listing is in `failures`.
 public class ImportList {
     public Gee.List<ImportRequest> requests = new Gee.ArrayList<ImportRequest>();
     public uint64 total_bytes = 0;
@@ -14,12 +13,12 @@ public class ImportList {
     private Cancellable? cancellable;
     private ImportResult abort_result = ImportResult.SUCCESS;
     
-    // the listings of all the imports, one at a time (made by the first start())
+    // one listing at a time
     private static Workers? workers = null;
     
-    // Lists the files of `jobs` on a worker thread (ImportListJob), and gives the list to `listed` on the main loop,
-    // once: also when `cancellable` is cancelled first, with what was listed until then. While it lists, `working`
-    // is called every 125 ms on the main loop. `owner` is held until then. Call it on the main loop.
+    // Lists the files of `jobs` on a worker thread, and gives the list to `listed` on the main loop, once: also
+    // when `cancellable` is cancelled first, with what was listed until then. While it lists, `working` is
+    // called on the main loop. `owner` is held until then. Call it on the main loop.
     public static void start(Object owner, Gee.Iterable<BatchImportJob> jobs, Cancellable cancellable,
         owned ImportListedFunc listed, owned SourceFunc working) {
         if (workers == null)
@@ -57,8 +56,7 @@ public class ImportList {
 #endif
     }
     
-    // A job or a file that the listing does not import, for `err` if it is one. The first abort is the result of
-    // every job after it.
+    // The first abort is the result of every job after it.
     private void fail(BatchImportResult result, Error? err = null) {
         bool first_abort = result.result.is_abort() && abort_result == ImportResult.SUCCESS;
         if (err != null)
@@ -142,8 +140,7 @@ public class ImportList {
         }
     }
     
-    // A request that is not imported, with `result`: it is reported as a failure of the listing, and its bytes are
-    // not in the total of the progress
+    // A request that is not imported: a failure of the listing, and its bytes are not in the total of the progress
     private void refuse(ImportRequest request, ImportResult result) {
         total_bytes -= request.listed_size;
         fail(new BatchImportResult(request.job, request.file, request.job.get_source_identifier(),
@@ -151,8 +148,8 @@ public class ImportList {
     }
     
 #if BENCHMARK
-    // For the equivalence matrix: every n-th request fails (SHOTWELL_FAIL_EVERY), or is skipped as a file that is not
-    // one (SHOTWELL_SKIP_EVERY), counted in the order of the files, without being read
+    // For the equivalence matrix: every n-th request fails (SHOTWELL_FAIL_EVERY) or is skipped as not a file
+    // (SHOTWELL_SKIP_EVERY)
     private void refuse_test_requests() {
         int fail_every = (int) LibraryImportStages.tuned("SHOTWELL_FAIL_EVERY");
         int skip_every = (int) LibraryImportStages.tuned("SHOTWELL_SKIP_EVERY");
@@ -173,9 +170,7 @@ public class ImportList {
     }
 #endif
     
-    // The pairs of RAW files and JPEGs among `paths` (RawJpegPairing), with the extensions of the formats that
-    // Shotwell knows: what the import pairs, and what the camera's page shows as pairs. The names that are
-    // ambiguous are logged.
+    // RawJpegPairing with the extensions of the formats that Shotwell knows. Ambiguous names are logged.
     public static Gee.Map<int, int> find_pairs(Gee.List<string> paths) {
         Gee.ArrayList<string> ambiguous = new Gee.ArrayList<string>();
         Gee.Map<int, int> pairs = RawJpegPairing.find_pairs(paths,
@@ -189,7 +184,6 @@ public class ImportList {
         return pairs;
     }
     
-    // A RAW file and the JPEG of its camera are one request: the JPEG is the association of the RAW file
     private void pair_files() {
         Gee.List<string> paths = new Gee.ArrayList<string>();
         foreach (ImportRequest request in requests)
@@ -208,7 +202,6 @@ public class ImportList {
             is_paired_jpeg[pair.value] = true;
         }
         
-        // the others keep their order
         Gee.List<ImportRequest> kept = new Gee.ArrayList<ImportRequest>();
         for (int i = 0; i < requests.size; i++) {
             if (!is_paired_jpeg[i])
@@ -219,12 +212,9 @@ public class ImportList {
 
 }
 
-// What ImportList.start() gives on the main loop: the list, once, also when the listing was cancelled
 public delegate void ImportListedFunc(ImportList list, bool cancelled);
 
-// Lists the files of an import on a worker thread, and gives the list to the main loop (ImportList.start())
 public class ImportListJob : BackgroundJob {
-    // the time between two calls of `working` while it lists
     private const int WORKING_MSEC = 125;
     
     private ImportList? list = null;
@@ -246,8 +236,7 @@ public class ImportListJob : BackgroundJob {
         list = new ImportList(jobs, get_cancellable());
     }
     
-    // on the main loop, when the job is done or cancelled. A job cancelled before it ran has no list: its list is
-    // made here, which fails every job of the import as cancelled and reads nothing.
+    // A job cancelled before it ran has no list: it is made here, which fails every job as cancelled.
     private static void on_listed(BackgroundJob background_job) {
         ImportListJob job = (ImportListJob) background_job;
         Source.remove(job.working_id);
