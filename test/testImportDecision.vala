@@ -233,7 +233,7 @@ void the_library_decides_in_its_order() {
         f.analyzed = false;
     });
     row("not read: the disk failed", "FAILED DISK_FAILURE BY_SOURCE warning", (f, l, o) => {
-        f.error = new IOError.FAILED("short read");
+        f.error = new IOError.FAILED("Input/output error");
         f.hashes = null;
         f.analyzed = false;
     });

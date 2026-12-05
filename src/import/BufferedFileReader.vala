@@ -2,6 +2,12 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
+// A file that is not the size it had when the reader looked at it: it changed while it was read. It is a failure of
+// the file (ImportResult.convert_error() gives FILE_ERROR), not of the disk.
+public errordomain FileReadError {
+    CHANGED
+}
+
 // The reader stage of the import (docs/import-pipeline-design.md, P1 and P2): reads a file once, in large
 // blocks straight into one buffer, and hashes each block as it arrives. What comes out is a FileFacts
 // that holds the whole file, so nothing after this has to read the file again.
@@ -11,8 +17,8 @@
 // let through alone (ByteBudget does that). The hold goes with the FileFacts.
 public class BufferedFileReader {
     // Reads the file at `path`. `budget` can be null (the bytes are then not counted). Throws if the file
-    // cannot be read, if it is not the size it had when it was looked at (it changed while it was read),
-    // or if the cancellable is cancelled; in every case nothing is left held in the budget.
+    // cannot be read, if it changed while it was read (FileReadError.CHANGED), or if the cancellable is
+    // cancelled; in every case nothing is left held in the budget.
     //
     // `extra_bytes` are held in the budget with the file, for a file that may be read with it
     // (read_member()), so that a reader never holds one file and waits for room for the other.
@@ -46,8 +52,7 @@ public class BufferedFileReader {
                 builder.update(block, length);
             }, cancellable);
             
-            if (read != size)
-                throw new IOError.FAILED("%s: %s bytes were read of %s", path, read.to_string(), size.to_string());
+            check_unchanged(path, size, read);
         } catch (Error err) {
             if (hold != null)
                 hold.release();
@@ -65,6 +70,16 @@ public class BufferedFileReader {
         ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
         builder.update(facts.contents.get_data(), facts.contents.length);
         facts.hashes = builder.get_hashes();
+    }
+    
+    // Throws FileReadError.CHANGED if the file is not `size` bytes long, as it was when it was looked at before it was
+    // read: `read` bytes of it were read (into a buffer of `size` bytes, so a file that grew reads `size`), and it is
+    // looked at again
+    private static void check_unchanged(string path, int64 size, int64 read) throws FileReadError {
+        int64 now = (read == size) ? size_of(path) : read;
+        if (read != size || now != size)
+            throw new FileReadError.CHANGED("%s: changed while it was read: %s bytes when it was looked at, %s now",
+                path, size.to_string(), now.to_string());
     }
     
     // The size of a regular file, or 0 if it is not one or cannot be looked at
@@ -90,8 +105,7 @@ public class BufferedFileReader {
             int64 read = BlockReader.read_file_into(path, data, (block, length) => {
                 builder.update(block, length);
             }, cancellable);
-            if (read != size)
-                throw new IOError.FAILED("%s: %s bytes were read of %s", path, read.to_string(), size.to_string());
+            check_unchanged(path, size, read);
             
             return new FileFacts(size, 0, builder.get_hashes(), new Bytes.take((owned) data));
         } catch (Error err) {
