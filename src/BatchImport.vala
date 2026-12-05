@@ -47,9 +47,8 @@ public class BatchImport : Object {
     private bool completed = false;
     private int file_imports_to_perform = -1;
     private int file_imports_completed = 0;
-    private Cancellable? cancellable = null;
+    private Cancellable cancellable = new Cancellable();
     private ulong last_preparing_ms = 0;
-    private Gee.HashSet<File> skipset;
     // what the library has, for decide(), from the start of the import
     private LibraryImportView? library = null;
     private bool untrash_duplicates = true;
@@ -106,23 +105,12 @@ public class BatchImport : Object {
     public signal void import_complete(ImportManifest manifest, BatchImportRoll import_roll);
 
     public BatchImport(Gee.Iterable<BatchImportJob> jobs, string name, ImportReporter? reporter,
-        Gee.ArrayList<BatchImportJob>? prefailed = null,
-        Gee.ArrayList<BatchImportJob>? pre_already_imported = null,
-        Cancellable? cancellable = null, BatchImportRoll? import_roll = null,
-        ImportManifest? skip_manifest = null) {
+        Gee.ArrayList<BatchImportJob>? pre_already_imported = null, BatchImportRoll? import_roll = null) {
         this.jobs = jobs;
         this.name = name;
         this.reporter = reporter;
-        this.manifest = new ImportManifest(prefailed, pre_already_imported);
-        this.cancellable = (cancellable != null) ? cancellable : new Cancellable();
+        this.manifest = new ImportManifest(pre_already_imported);
         this.import_roll = import_roll != null ? import_roll : new BatchImportRoll();
-        
-        if (skip_manifest != null) {
-            skipset = new Gee.HashSet<File>(file_hash, file_equal);
-            foreach (MediaSource source in skip_manifest.imported) {
-                skipset.add(source.get_file());
-            }
-        }
         
         // watch for user exit in the application
         Application.get_instance().exiting.connect(user_halt);
@@ -255,7 +243,7 @@ public class BatchImport : Object {
         starting();
         
         // list the files of the import in the background, and report that it is preparing while it lists
-        ImportList.start(this, jobs, skipset, cancellable, on_listed, () => {
+        ImportList.start(this, jobs, cancellable, on_listed, () => {
             report_progress(0);
             
             return true;

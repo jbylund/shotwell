@@ -12,26 +12,23 @@ public class ImportList {
     public Gee.List<BatchImportResult> failures = new Gee.ArrayList<BatchImportResult>();
     
     private Cancellable? cancellable;
-    private Gee.Set<File>? skip;
     private ImportResult abort_result = ImportResult.SUCCESS;
     
     // the listings of all the imports, one at a time (made by the first start())
     private static Workers? workers = null;
     
-    // Lists the files of `jobs` on a worker thread (ImportListJob), leaving out the ones in `skip`, and gives the
-    // list to `listed` on the main loop, once: also when `cancellable` is cancelled first, with what was listed
-    // until then. While it lists, `working` is called every 125 ms on the main loop. `owner` is held until then.
-    // Call it on the main loop.
-    public static void start(Object owner, Gee.Iterable<BatchImportJob> jobs, Gee.Set<File>? skip,
-        Cancellable cancellable, owned ImportListedFunc listed, owned SourceFunc working) {
+    // Lists the files of `jobs` on a worker thread (ImportListJob), and gives the list to `listed` on the main loop,
+    // once: also when `cancellable` is cancelled first, with what was listed until then. While it lists, `working`
+    // is called every 125 ms on the main loop. `owner` is held until then. Call it on the main loop.
+    public static void start(Object owner, Gee.Iterable<BatchImportJob> jobs, Cancellable cancellable,
+        owned ImportListedFunc listed, owned SourceFunc working) {
         if (workers == null)
             workers = new Workers(1, false);
-        workers.enqueue(new ImportListJob(owner, jobs, skip, cancellable, (owned) listed, (owned) working));
+        workers.enqueue(new ImportListJob(owner, jobs, cancellable, (owned) listed, (owned) working));
     }
     
-    // Lists the files of `jobs`, leaving out the ones in `skip`. Call from a thread that can wait for the folders.
-    public ImportList(Gee.Iterable<BatchImportJob> jobs, Gee.Set<File>? skip, Cancellable? cancellable) {
-        this.skip = skip;
+    // Lists the files of `jobs`. Call from a thread that can wait for the folders.
+    public ImportList(Gee.Iterable<BatchImportJob> jobs, Cancellable? cancellable) {
         this.cancellable = cancellable;
         
         foreach (BatchImportJob job in jobs) {
@@ -110,7 +107,7 @@ public class ImportList {
                     (folder, err) => {
                         fail_with(job, folder, folder.get_path(), folder.get_path(), err);
                     },
-                    skip, cancellable);
+                    cancellable);
             } catch (Error err) {
                 fail_with(job, dir, job.get_source_identifier(), dir.get_path(), err);
             }
@@ -118,10 +115,6 @@ public class ImportList {
             // if did not get the file size, do so now
             if (!determined_size)
                 total_bytes += query_total_file_size(file_or_dir, cancellable);
-            
-            // a file that is to be skipped is not given
-            if (file_or_dir != null && skip != null && skip.contains(file_or_dir))
-                return;
             
             // a file that is there is given as it is; a download, under the path the job has it under
             File? file = null;
@@ -194,23 +187,21 @@ public class ImportListJob : BackgroundJob {
     
     private ImportList? list = null;
     private Gee.Iterable<BatchImportJob> jobs;
-    private Gee.Set<File>? skip;
     private ImportListedFunc listed;
     private uint working_id = 0;
     
     // on the main loop, which calls `working` from now on
-    public ImportListJob(Object owner, Gee.Iterable<BatchImportJob> jobs, Gee.Set<File>? skip,
-        Cancellable cancellable, owned ImportListedFunc listed, owned SourceFunc working) {
+    public ImportListJob(Object owner, Gee.Iterable<BatchImportJob> jobs, Cancellable cancellable,
+        owned ImportListedFunc listed, owned SourceFunc working) {
         base (owner, on_listed, cancellable, on_listed);
         
         this.jobs = jobs;
-        this.skip = skip;
         this.listed = (owned) listed;
         working_id = Timeout.add(WORKING_MSEC, (owned) working);
     }
     
     public override void execute() {
-        list = new ImportList(jobs, skip, get_cancellable());
+        list = new ImportList(jobs, get_cancellable());
     }
     
     // on the main loop, when the job is done or cancelled. A job cancelled before it ran has no list: its list is
@@ -219,7 +210,7 @@ public class ImportListJob : BackgroundJob {
         ImportListJob job = (ImportListJob) background_job;
         Source.remove(job.working_id);
         if (job.list == null)
-            job.list = new ImportList(job.jobs, job.skip, job.get_cancellable());
+            job.list = new ImportList(job.jobs, job.get_cancellable());
         job.listed(job.list, job.is_cancelled());
     }
 }

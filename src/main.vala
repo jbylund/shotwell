@@ -291,7 +291,7 @@ void library_exec(string[] mounts) {
 private bool do_system_pictures_import = false;
 private bool do_external_import = false;
 
-public void run_system_pictures_import(ImportManifest? external_exclusion_manifest = null) {
+public void run_system_pictures_import() {
     if (!do_system_pictures_import)
         return;
 
@@ -300,8 +300,7 @@ public void run_system_pictures_import(ImportManifest? external_exclusion_manife
     
     LibraryWindow library_window = (LibraryWindow) AppWindow.get_instance();
     
-    BatchImport batch_import = new BatchImport(jobs, "startup_import",
-        report_system_pictures_import, null, null, null, null, external_exclusion_manifest);
+    BatchImport batch_import = new BatchImport(jobs, "startup_import", report_system_pictures_import);
     library_window.enqueue_batch_import(batch_import, true);
 
     library_window.switch_to_import_queue_page();

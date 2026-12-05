@@ -1411,7 +1411,7 @@ public class ImportPage : CheckerboardPage {
             local_ref = this;
             
             BatchImport batch_import = new BatchImport(jobs, dcamera.display_name, import_reporter,
-                null, already_imported);
+                already_imported);
             
             batch_import.import_complete.connect(on_import_complete);
             
@@ -1421,7 +1421,7 @@ public class ImportPage : CheckerboardPage {
         } else {
             // since failed up-front, build a fake (faux?) ImportManifest and report it here
             if (already_imported.size > 0)
-                import_reporter(new ImportManifest(null, already_imported));
+                import_reporter(new ImportManifest(already_imported));
 
             // Nothing will be imported; release the camera we acquired above.
             res = yield dcamera.shutdown();

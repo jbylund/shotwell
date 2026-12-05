@@ -9,13 +9,13 @@ void touch(string relative) throws Error {
     FileUtils.set_data(path, "x".data);
 }
 
-string[] walk(bool recurse, Gee.Set<File>? skip = null, string? only_extension = null) throws Error {
+string[] walk(bool recurse, string? only_extension = null) throws Error {
     var found = new Gee.ArrayList<string>();
     var failed = new Gee.ArrayList<string>();
     FolderWalk.walk(File.new_for_path(root), recurse,
         (file) => { return only_extension == null || file.get_basename().has_suffix(only_extension); },
         (file, size) => { assert(size == 1); found.add(file.get_path().substring(root.length + 1)); },
-        (folder, err) => { failed.add(folder.get_path()); }, skip);
+        (folder, err) => { failed.add(folder.get_path()); });
     assert(failed.size == 0);
     found.sort();
 
@@ -35,7 +35,6 @@ void takes_the_files_of_the_folders_below() throws Error {
 void leaves_out_what_it_should() throws Error {
     root = DirUtils.make_tmp("folderwalk-XXXXXX");
     touch("keep.jpg");
-    touch("skipme.jpg");
     touch("notes.txt");
     touch(".hidden/h.jpg");
     touch("nomedia/n.jpg");
@@ -45,11 +44,8 @@ void leaves_out_what_it_should() throws Error {
     FileUtils.symlink("keep.jpg", Path.build_filename(root, "link.jpg"));
     FileUtils.symlink("sub", Path.build_filename(root, "linkdir"));
 
-    var skip = new Gee.HashSet<File>((f) => { return f.hash(); }, (a, b) => { return a.equal(b); });
-    skip.add(File.new_for_path(Path.build_filename(root, "skipme.jpg")));
-
-    // a hidden folder, a folder with .nomedia, links, the skip list and the files that are not wanted
-    assert(string.joinv(",", walk(true, skip, ".jpg")) == "keep.jpg,sub/ok.jpg");
+    // a hidden folder, a folder with .nomedia, links and the files that are not wanted
+    assert(string.joinv(",", walk(true, ".jpg")) == "keep.jpg,sub/ok.jpg");
 }
 
 void a_folder_that_is_not_there_is_an_error() throws Error {
@@ -72,7 +68,7 @@ void a_cancelled_walk_stops() throws Error {
         FolderWalk.walk(File.new_for_path(root), true, (f) => { return true; }, (f, s) => {
             if (++count == 3)
                 cancellable.cancel();
-        }, (d, e) => { }, null, cancellable);
+        }, (d, e) => { }, cancellable);
     } catch (IOError.CANCELLED err) {
         // either way it stops
     }

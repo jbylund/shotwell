@@ -65,19 +65,8 @@ public class ImportManifest {
     public Gee.List<BatchImportResult> all = new Gee.ArrayList<BatchImportResult>();
     public GLib.Timer timer;
     
-    public ImportManifest(Gee.List<BatchImportJob>? prefailed = null,
-        Gee.List<BatchImportJob>? pre_already_imported = null) {
+    public ImportManifest(Gee.List<BatchImportJob>? pre_already_imported = null) {
         this.timer = new Timer();
-        if (prefailed != null) {
-            foreach (BatchImportJob job in prefailed) {
-                BatchImportResult batch_result = new BatchImportResult(job, null, 
-                    job.get_source_identifier(), job.get_dest_identifier(), null,
-                    ImportResult.FILE_ERROR);
-                    
-                add_result(batch_result);
-            }
-        }
-        
         if (pre_already_imported != null) {
             foreach (BatchImportJob job in pre_already_imported) {
                 BatchImportResult batch_result = new BatchImportResult(job,
