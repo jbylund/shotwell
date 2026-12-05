@@ -9,7 +9,6 @@ internal class CameraImportJob : BatchImportJob {
     private string fulldir;
     private string filename;
     private uint64 filesize;
-    private PhotoMetadata metadata;
     private DateTime exposure_time;
     private DuplicatedFile? duplicated_file;
     
@@ -26,9 +25,6 @@ internal class CameraImportJob : BatchImportJob {
         assert(fulldir != null);
         filename = import_file.get_filename();
         filesize = import_file.get_filesize();
-        var photo_import_source = import_file as PhotoImportSource;
-        metadata = (photo_import_source != null) ?
-            photo_import_source.get_metadata() : null;
         exposure_time = import_file.get_exposure_time();
     }
     
@@ -81,10 +77,6 @@ internal class CameraImportJob : BatchImportJob {
     
     public override uint64 get_download_size() {
         return filesize;
-    }
-    
-    public override MediaMetadata? get_download_metadata() {
-        return metadata;
     }
     
     public override DateTime? get_download_time() {

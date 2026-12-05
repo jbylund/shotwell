@@ -62,11 +62,7 @@ public abstract class BatchImportJob {
     }
     
     // What the name of a download in the library is made from, as LibraryFiles.write_unit() takes it:
-    // get_basename(), and the metadata and the time that pick its folder
-    public virtual MediaMetadata? get_download_metadata() {
-        return null;
-    }
-    
+    // get_basename(), and the time of the file, which picks its folder when the metadata in its bytes has no date
     public virtual DateTime? get_download_time() {
         return null;
     }

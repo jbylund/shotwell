@@ -406,10 +406,12 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     // The files of the request in the library, its unit (the file, and the camera JPEG of a pair), written by
     // LibraryFiles.write_unit() from the bytes that were read, not by reading the files again. A copy and a
-    // download differ only in what names the unit and gives it its attributes: the source file, or what the job
-    // of a download gives (BatchImportJob.get_download_metadata(), get_download_time() and
-    // get_download_attributes()). The files go into the record before they are made under their names, and the
-    // writer leaves them blacklisted. A file that is not copied is imported where it is, with its JPEG.
+    // download are written the same way: the folder is picked by `metadata`, which was read from the bytes, and
+    // where it has no date by the time of the file (the reader's look at it, or for a download the time the job
+    // gives: BatchImportJob.get_download_time()). They differ only in the names and the attributes the files are
+    // given: their own, or what the job of a download gives (get_basename(), get_download_attributes()). The files
+    // go into the record before they are made under their names, and the writer leaves them blacklisted. A file that
+    // is not copied is imported where it is, with its JPEG.
     private void write_files(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, MediaMetadata? metadata,
         ImportWritten written) throws Error {
         ImportRequest request = item.source;
@@ -435,23 +437,11 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
                 : new LibraryFiles.UnitFile(file.get_basename(), read.contents, file);
         }
         
-        File[] files;
-        if (downloads) {
-            files = LibraryFiles.write_unit(unit, request.job.get_download_metadata(),
-                request.job.get_download_time(), written.made.add);
-        } else {
-            DateTime? time = null;
-            try {
-                time = query_file_modified(request.file);
-            } catch (Error err) {
-                critical("Unable to access file modification for %s: %s", request.file.get_path(), err.message);
-            }
-            files = LibraryFiles.write_unit(unit, metadata, time, written.made.add);
-        }
-        foreach (File file in files)
+        DateTime? time = downloads ? request.job.get_download_time() : new DateTime.from_unix_utc(facts.mtime);
+        written.files = LibraryFiles.write_unit(unit, metadata, time, written.made.add);
+        foreach (File file in written.files)
             written.made.hold(file);
         
-        written.files = files;
         // the reports name a download by its copy (BatchImport.reported_file())
         if (downloads)
             index.rename(facts.hashes.xxh3, item.sequence, written.file);
