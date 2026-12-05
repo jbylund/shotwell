@@ -1097,13 +1097,11 @@ public class PhotoTable : DatabaseTable {
     //
     // A row is matched on the hash of the algorithm that it has: by its XXH3 if it has one, and
     // otherwise by its MD5 (a legacy row, see LegacyHashes). So the MD5 in the hashes is only
-    // needed when a legacy row could be the same file. A row that has no full hash at all is
-    // matched by its thumbnail hash, in the same way.
-    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-        bool have_thumbnail = thumbnail != null && !thumbnail.is_empty();
+    // needed when a legacy row could be the same file. (Thumbnails are matched by the same rule:
+    // get_thumbnail_duplicates().)
+    private Sqlite.Statement get_duplicate_stmt(File? file, ContentHashes? full, PhotoFileFormat file_format) {
         bool have_full = full != null && !full.is_empty();
-        assert(file != null || have_thumbnail || have_full);
+        assert(file != null || have_full);
         
         Gee.ArrayList<string> values = new Gee.ArrayList<string>();
         Gee.ArrayList<string> terms = new Gee.ArrayList<string>();
@@ -1118,23 +1116,6 @@ public class PhotoTable : DatabaseTable {
                 terms.add("(xxh3 IS NULL AND md5=?)");
                 values.add(full.md5);
             }
-        }
-        
-        if (have_thumbnail) {
-            Gee.ArrayList<string> thumbnail_terms = new Gee.ArrayList<string>();
-            if (thumbnail.xxh3 != null) {
-                thumbnail_terms.add("thumbnail_xxh3=?");
-                values.add(thumbnail.xxh3);
-            }
-            
-            if (thumbnail.md5 != null) {
-                thumbnail_terms.add("(thumbnail_xxh3 IS NULL AND thumbnail_md5=?)");
-                values.add(thumbnail.md5);
-            }
-            
-            // when a full hash is given, only the rows that have none are matched by thumbnail
-            string guard = have_full ? "xxh3 IS NULL AND md5 IS NULL AND " : "";
-            terms.add("(%s(%s))".printf(guard, string.joinv(" OR ", thumbnail_terms.to_array())));
         }
         
         string sql = "SELECT id FROM PhotoTable WHERE";
@@ -1181,9 +1162,8 @@ public class PhotoTable : DatabaseTable {
         return stmt;
     }
 
-    public PhotoID[] get_duplicate_ids(File? file, ContentHashes? thumbnail, ContentHashes? full,
-        PhotoFileFormat file_format) {
-        Sqlite.Statement stmt = get_duplicate_stmt(file, thumbnail, full, file_format);
+    public PhotoID[] get_duplicate_ids(File? file, ContentHashes? full, PhotoFileFormat file_format) {
+        Sqlite.Statement stmt = get_duplicate_stmt(file, full, file_format);
         
         PhotoID[] ids = new PhotoID[0];
 
@@ -1194,6 +1174,73 @@ public class PhotoTable : DatabaseTable {
         }
 
         return ids;
+    }
+    
+    // The most hashes that one statement of get_thumbnail_duplicates() binds (999 is SQLite's limit on the
+    // parameters of a statement before 3.32)
+    private const int THUMBNAIL_BATCH = 500;
+    
+    // `legacy`: the row has no thumbnail XXH3, and `hash` is its thumbnail MD5
+    public delegate void ThumbnailFound(string hash, bool legacy, PhotoID id, PhotoFileFormat file_format);
+    
+    // The rows whose thumbnail has one of the hashes of `thumbnails`, each by the hash of the algorithm that the
+    // row has: by its thumbnail XXH3 if it has one, and otherwise by its thumbnail MD5 (a legacy row, see
+    // LegacyHashes). `found` is called for each row, with the hash that matched it. One statement for each
+    // THUMBNAIL_BATCH hashes.
+    public void get_thumbnail_duplicates(Gee.Collection<ContentHashes> thumbnails, ThumbnailFound found) {
+        Gee.HashSet<string> xxh3s = new Gee.HashSet<string>();
+        Gee.HashSet<string> md5s = new Gee.HashSet<string>();
+        foreach (ContentHashes hashes in thumbnails) {
+            if (hashes.xxh3 != null)
+                xxh3s.add(hashes.xxh3);
+            if (hashes.md5 != null)
+                md5s.add(hashes.md5);
+        }
+        
+        find_thumbnails(xxh3s, false, found);
+        find_thumbnails(md5s, true, found);
+    }
+    
+    private void find_thumbnails(Gee.Collection<string> hashes, bool legacy, ThumbnailFound found) {
+        string[] batch = {};
+        foreach (string hash in hashes) {
+            batch += hash;
+            if (batch.length == THUMBNAIL_BATCH) {
+                find_thumbnail_batch(batch, legacy, found);
+                batch = {};
+            }
+        }
+        
+        if (batch.length > 0)
+            find_thumbnail_batch(batch, legacy, found);
+    }
+    
+    private void find_thumbnail_batch(string[] batch, bool legacy, ThumbnailFound found) {
+        string[] marks = new string[batch.length];
+        for (int i = 0; i < batch.length; i++)
+            marks[i] = "?";
+        
+        string sql = legacy
+            ? "SELECT id, thumbnail_md5, file_format FROM PhotoTable WHERE thumbnail_xxh3 IS NULL AND thumbnail_md5 IN (%s)"
+            : "SELECT id, thumbnail_xxh3, file_format FROM PhotoTable WHERE thumbnail_xxh3 IN (%s)";
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2(sql.printf(string.joinv(",", marks)), -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        for (int i = 0; i < batch.length; i++) {
+            res = stmt.bind_text(i + 1, batch[i]);
+            assert(res == Sqlite.OK);
+        }
+        
+        res = stmt.step();
+        while (res == Sqlite.ROW) {
+            found(stmt.column_text(1), legacy, PhotoID(stmt.column_int64(0)),
+                PhotoFileFormat.unserialize(stmt.column_int(2)));
+            res = stmt.step();
+        }
+        
+        if (res != Sqlite.DONE)
+            fatal("find_thumbnail_batch", res);
     }
     
     public void update_backlinks(PhotoID photo_id, string? backlinks) throws DatabaseError {

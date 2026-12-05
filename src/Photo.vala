@@ -1504,15 +1504,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         return false;
     }
     
-    protected static PhotoID[]? get_duplicate_ids(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-#if !NO_DUPE_DETECTION
-        return PhotoTable.get_instance().get_duplicate_ids(file, thumbnail, full, file_format);
-#else
-        return null;
-#endif
-    }
-    
     // Conforms to GetDatabaseSourceKey
     public static int64 get_photo_key(DataSource source) {
         return ((LibraryPhoto) source).get_photo_id().id;
@@ -5286,25 +5277,46 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         base.destroy();
     }
     
-    public static bool has_nontrash_duplicate(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-        return get_nontrash_duplicate(file, thumbnail, full, file_format).is_valid();
+    // The photo in the library, not in the trash, whose thumbnail has `thumbnail`'s hashes and whose format is
+    // `file_format` (any, if it is UNKNOWN), or an invalid id: find_nontrash_thumbnail_duplicates() for one
+    public static PhotoID get_nontrash_thumbnail_duplicate(ContentHashes thumbnail, PhotoFileFormat file_format) {
+        ThumbnailQuery query = new ThumbnailQuery(thumbnail, file_format);
+        Gee.ArrayList<ThumbnailQuery> queries = new Gee.ArrayList<ThumbnailQuery>();
+        queries.add(query);
+        find_nontrash_thumbnail_duplicates(queries);
+        
+        return query.found;
     }
     
-    public static PhotoID get_nontrash_duplicate(File? file, ContentHashes? thumbnail,
-        ContentHashes? full, PhotoFileFormat file_format) {
-        PhotoID[]? ids = get_duplicate_ids(file, thumbnail, full, file_format);
-        
-        if (ids == null || ids.length == 0)
-            return PhotoID(); // return an invalid PhotoID
-        
-        foreach (PhotoID id in ids) {
-            LibraryPhoto photo = LibraryPhoto.global.fetch(id);
-            if (photo != null && !photo.is_trashed())
-                return id;
+    // Sets the `found` of each query to the photo of the smallest id in the library, not in the trash, whose
+    // thumbnail has the query's hashes (PhotoTable.get_thumbnail_duplicates()) and whose format is the query's
+    // (any, if it is UNKNOWN), or to an invalid id
+    public static void find_nontrash_thumbnail_duplicates(Gee.Collection<ThumbnailQuery> queries) {
+        Gee.HashMultiMap<string, ThumbnailQuery> by_xxh3 = new Gee.HashMultiMap<string, ThumbnailQuery>();
+        Gee.HashMultiMap<string, ThumbnailQuery> by_md5 = new Gee.HashMultiMap<string, ThumbnailQuery>();
+        Gee.ArrayList<ContentHashes> thumbnails = new Gee.ArrayList<ContentHashes>();
+        foreach (ThumbnailQuery query in queries) {
+            query.found = PhotoID();
+            if (query.thumbnail.xxh3 != null)
+                by_xxh3.set(query.thumbnail.xxh3, query);
+            if (query.thumbnail.md5 != null)
+                by_md5.set(query.thumbnail.md5, query);
+            thumbnails.add(query.thumbnail);
         }
         
-        return PhotoID();
+#if !NO_DUPE_DETECTION
+        PhotoTable.get_instance().get_thumbnail_duplicates(thumbnails, (hash, legacy, id, file_format) => {
+            LibraryPhoto? photo = global.fetch(id);
+            if (photo == null || photo.is_trashed())
+                return;
+            
+            foreach (ThumbnailQuery query in (legacy ? by_md5 : by_xxh3).get(hash)) {
+                if ((query.file_format == PhotoFileFormat.UNKNOWN || query.file_format == file_format)
+                    && (!query.found.is_valid() || id.id < query.found.id))
+                    query.found = id;
+            }
+        });
+#endif
     }
 
     protected override bool has_user_generated_metadata() {
@@ -5514,3 +5526,15 @@ public class LibraryPhotoSourceHoldingTank : MediaSourceHoldingTank {
     }
 }
 
+// A question for LibraryPhoto.find_nontrash_thumbnail_duplicates(): the hashes of a thumbnail and the format of its
+// photo, and the answer
+public class ThumbnailQuery {
+    public ContentHashes thumbnail;
+    public PhotoFileFormat file_format;
+    public PhotoID found = PhotoID();
+    
+    public ThumbnailQuery(ContentHashes thumbnail, PhotoFileFormat file_format) {
+        this.thumbnail = thumbnail;
+        this.file_format = file_format;
+    }
+}

@@ -267,6 +267,10 @@ class ImportPreview : MediaSourceItem {
     
     private DuplicatedFile? duplicated_file;
     
+    // The library's answer for this preview's thumbnail while the page asks about all of them at once
+    // (ImportPage.with_thumbnail_answers()), and null otherwise
+    private ThumbnailQuery? thumbnail_answer = null;
+    
     public ImportPreview(ImportSource source) {
         base(source, Dimensions(), source.get_name(), null);
         
@@ -317,13 +321,14 @@ class ImportPreview : MediaSourceItem {
             PhotoFileFormat file_format = photo_import_source.get_file_format();
             
             // ignore trashed duplicates
-            if (preview_hashes != null && !preview_hashes.is_empty()
-                && LibraryPhoto.has_nontrash_duplicate(null, preview_hashes, null, file_format)) {
-                
-                duplicated_file = DuplicatedFile.create_from_photo_id(
-                    LibraryPhoto.get_nontrash_duplicate(null, preview_hashes, null, file_format));
-                
-                return true;
+            if (preview_hashes != null && !preview_hashes.is_empty()) {
+                PhotoID duplicate = (thumbnail_answer != null) ? thumbnail_answer.found
+                    : LibraryPhoto.get_nontrash_thumbnail_duplicate(preview_hashes, file_format);
+                if (duplicate.is_valid()) {
+                    duplicated_file = DuplicatedFile.create_from_photo_id(duplicate);
+                    
+                    return true;
+                }
             }
             
             // Because gPhoto doesn't reliably return thumbnails for RAW files, and because we want
@@ -377,6 +382,21 @@ class ImportPreview : MediaSourceItem {
         }
         
         return false;
+    }
+    
+    // The question for the library about this preview's thumbnail, kept as its answer until forget_thumbnail();
+    // null if the preview has no thumbnail hashes
+    public ThumbnailQuery? ask_thumbnail() {
+        PhotoImportSource? photo_import_source = get_import_source() as PhotoImportSource;
+        ContentHashes? preview_hashes = (photo_import_source != null) ? photo_import_source.get_preview_hashes() : null;
+        thumbnail_answer = (preview_hashes != null && !preview_hashes.is_empty())
+            ? new ThumbnailQuery(preview_hashes, photo_import_source.get_file_format()) : null;
+        
+        return thumbnail_answer;
+    }
+    
+    public void forget_thumbnail() {
+        thumbnail_answer = null;
     }
     
     public DuplicatedFile? get_duplicated_file() {
@@ -527,7 +547,13 @@ public class ImportPage : CheckerboardPage {
         }
     }
     
+    // How many times a second, at most, the page applies its filters again when the library changes. An import
+    // changes the library once for each batch of photos that it adds, many times a second.
+    private const int LIBRARY_REFRESHES_PER_SECOND = 5;
+    
     private SourceCollection import_sources = null;
+    private uint library_refresh_id = 0;
+    private int64 library_refreshed_us = 0;
     private Gtk.Label camera_label = new Gtk.Label(null);
     private Gtk.CheckButton hide_imported;
     private Gtk.Button cancel_refresh_button;
@@ -751,7 +777,60 @@ public class ImportPage : CheckerboardPage {
     }
     
     private void on_media_added_removed() {
-        search_filter.refresh();
+        if (library_refresh_id != 0)
+            return;
+        
+        int64 wait_ms = (library_refreshed_us + 1000000 / LIBRARY_REFRESHES_PER_SECOND - get_monotonic_time()) / 1000;
+        if (wait_ms <= 0) {
+            refresh_for_library();
+            
+            return;
+        }
+        
+        library_refresh_id = Timeout.add((uint) wait_ms, () => {
+            library_refresh_id = 0;
+            refresh_for_library();
+            
+            return false;
+        });
+    }
+    
+    private void refresh_for_library() {
+        library_refreshed_us = get_monotonic_time();
+        with_thumbnail_answers(is_hiding_imported(), () => search_filter.refresh());
+    }
+    
+    private bool is_hiding_imported() {
+        return get_view().is_view_filter_installed(hide_imported_filter);
+    }
+    
+    private delegate void Refilter();
+    
+    // Runs `refilter`, which applies the filters again. If `hiding` (the filter of "Hide imported" is installed, or
+    // `refilter` installs it), the library is asked about the thumbnails of all the previews at once first
+    // (LibraryPhoto.find_nontrash_thumbnail_duplicates()), and not once for each preview.
+    private void with_thumbnail_answers(bool hiding, Refilter refilter) {
+        if (!hiding) {
+            refilter();
+            
+            return;
+        }
+        
+        Gee.ArrayList<ImportPreview> previews = new Gee.ArrayList<ImportPreview>();
+        Gee.ArrayList<ThumbnailQuery> queries = new Gee.ArrayList<ThumbnailQuery>();
+        foreach (DataObject object in get_view().get_all_unfiltered()) {
+            ImportPreview preview = (ImportPreview) object;
+            ThumbnailQuery? query = preview.ask_thumbnail();
+            previews.add(preview);
+            if (query != null)
+                queries.add(query);
+        }
+        
+        LibraryPhoto.find_nontrash_thumbnail_duplicates(queries);
+        refilter();
+        
+        foreach (ImportPreview preview in previews)
+            preview.forget_thumbnail();
     }
 
     private void on_display_titles(GLib.SimpleAction action, Variant? value) {
@@ -771,7 +850,7 @@ public class ImportPage : CheckerboardPage {
 
     private void on_camera_refreshed(Object? object, AsyncResult res) {
         try_refreshing_camera.end(res);
-        hide_imported_filter.refresh();
+        with_thumbnail_answers(is_hiding_imported(), () => hide_imported_filter.refresh());
     }
 
     public override void ready() {
@@ -1333,7 +1412,7 @@ public class ImportPage : CheckerboardPage {
     private void on_hide_imported(GLib.SimpleAction action, Variant? value) {
         var active = value.get_boolean();
         if (active)
-            get_view().install_view_filter(hide_imported_filter);
+            with_thumbnail_answers(true, () => get_view().install_view_filter(hide_imported_filter));
         else
             get_view().remove_view_filter(hide_imported_filter);
         
