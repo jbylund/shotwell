@@ -65,6 +65,10 @@ for n in range(new):
     if sample["md5"] is not None:
         # only for builds that write an MD5; the v2 import writes none
         row["md5"] = "%032x" % rnd.getrandbits(128)
+    # contents and a thumbnail of its own, as in a real library: the import's index has an entry for each photo
+    for column in ("xxh3", "thumbnail_xxh3"):
+        if sample.get(column) is not None:
+            row[column] = "%032x" % rnd.getrandbits(128)
     rows.append((pid,) + tuple(row[c] for c in columns))
 with conn:
     conn.executemany(event_insert, events)
