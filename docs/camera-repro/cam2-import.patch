@@ -23,9 +23,7 @@
          Posix._exit(0);   // not exit(): pool threads may still run exiv2 and exit() destroys its static tables
      }
  
-@@ -1608,6 +1615,15 @@
-     }
- 
+@@ -1610,4 +1617,13 @@
      private void on_import_complete() {
 +        // BENCH-ONLY
 +        if (Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {
@@ -37,8 +35,6 @@
 +        }
 +
          // The camera is intentionally left open after a successful import so the user can
-         // optionally delete the imported files from it (see delete_from_camera_async()).  The
-         // session is released when the DiscoveredCamera is disposed.
 @@ -1615,6 +1631,19 @@
      }
      
