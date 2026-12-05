@@ -147,6 +147,17 @@ are for the machine above and are to be measured again on others.
   the same folder reads nothing) is a cheap addition to the same index and is listed as P15.
 - **Test.** The results equal those of the `PhotoTable` duplicate queries on a test database (plan C3), and
   the corpus with 50 duplicates in the batch gives the same winners as the old import.
+- **As built (2026-12-05).** No index outlives an import. `ImportIndex` is made when an import starts, from the
+  XXH3 of every photo and video of the library in any state (`PhotoTable`/`VideoTable.get_all_xxh3()`), and it
+  knows the first file of each contents in the import. A worker leaves a file alone (no analysis, no copy, no
+  thumbnails) whose contents it has; the read and the hash are still made (P15 is not built). The committer, on
+  the main thread and in file order, asks the database once per file what a duplicate means:
+  `DatabaseTable.get_duplicate_row_ids()` (the path, or the same XXH3, or the same MD5 for a legacy row; the name
+  and the format of the file do not count), then the trash and the offline photos and videos in memory. A later
+  file of the import is reported as a duplicate of an earlier one only once that one is imported. The camera
+  page asks the thumbnail hashes of all its previews in one query per refresh
+  (`PhotoTable.get_thumbnail_duplicates()`), at most 5 refreshes a second. The monitor has its own index
+  (`library-monitor-discovery-notes.md`).
 
 ### P7. Memory and queues are bounded, and everything can be cancelled
 
@@ -199,6 +210,11 @@ are for the machine above and are to be measured again on others.
   and applies them in groups.
 - **Test.** The counters of the main thread include everything that runs on it, not only the import
   callbacks (F2).
+- **As built (2026-12-05).** The main thread reads no file and hashes nothing, but it does ask the database per
+  file: `decide()` (in file order, from the reorder buffer) with one duplicate query, then the row of each
+  imported file (`LibraryPhoto.import_create()`, `Video.import_create()`). The rows go into the collections in
+  batches, every 125 ms (`BatchImport.flush_handed_over()`). At P8 (3,000 files into a library of 100,000) the
+  main thread's callbacks take 1.76 s of an import of about 1.8 s, so it is not below 10%.
 
 ### P11. The result does not depend on the timing
 
@@ -219,6 +235,10 @@ are for the machine above and are to be measured again on others.
   only after the harness was changed to see them.
 - **Design.** [proposed] The harness of `import-measurements/` (`scenario.sh`, the perf and timeline
   modes, `dbdiff.py`, `cmp.py`, `floorbench.c`) moves into the tree with the code.
+- **As built (2026-12-05).** The counters (`BenchCounters`) and the hooks of the tests are compiled only into the
+  benchmark build (`-Dbenchmark`, `#if BENCHMARK`), not into every build. The harness is in the tree, in
+  `build-aux/bench` (`run.sh`, `equiv-matrix.sh`, `crash-check.sh`, `observers.py`, `invariants.py`) and
+  `docs/import-measurements` (P8).
 
 ### P13. The cost that the kernel charges for reading is looked at on purpose
 
@@ -249,6 +269,8 @@ are for the machine above and are to be measured again on others.
 - **Design.** [proposed] The same index as P6, keyed by path as well; the rule is the one of the library
   monitor's moved-file detection (`library-monitor-discovery-notes.md`).
 - **Risk.** [open] A file that changed and kept its size and mtime. The monitor accepts the same risk.
+- **As built (2026-12-05).** Not built. A known file is read and hashed; only the analysis and the write are
+  skipped (P6). A file refused by its name (not a photo or a video) is refused by the listing and not read.
 
 ### P16. Writes are few, together, and told to the monitor
 
@@ -261,6 +283,11 @@ are for the machine above and are to be measured again on others.
 - **Design.** [proposed] A single suppression mechanism for the monitor (today a blacklist of files, used in
   several places) replaced by "the import's manifest". In place is a writer that does not write the copy;
   nothing else differs.
+- **As built (2026-12-05).** A worker writes each unit when it is done with it, not in batches: the copy (or the
+  download) and the camera JPEG of a pair in one call (`LibraryFiles.write_unit()`), the development of a RAW
+  file, and the thumbnails under the id that the row is to have. The monitor's blacklist stays: the files are on
+  it from their names on, until the photo is in the collections. What an import wrote is in its journal
+  (`ImportJournal`), so that a failed unit, or a crash, can be undone (`ImportMadeFiles`).
 
 ### P17. One failure does not stop the others
 
@@ -312,6 +339,13 @@ with `ready_files`, `ready_thumbnails`, `display_imported_queue` and `ready_sour
 A file is read from the device once in step 3. Nothing after it reads the file: not for the hash, not for
 the metadata, not for the preview, not for the copy.
 
+**As built (2026-12-05).** There is no known filter (P15). The listing (`ImportList`) walks the folders, pairs
+the RAW files with their JPEGs, and refuses a file given by itself that is not a photo or a video by its name;
+a camera's files are downloaded into memory one at a time, in order, by the thread that hands the units out.
+The duplicate check is the first thing the analysis does (`LibraryImportStages.analyze()`, against
+`ImportIndex`). The committer decides each file with `ImportDecision.decide()` and asks the database (P6, P10).
+The comment at the top of `src/import/ImportPipeline.vala` describes the threads.
+
 **Failure and cancellation** at any step release the buffer and the budget (the hold of P7) and report the
 file; the writer removes what it has written for that file.
 
@@ -323,7 +357,7 @@ other). Videos can stay on their present path in the first versions.
 
 ## 5. Interfaces [proposed]
 
-**Out of date.** What was built is `ImportPipeline<A>`, `ImportItem`, `ImportStages<A>` (with `wants_associated()`), `FileFacts`, `PhotoAnalyzer` and `ImportIndex`, not the `ImportSource`, `Decoder` and `HashIndex` sketched below; the folder, the camera and the benchmark's lazy jobs all give `ImportRequest`s through `ImportList`, and no common source interface was needed. The threads of the pipeline, what each may touch, how `write()` is undone and how cancel works are described at the top of `src/import/ImportPipeline.vala`; read that, not this section.
+**Out of date.** What was built is `ImportPipeline<S, A, W>`, `ImportItem<S, A, W>` (the one record of a unit in flight: its reads, its analysis, what was written, its error), `ImportStages<S, A, W>` (with `member_count()`, `member_path()` and `wants_member()` for the members of a unit), `FileFacts`, `PhotoAnalyzer`, `ImportIndex` and `ImportDecision.decide()`, not the `ImportSource`, `Decoder` and `HashIndex` sketched below; the folder, the camera and the benchmark's lazy jobs all give `ImportRequest`s through `ImportList`, and no common source interface was needed. The threads of the pipeline, what each may touch, how `write()` is undone and how cancel works are described at the top of `src/import/ImportPipeline.vala`; read that, not this section.
 
 Sketches in Vala; the point is how few they are.
 
@@ -383,6 +417,9 @@ checked:
 
 - The meaning of a duplicate: the full hash, the thumbnail hash for rows that have no full hash, duplicates
   inside a batch, tombstones, offline and trashed photos (resurrected, not imported twice).
+  **As built (2026-12-05):** the full hash (XXH3, or MD5 for a legacy row) or the path; the format by the file's
+  name does not count (the owner's, one-way round). The import does not match by the thumbnail hash; the camera
+  page does, to hide what is imported. A tombstone of a file that is imported is resurrected.
 - The pairing of a RAW file with its JPEG, the three developers (`CAMERA`, `EMBEDDED`, `SHOTWELL`) and
   the choice between them.
 - The import roll and the events, the tags (hierarchical keywords included, PR 55), the ratings and titles

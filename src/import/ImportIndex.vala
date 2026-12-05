@@ -8,8 +8,8 @@
 // the same folder is all the work there is.
 //
 // It is a filter and not the decision: the committer, on the main thread and in the order of the files,
-// still asks the library what a duplicate means (trash, offline, tombstones; docs/import-pipeline-design.md,
-// section 7), and is the one that gives the result of each file. So a file can be a duplicate here and not
+// still asks the library what a duplicate means (trash, offline; docs/import-pipeline-design.md, P6), and is the
+// one that gives the result of each file. So a file can be a duplicate here and not
 // there (the photo was deleted meanwhile), and the other way round (the first of two files with the same
 // contents finished later than the second one); the first is a failure the committer reports, the second a
 // copy the committer deletes.
