@@ -7,7 +7,8 @@ set -uo pipefail
 build="$1"; out="$2"
 if [ -n "${KEEP_DIR:-}" ]; then
     # the run is made in KEEP_DIR, so that the paths in its database are the paths of the kept library
-    run_dir="$KEEP_DIR"; rm -rf "$run_dir"; mkdir -p "$run_dir"
+    # REUSE_DIR=1 keeps what is there (a library to run again)
+    run_dir="$KEEP_DIR"; if [ -z "${REUSE_DIR:-}" ]; then rm -rf "$run_dir"; mkdir -p "$run_dir"; fi
     trap 'kill ${weston_pid:-0} 2>/dev/null; rm -rf "$run_dir/runtime"' EXIT
 else
     run_dir="$(mktemp -d /tmp/camrun.XXXXXX)"
