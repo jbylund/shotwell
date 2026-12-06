@@ -246,7 +246,7 @@ public class BatchImport : Object {
         cancellable.cancelled.connect(() => { pipeline_cancellable.cancel(); });
         
         LibraryImportView library = new LibraryImportView();
-        pipeline = LibraryImportStages.start_pipeline(requests, import_roll.import_id, library.index, journal,
+        pipeline = LibraryImportStages.start_pipeline(requests, import_roll.import_id, library, journal,
             pipeline_cancellable);
         committer = new ImportCommit(library, manifest, handover, cancellable, pipeline_cancellable,
             untrash_duplicates, mark_duplicates_online, file_reported, report_progress);

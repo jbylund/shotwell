@@ -90,8 +90,8 @@ public class ImportRequest : Object {
     }
     
     // The file is copied into the library when it is written: never a file that is in the library directory already
-    public bool copies_file() {
-        return copy_to_library && !file.has_prefix(AppDirs.get_import_dir());
+    public bool copies_file(LibraryFiles.Naming naming) {
+        return copy_to_library && !file.has_prefix(naming.library);
     }
 }
 
@@ -203,6 +203,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     
     private ImportID import_id;
     private RawDeveloper default_raw_developer;
+    private LibraryFiles.Naming naming;
     private ImportIndex index;
     private ImportJournal journal;
     private int64 large_bytes;
@@ -215,10 +216,11 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     private int disk_full_at = 0;
 #endif
     
-    private LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, ImportIndex index,
-        ImportJournal journal, int64 large_bytes) {
+    private LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, LibraryFiles.Naming naming,
+        ImportIndex index, ImportJournal journal, int64 large_bytes) {
         this.import_id = import_id;
         this.default_raw_developer = default_raw_developer;
+        this.naming = naming;
         this.index = index;
         this.journal = journal;
         this.large_bytes = large_bytes;
@@ -246,11 +248,12 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // Starts the pipeline of the import of `requests`. A file that is there is given as it is; a download is made when
     // its turn comes, on the thread that orders the files (a camera gives one at a time).
     public static ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten> start_pipeline(
-        Gee.List<ImportRequest> requests, ImportID import_id, ImportIndex index, ImportJournal journal,
+        Gee.List<ImportRequest> requests, ImportID import_id, LibraryImportView library, ImportJournal journal,
         Cancellable cancellable) {
         int64 large_bytes = tuned("SHOTWELL_LARGE_FILE_MB", LARGE_FILE_MB, 1 << 20) * 1024 * 1024;
         LibraryImportStages stages = new LibraryImportStages(import_id,
-            Config.Facade.get_instance().get_default_raw_developer(), index, journal, large_bytes);
+            Config.Facade.get_instance().get_default_raw_developer(), library.naming, library.index, journal,
+            large_bytes);
         var items = new Gee.ArrayList<ImportItem<ImportRequest, ImportAnalysis, ImportWritten>>();
         foreach (ImportRequest request in requests) {
             if (request.downloads)
@@ -323,7 +326,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     public override FileFacts stream_member(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> item, int member,
         string path, bool with_md5, Cancellable cancellable) throws Error {
         ImportRequest request = item.source;
-        if (!request.copies_file())
+        if (!request.copies_file(naming))
             return BufferedFileReader.stream(path, null, with_md5, cancellable);
         
         FileFacts? first = item.facts_of(0);
@@ -368,7 +371,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // The names the members of a unit have in the library before the date of its metadata is known: in the folder of
     // `time`, which is the folder of the unit when its metadata has the same day or no date (write_files())
     private File[] claim_guess(ImportRequest request, DateTime? time, ImportMadeFiles made) throws Error {
-        File[] names = LibraryFiles.claim_unit(unit_basenames(request), null, time, made.tell);
+        File[] names = LibraryFiles.claim_unit(naming, unit_basenames(request), null, time, made.tell);
         foreach (File name in names) {
             made.record(name);
             made.hold(name);
@@ -485,7 +488,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             members[member] = request.file_of(member);
         written.files = members;
         bool downloads = request.downloads;
-        if (!downloads && !request.copies_file())
+        if (!downloads && !request.copies_file(naming))
             return;
         
         LibraryFiles.UnitFile[] unit = {};
@@ -508,7 +511,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             written.files = place_claimed(request, unit, metadata, time, claimed, written.made);
         } else {
             // the journal is told of each name before it is claimed; the record has only the names that were claimed
-            written.files = LibraryFiles.write_unit(unit, metadata, time, written.made.tell);
+            written.files = LibraryFiles.write_unit(naming, unit, metadata, time, written.made.tell);
             foreach (File file in written.files) {
                 written.made.record(file);
                 written.made.hold(file);
@@ -526,8 +529,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     private File[] place_claimed(ImportRequest request, LibraryFiles.UnitFile[] unit, MediaMetadata? metadata,
         DateTime? time, File[] claimed, ImportMadeFiles made) throws Error {
         File[] files = claimed;
-        if (!LibraryFiles.folder_for(metadata, time).equal(claimed[0].get_parent())) {
-            files = LibraryFiles.claim_unit(unit_basenames(request), metadata, time, made.tell);
+        if (!LibraryFiles.folder_for(naming, metadata, time).equal(claimed[0].get_parent())) {
+            files = LibraryFiles.claim_unit(naming, unit_basenames(request), metadata, time, made.tell);
             foreach (File file in files) {
                 made.record(file);
                 made.hold(file);
@@ -570,7 +573,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             // the photo has the camera JPEG unless the library cannot have it (Photo.add_development())
             bool has_camera = written.camera_development != null && written.camera_development.read_error == null;
             // in the record from its name on, so that an undo deletes it even when no image was written into it
-            RawDevelopment development = RawDevelopment.make(reader, default_raw_developer, has_camera,
+            RawDevelopment development = RawDevelopment.make(reader, default_raw_developer, has_camera, naming,
                 written.made.add);
             written.raw_development = development;
             

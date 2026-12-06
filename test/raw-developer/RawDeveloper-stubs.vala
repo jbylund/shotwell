@@ -70,5 +70,7 @@ namespace Util {
 }
 
 namespace LibraryFiles {
-    public string convert_basename(string basename) { return basename; }
+    public class Naming {
+        public string basename(string basename) { return basename; }
+    }
 }

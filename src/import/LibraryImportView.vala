@@ -6,9 +6,12 @@
 public class LibraryImportView : Object, ImportLibraryView {
     // for the workers: the contents the library had at the start, and the first file of each contents in this import
     public ImportIndex index { get; private set; }
+    // the settings that name the files of this import
+    public LibraryFiles.Naming naming { get; private set; }
     
     // Make it when the import starts
     public LibraryImportView() {
+        naming = new LibraryFiles.Naming();
 #if NO_DUPE_DETECTION
         index = new ImportIndex(new Gee.HashSet<string>(), null, false);
 #else

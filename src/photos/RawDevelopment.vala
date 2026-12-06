@@ -40,13 +40,13 @@ public class RawDevelopment {
     }
 
     // Chooses the developer of the RAW file that `master_reader` reads, and makes its development. `has_camera`
-    // is whether the photo has the JPEG of its camera (camera()); for CAMERA nothing is made. `named` is told of the
-    // name of the development before the file is made.
+    // is whether the photo has the JPEG of its camera (camera()); for CAMERA nothing is made. `naming` gives the name of
+    // the development, and `named` is told of it before the file is made.
     public static RawDevelopment make(PhotoFileReader master_reader, RawDeveloper wanted, bool has_camera,
-        ClaimFunc? named = null) {
+        LibraryFiles.Naming naming, ClaimFunc? named = null) {
         RawDevelopment development = new RawDevelopment(choose(wanted, has_camera,
             is_embedded_available(master_reader)));
-        development.develop(master_reader, named);
+        development.develop(master_reader, naming, named);
 
         return development;
     }
@@ -54,7 +54,7 @@ public class RawDevelopment {
     // The development of the RAW file that `master_reader` reads with `developer`, which was chosen already
     public static RawDevelopment make_with(PhotoFileReader master_reader, RawDeveloper developer) {
         RawDevelopment development = new RawDevelopment(developer);
-        development.develop(master_reader, null);
+        development.develop(master_reader, new LibraryFiles.Naming(), null);
 
         return development;
     }
@@ -81,8 +81,8 @@ public class RawDevelopment {
         return development;
     }
 
-    private void develop(PhotoFileReader master_reader, ClaimFunc? named) {
-        row = developer.develop(master_reader, named);
+    private void develop(PhotoFileReader master_reader, LibraryFiles.Naming naming, ClaimFunc? named) {
+        row = developer.develop(master_reader, naming, named);
         if (row != null)
             read();
     }

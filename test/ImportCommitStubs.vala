@@ -252,7 +252,7 @@ public class ImportRequest : Object {
         this.file = file;
     }
 
-    public bool copies_file() {
+    public bool copies_file(LibraryFiles.Naming naming) {
         return copy_to_library;
     }
 }
@@ -290,8 +290,14 @@ public class ImportWritten {
 }
 
 // What the library has for the files of a case, as ImportDecision.decide() asks it
+namespace LibraryFiles {
+    public class Naming {
+    }
+}
+
 public class LibraryImportView : Object, ImportLibraryView {
     public ImportIndex index { get; private set; }
+    public LibraryFiles.Naming naming = new LibraryFiles.Naming();
     public Object? photo = null;
     public ImportLibraryState photo_state = ImportLibraryState.REGISTERED;
     public bool duplicate_photo = false;

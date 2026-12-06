@@ -203,14 +203,14 @@ public class ImportCommit {
         return (request.downloads && outcome.written != null) ? outcome.written.file : request.file;
     }
     
-    private static ImportCase case_of(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
+    private ImportCase case_of(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         ImportRequest request = outcome.source;
         ImportCase file = new ImportCase();
         file.file = reported_file(outcome);
         file.sequence = outcome.sequence;
         file.path = file.file.get_path();
         file.is_video = request.is_video;
-        file.copied = request.copies_file() || request.downloads;
+        file.copied = request.copies_file(library.naming) || request.downloads;
         file.copy = (file.copied && outcome.written != null) ? outcome.written.file : null;
         FileFacts? read = outcome.facts_of(0);
         file.hashes = (read != null) ? read.hashes : null;

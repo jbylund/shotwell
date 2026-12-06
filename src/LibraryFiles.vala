@@ -20,22 +20,49 @@ public void select_copy_function() {
     info ("Using fallback copy: %s", use_fallback_copy_func.to_string());
 }
 
+// The settings that name the files of the library: its folder, the pattern of its date folders, and whether the names
+// are in lower case. An import reads them once, when it starts, so that every file of it is named by the same settings.
+// Read only after it is made, so any thread can use it.
+public class Naming {
+    public File library;
+    private string pattern;
+    private bool lowercase;
+    
+    public Naming() {
+        Config.Facade config = Config.Facade.get_instance();
+        library = AppDirs.get_import_dir();
+        pattern = config.get_directory_pattern();
+        if (is_string_empty(pattern))
+            pattern = config.get_directory_pattern_custom();
+        if (is_string_empty(pattern))
+            pattern = "%Y" + Path.DIR_SEPARATOR_S + "%m" + Path.DIR_SEPARATOR_S + "%d"; // default
+        lowercase = config.get_use_lowercase_filenames();
+    }
+    
+    // The date folder of `time` in the library
+    public File folder_of(DateTime time) {
+        return File.new_for_path(library.get_path() + Path.DIR_SEPARATOR_S + time.to_local().format(pattern));
+    }
+    
+    // The name in the library of a file named `basename`
+    public string basename(string basename) {
+        return lowercase ? basename.down() : basename;
+    }
+}
+
 // This method uses global::generate_unique_file_at in order to "claim" a file in the filesystem.
 // Thus, when the method returns success a file may exist already, and should be overwritten.
 //
 // This function is thread safe.
-private File? generate_unique_file(string basename, MediaMetadata? metadata, DateTime ts, out bool collision)
-    throws Error {
-    File dir = make_folder_for(metadata, ts);
+private File? generate_unique_file(Naming naming, string basename, MediaMetadata? metadata, DateTime ts,
+    out bool collision) throws Error {
+    File dir = make_folder_for(naming, metadata, ts);
     
-    // Optionally convert to lower-case.
-    string newbasename = convert_basename(basename);
-    
-    return global::generate_unique_file(dir, newbasename, out collision);
+    return global::generate_unique_file(dir, naming.basename(basename), out collision);
 }
 
 // The date folder of the library for a file, made if it is not there
-private File make_folder_for(MediaMetadata? metadata, DateTime? ts) throws Error {
+private File make_folder_for(Naming naming, MediaMetadata? metadata, DateTime? ts) throws Error {
     DateTime? timestamp = ts;
     if (metadata != null) {
         MetadataDateTime? date_time = metadata.get_creation_date_time();
@@ -46,7 +73,7 @@ private File make_folder_for(MediaMetadata? metadata, DateTime? ts) throws Error
     }
     
     // build a directory tree inside the library
-    File dir = AppDirs.get_baked_import_dir(timestamp);
+    File dir = naming.folder_of(timestamp);
     try {
         dir.make_directory_with_parents(null);
     } catch (Error err) {
@@ -58,18 +85,6 @@ private File make_folder_for(MediaMetadata? metadata, DateTime? ts) throws Error
     
     return dir;
 }
-
-// Create the basename for files in the library.
-// Depending on the setting USE_LOWERCASE_FILENAMES the basename will be converted to lower case or not
-public string convert_basename(string basename) {
-    if (Config.Facade.get_instance().get_use_lowercase_filenames()) {
-        return basename.down();
-    } else {
-        return basename;
-    }
-
-}
-
 
 // A copy of a file of the library, for LibraryPhoto.duplicate().
 //
@@ -101,7 +116,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     }
     
     bool collision;
-    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision);
+    File? dest = generate_unique_file(new Naming(), src.get_basename(), metadata, timestamp, out collision);
     if (dest == null)
         throw new FileError.FAILED("Unable to generate unique pathname for destination");
     
@@ -159,27 +174,27 @@ public class UnitFile {
 // the error is thrown.
 //
 // This function is thread-safe.
-public File[] write_unit(UnitFile[] files, MediaMetadata? metadata, DateTime? time, ClaimFunc? named = null)
-    throws Error {
+public File[] write_unit(Naming naming, UnitFile[] files, MediaMetadata? metadata, DateTime? time,
+    ClaimFunc? named = null) throws Error {
     string[] basenames = {};
     foreach (UnitFile file in files)
         basenames += file.basename;
-    File[] dests = claim_unit(basenames, metadata, time, named);
+    File[] dests = claim_unit(naming, basenames, metadata, time, named);
     write_claimed(dests, files);
     
     return dests;
 }
 
 // write_unit() up to the write: the names of the unit, claimed and blacklisted
-public File[] claim_unit(string[] basenames, MediaMetadata? metadata, DateTime? time, ClaimFunc? named = null)
-    throws Error {
-    File dir = make_folder_for(metadata, time);
+public File[] claim_unit(Naming naming, string[] basenames, MediaMetadata? metadata, DateTime? time,
+    ClaimFunc? named = null) throws Error {
+    File dir = make_folder_for(naming, metadata, time);
     string stem, master_ext;
-    disassemble_filename(convert_basename(basenames[0]), out stem, out master_ext);
+    disassemble_filename(naming.basename(basenames[0]), out stem, out master_ext);
     string?[] extensions = { master_ext };
     for (int i = 1; i < basenames.length; i++) {
         string name, ext;
-        disassemble_filename(convert_basename(basenames[i]), out name, out ext);
+        disassemble_filename(naming.basename(basenames[i]), out name, out ext);
         extensions += ext;
     }
     
@@ -193,8 +208,8 @@ public File[] claim_unit(string[] basenames, MediaMetadata? metadata, DateTime? 
     return dests;
 }
 
-public File folder_for(MediaMetadata? metadata, DateTime? time) throws Error {
-    return make_folder_for(metadata, time);
+public File folder_for(Naming naming, MediaMetadata? metadata, DateTime? time) throws Error {
+    return make_folder_for(naming, metadata, time);
 }
 
 // The rest of write_unit(): writes the files that have contents into their claimed names.

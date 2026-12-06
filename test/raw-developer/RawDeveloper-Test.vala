@@ -104,7 +104,7 @@ void add_embedded_tests() {
         };
         string master = make_master();
 
-        BackingPhotoRow? row = RawDeveloper.EMBEDDED.develop(new TestRawReader(master));
+        BackingPhotoRow? row = RawDeveloper.EMBEDDED.develop(new TestRawReader(master), new LibraryFiles.Naming());
         assert(row != null);
         assert(row.file_format == PhotoFileFormat.JFIF);
         assert(row.filepath == Path.build_filename(Path.get_dirname(master), "IMG_0001_CR2_embedded.jpg"));
@@ -124,7 +124,7 @@ void add_embedded_tests() {
         MetadataStub.previews = { new BytesPreview(new Bytes(png)) };
         string master = make_master();
 
-        BackingPhotoRow? row = RawDeveloper.EMBEDDED.develop(new TestRawReader(master));
+        BackingPhotoRow? row = RawDeveloper.EMBEDDED.develop(new TestRawReader(master), new LibraryFiles.Naming());
         assert(row != null);
         // Other preview formats are decoded and encoded as JPEG
         assert(is_jpeg(row.filepath));
@@ -136,7 +136,7 @@ void add_embedded_tests() {
         reset_stubs();
         string master = make_master();
 
-        assert(RawDeveloper.EMBEDDED.develop(new TestRawReader(master)) == null);
+        assert(RawDeveloper.EMBEDDED.develop(new TestRawReader(master), new LibraryFiles.Naming()) == null);
         // Nothing is created when there is no preview to write
         assert(!FileUtils.test(Path.build_filename(Path.get_dirname(master), "IMG_0001_CR2_embedded.jpg"),
             FileTest.EXISTS));
@@ -150,7 +150,7 @@ void add_shotwell_tests() {
         var reader = new TestRawReader(master);
         reader.pixbuf = make_pixbuf(37, 23);
 
-        BackingPhotoRow? row = RawDeveloper.SHOTWELL.develop(reader);
+        BackingPhotoRow? row = RawDeveloper.SHOTWELL.develop(reader, new LibraryFiles.Naming());
         assert(row != null);
         assert(row.file_format == PhotoFileFormat.JFIF);
         assert(row.filepath == Path.build_filename(Path.get_dirname(master), "IMG_0001_CR2_shotwell.jpg"));
@@ -168,7 +168,7 @@ void add_shotwell_tests() {
         reader.pixbuf = make_pixbuf(37, 23);
 
         // The image was written, so the development is usable without the metadata
-        BackingPhotoRow? row = RawDeveloper.SHOTWELL.develop(reader);
+        BackingPhotoRow? row = RawDeveloper.SHOTWELL.develop(reader, new LibraryFiles.Naming());
         assert(row != null);
         assert(decoded_dimensions(row.filepath).equals(Dimensions(37, 23)));
     });
@@ -177,7 +177,7 @@ void add_shotwell_tests() {
         reset_stubs();
         string master = make_master();
 
-        assert(RawDeveloper.SHOTWELL.develop(new TestRawReader(master)) == null);
+        assert(RawDeveloper.SHOTWELL.develop(new TestRawReader(master), new LibraryFiles.Naming()) == null);
         assert(MetadataStub.write_count == 0);
     });
 }
@@ -190,7 +190,7 @@ void add_camera_tests() {
         reader.pixbuf = make_pixbuf(37, 23);
 
         // The camera supplies this development, there is nothing to do
-        assert(RawDeveloper.CAMERA.develop(reader) == null);
+        assert(RawDeveloper.CAMERA.develop(reader, new LibraryFiles.Naming()) == null);
     });
 }
 
@@ -248,7 +248,8 @@ void add_development_tests() {
         string master = make_master();
 
         // nothing is made for the camera's JPEG, but what the file has is known
-        RawDevelopment development = RawDevelopment.make(new TestRawReader(master), RawDeveloper.EMBEDDED, true);
+        RawDevelopment development = RawDevelopment.make(new TestRawReader(master), RawDeveloper.EMBEDDED, true,
+            new LibraryFiles.Naming());
         assert(development.developer == RawDeveloper.CAMERA);
         assert(development.row == null);
     });
@@ -264,7 +265,7 @@ void add_development_tests() {
         string[] named = {};
         bool existed = true;
 
-        RawDevelopment development = RawDevelopment.make(reader, RawDeveloper.EMBEDDED, false, (file) => {
+        RawDevelopment development = RawDevelopment.make(reader, RawDeveloper.EMBEDDED, false, new LibraryFiles.Naming(), (file) => {
             named += file.get_path();
             existed = file.query_exists(null);
         });
@@ -284,7 +285,8 @@ void add_development_tests() {
         MetadataStub.previews = { preview_of("shotwell-street.jpg", 1536, 2048) };
         string master = make_master();
 
-        RawDevelopment development = RawDevelopment.make(new TestRawReader(master), RawDeveloper.CAMERA, false);
+        RawDevelopment development = RawDevelopment.make(new TestRawReader(master), RawDeveloper.CAMERA, false,
+            new LibraryFiles.Naming());
         assert(development.developer == RawDeveloper.EMBEDDED);
         assert(development.row.filepath == Path.build_filename(Path.get_dirname(master), "IMG_0001_CR2_embedded.jpg"));
         assert(development.readable);

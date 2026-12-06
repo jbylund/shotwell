@@ -363,9 +363,9 @@ public enum RawDeveloper {
     
     // Creates a backing JPEG.
     // raw_filepath is the full path of the imported RAW file.
-    // `named` is told of the name before the file is made (ClaimFunc).
-    public BackingPhotoRow create_backing_row_for_development(string raw_filepath, ClaimFunc? named = null)
-        throws Error {
+    // `naming` gives its name; `named` is told of the name before the file is made (ClaimFunc).
+    public BackingPhotoRow create_backing_row_for_development(string raw_filepath, LibraryFiles.Naming naming,
+        ClaimFunc? named = null) throws Error {
         BackingPhotoRow ns = new BackingPhotoRow();
         File master = File.new_for_path(raw_filepath);
         string name, ext;
@@ -373,10 +373,8 @@ public enum RawDeveloper {
         
         string basename = name + "_" + ext + (this != CAMERA ? ("_" + this.to_string().down()) : "") + ".jpg";
         
-        string newbasename = LibraryFiles.convert_basename(basename);
-
         bool c;
-        File? new_back = generate_unique_file(master.get_parent(), newbasename, out c, null, named);
+        File? new_back = generate_unique_file(master.get_parent(), naming.basename(basename), out c, null, named);
         ns.file_format = PhotoFileFormat.JFIF;
         ns.filepath = new_back.get_path();
         
@@ -394,7 +392,8 @@ public enum RawDeveloper {
     // developments come from the camera, so there is nothing to develop and null is returned.
     //
     // This does not touch the database or any Photo, so it can run on any thread.
-    public BackingPhotoRow? develop(PhotoFileReader master_reader, ClaimFunc? named = null) {
+    public BackingPhotoRow? develop(PhotoFileReader master_reader, LibraryFiles.Naming naming,
+        ClaimFunc? named = null) {
 #if BENCHMARK
         if (this != CAMERA)
             BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
@@ -406,7 +405,7 @@ public enum RawDeveloper {
             case SHOTWELL:
                 try {
                     // Create file and prep.
-                    bps = create_backing_row_for_development(master_reader.get_filepath(), named);
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), naming, named);
                     // Don't rotate this pixbuf before writing it out. We don't
                     // need to because we'll display it using the orientation
                     // from the parent raw file, so rotating it here would cause
@@ -466,7 +465,7 @@ public enum RawDeveloper {
                     }
 
                     // Write out file.
-                    bps = create_backing_row_for_development(master_reader.get_filepath(), named);
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), naming, named);
 
                     // Peek at data. If we really have a JPEG image, just use it,
                     // otherwise do GdkPixbuf roundtrip
