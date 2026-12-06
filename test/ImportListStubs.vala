@@ -75,20 +75,25 @@ public class ImportRequest : Object {
     public BatchImportJob job;
     public File file;
     public int member_count = 1;
+    public File? jpeg_file = null;
     public ImportFileKind kind;
     public uint64 listed_size;
+    public bool downloads;
 
     public ImportRequest(BatchImportJob job, File file, bool copy_to_library, uint64 listed_size) {
         this.job = job;
         this.file = file;
         this.listed_size = listed_size;
         kind = ImportFileKind.of(file);
+        downloads = job.downloads();
     }
 
     public ImportRequest.paired(ImportRequest raw, ImportRequest jpeg) {
         job = raw.job;
         file = raw.file;
         member_count = 2;
+        jpeg_file = jpeg.file;
+        downloads = raw.downloads;
         kind = raw.kind;
         listed_size = raw.listed_size + jpeg.listed_size;
     }

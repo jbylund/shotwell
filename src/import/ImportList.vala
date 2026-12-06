@@ -3,8 +3,8 @@
  */
 
 // The files of an import: what its jobs give, in order, a folder walked with the rules of FolderWalk, and the
-// RAW+JPEG pairs found (RawJpegPairing). A file that a job downloads (a camera) is a request for the path the
-// job has it under. What goes wrong while listing is in `failures`.
+// RAW+JPEG pairs (RawJpegPairing). A file that a job downloads (a camera) is a request for the path the job has it
+// under, paired as its job is (BatchImportJob.get_paired_job()). What goes wrong while listing is in `failures`.
 public class ImportList {
     public Gee.List<ImportRequest> requests = new Gee.ArrayList<ImportRequest>();
     public uint64 total_bytes = 0;
@@ -34,14 +34,20 @@ public class ImportList {
             if (abort_result == ImportResult.SUCCESS && cancellable != null && cancellable.is_cancelled())
                 abort_result = ImportResult.USER_ABORT;
             
+            BatchImportJob? paired = job.get_paired_job();
             if (abort_result != ImportResult.SUCCESS) {
                 fail(new BatchImportResult.of_job(job, abort_result));
+                if (paired != null)
+                    fail(new BatchImportResult.of_job(paired, abort_result));
                 
                 continue;
             }
             
             try {
+                int listed = requests.size;
                 list(job);
+                if (paired != null)
+                    list_paired(paired, listed);
             } catch (Error err) {
                 fail_with(job, null, job.get_source_identifier(), job.get_dest_identifier(), err);
             }
@@ -140,6 +146,15 @@ public class ImportList {
         }
     }
     
+    // Lists the job paired with the job whose request, if it has one, is at `index`, and makes the two one request
+    private void list_paired(BatchImportJob paired, int index) throws Error {
+        list(paired);
+        if (requests.size == index + 2) {
+            ImportRequest jpeg = requests.remove_at(index + 1);
+            requests.set(index, new ImportRequest.paired(requests.get(index), jpeg));
+        }
+    }
+    
     // A request that is not imported: a failure of the listing, and its bytes are not in the total of the progress
     private void refuse(ImportRequest request, ImportResult result) {
         total_bytes -= request.listed_size;
@@ -184,10 +199,18 @@ public class ImportList {
         return pairs;
     }
     
+    // Pairs the files that the listing found itself; a download is paired as its job is
     private void pair_files() {
         Gee.List<string> paths = new Gee.ArrayList<string>();
-        foreach (ImportRequest request in requests)
-            paths.add(request.get_path());
+        Gee.List<int> found = new Gee.ArrayList<int>();
+        for (int i = 0; i < requests.size; i++) {
+            if (!requests.get(i).downloads) {
+                paths.add(requests.get(i).get_path());
+                found.add(i);
+            }
+        }
+        if (paths.size < 2)
+            return;
         
         Gee.Map<int, int> pairs = find_pairs(paths);
         
@@ -196,10 +219,10 @@ public class ImportList {
         
         bool[] is_paired_jpeg = new bool[requests.size];
         foreach (Gee.Map.Entry<int, int> pair in pairs.entries) {
-            ImportRequest jpeg = requests.get(pair.value);
-            ImportRequest raw = requests.get(pair.key);
-            requests.set(pair.key, new ImportRequest.paired(raw, jpeg));
-            is_paired_jpeg[pair.value] = true;
+            int raw = found.get(pair.key);
+            int jpeg = found.get(pair.value);
+            requests.set(raw, new ImportRequest.paired(requests.get(raw), requests.get(jpeg)));
+            is_paired_jpeg[jpeg] = true;
         }
         
         Gee.List<ImportRequest> kept = new Gee.ArrayList<ImportRequest>();

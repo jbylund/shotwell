@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Shotwell contributors
 
 // The listing of an import (ImportList) with the stubs of ImportListStubs.vala: the two ways a file of the listing is
-// not imported. A job that fails to be listed, and a listing that is cancelled, give failures and no request; nothing
-// is made, so nothing is undone or handed over. BatchImport reports each failure as it reports the committer's.
+// not imported, and the RAW+JPEG pairs. A job that fails to be listed, and a listing that is cancelled, give failures
+// and no request; nothing is made, so nothing is undone or handed over. BatchImport reports each failure as it reports
+// the committer's. The listing pairs the files that it finds itself, and a download as its job is paired.
 
 class TestJob : BatchImportJob {
     private string path;
@@ -12,6 +13,9 @@ class TestJob : BatchImportJob {
     public bool fails = false;
     // prepare() cancels the listing
     public Cancellable? cancels = null;
+    // a download, as a camera's file is
+    public bool is_download = false;
+    public TestJob? paired = null;
 
     public TestJob(string path, bool folder = false) {
         this.path = path;
@@ -43,6 +47,14 @@ class TestJob : BatchImportJob {
         file_or_dir = File.new_for_path(path);
 
         return true;
+    }
+
+    public override bool downloads() {
+        return is_download;
+    }
+
+    public override BatchImportJob? get_paired_job() {
+        return paired;
     }
 
     public override bool prepare(out File file_to_import, out bool copy_to_library, Cancellable? cancellable = null)
@@ -178,6 +190,55 @@ void main(string[] args) {
         assert(listed.failures.size == 1);
         assert(listed.failures[0].result == ImportResult.USER_ABORT);
         assert(listed.requests.size == 0);
+    });
+
+    Test.add_func("/import-list/files-paired", () => {
+        ImportList list = new ImportList(jobs_of({ new TestJob("/card/p.cr2"), new TestJob("/card/p.jpg") }), null);
+
+        assert(list.requests.size == 1);
+        assert(list.requests[0].member_count == 2);
+        assert(list.requests[0].jpeg_file.get_path() == "/card/p.jpg");
+        assert(list.total_bytes == 200);
+    });
+
+    // a download is paired as its job is, and not by its name
+    Test.add_func("/import-list/paired-job", () => {
+        TestJob raw = new TestJob("/card/q.cr2");
+        raw.is_download = true;
+        raw.paired = new TestJob("/card/q.jpg");
+        raw.paired.is_download = true;
+        TestJob alone = new TestJob("/card/r.cr2");
+        alone.is_download = true;
+        TestJob other = new TestJob("/card/r.jpg");
+        other.is_download = true;
+        ImportList list = new ImportList(jobs_of({ raw, alone, other }), null);
+
+        assert(list.failures.size == 0);
+        assert(list.requests.size == 3);
+        assert(list.requests[0].member_count == 2);
+        assert(list.requests[0].jpeg_file.get_path() == "/card/q.jpg");
+        assert(list.requests[1].member_count == 1);
+        assert(list.requests[2].member_count == 1);
+        assert(list.total_bytes == 400);
+    });
+
+    Test.add_func("/import-list/paired-job-cancelled", () => {
+        Cancellable cancellable = new Cancellable();
+        cancellable.cancel();
+        TestJob raw = new TestJob("/card/s.cr2");
+        raw.is_download = true;
+        raw.paired = new TestJob("/card/s.jpg");
+        raw.paired.is_download = true;
+        foreach (string path in new string[] { "/card/s.cr2", "/card/s.jpg" })
+            expect_failure(path);
+        ImportList list = new ImportList(jobs_of({ raw }), cancellable);
+        Test.assert_expected_messages();
+
+        // each job of the pair is reported as cancelled
+        assert(list.failures.size == 2);
+        assert(list.failures[0].job == raw);
+        assert(list.failures[1].job == raw.paired);
+        assert(list.requests.size == 0);
     });
 
     Test.run();

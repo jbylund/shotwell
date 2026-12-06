@@ -11,6 +11,7 @@ internal class CameraImportJob : BatchImportJob {
     private uint64 filesize;
     private DateTime exposure_time;
     private DuplicatedFile? duplicated_file;
+    private CameraImportJob? paired = null;
     
     public CameraImportJob(GPhoto.Context context, ImportSource import_file,
         DuplicatedFile? duplicated_file = null) {
@@ -34,6 +35,15 @@ internal class CameraImportJob : BatchImportJob {
     
     public override DuplicatedFile? get_duplicated_file() {
         return duplicated_file;
+    }
+    
+    // The JPEG that the camera made with this RAW file, which is imported with it
+    public void pair_with(CameraImportJob jpeg) {
+        paired = jpeg;
+    }
+    
+    public override BatchImportJob? get_paired_job() {
+        return paired;
     }
 
     public override DateTime? get_exposure_time_override() {

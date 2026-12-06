@@ -1203,9 +1203,9 @@ public class ImportPage : CheckerboardPage {
     }
     
 
-    // Shows the RAW+JPEG pairs of the camera as the import will pair them (ImportList.find_pairs(), on the paths of
-    // the files on the camera): the JPEG is taken out of the list, and is the associated file of the RAW file, so
-    // that importing the RAW file imports both. A photo in a folder that cannot be read is not paired.
+    // Finds the RAW+JPEG pairs of the camera, which are the import's (ImportList.find_pairs(), on the paths of the
+    // files on the camera): the JPEG is taken out of the list, and is the associated file of the RAW file, so that
+    // importing the RAW file imports both. A photo in a folder that cannot be read is not paired.
     private void auto_match_raw_jpeg(Gee.ArrayList<ImportSource> import_list) {
         var photos = new Gee.ArrayList<PhotoImportSource>();
         var paths = new Gee.ArrayList<string>();
@@ -1468,6 +1468,7 @@ public class ImportPage : CheckerboardPage {
         progress_bar.visible = false;
 
         var jobs = new SortedList<CameraImportJob>(import_job_comparator);
+        var paired_jpegs = new Gee.HashSet<CameraImportJob>();
         var already_imported = new Gee.ArrayList<CameraImportJob>();
         
         foreach (DataObject object in items) {
@@ -1484,22 +1485,35 @@ public class ImportPage : CheckerboardPage {
                 continue;
             }
             
-            jobs.add((CameraImportJob) dcamera.create_import_job(import_file));
+            var job = (CameraImportJob) dcamera.create_import_job(import_file);
+            jobs.add(job);
             
-            // the JPEG of a RAW+JPEG pair is imported with it: the import pairs them again, by the same rule
-            if (import_file is PhotoImportSource && 
-                ((PhotoImportSource) import_file).get_associated() != null)
-                jobs.add((CameraImportJob) dcamera.create_import_job(((PhotoImportSource) import_file).get_associated()));
+            // the JPEG of a RAW+JPEG pair is the RAW file's paired job. It is sorted in too, and taken out below, as
+            // the place of the jobs that have the same time depends on what the list holds.
+            ImportSource? associated = (import_file is PhotoImportSource)
+                ? ((PhotoImportSource) import_file).get_associated() : null;
+            if (associated != null) {
+                var jpeg = (CameraImportJob) dcamera.create_import_job(associated);
+                job.pair_with(jpeg);
+                jobs.add(jpeg);
+                paired_jpegs.add(jpeg);
+            }
         }
         
         debug("Importing %d files from %s", jobs.size, dcamera.display_name);
         
-        if (jobs.size > 0) {
+        var listed = new Gee.ArrayList<CameraImportJob>();
+        foreach (CameraImportJob job in jobs) {
+            if (!paired_jpegs.contains(job))
+                listed.add(job);
+        }
+        
+        if (listed.size > 0) {
             // see import_reporter() to see why this is held during the duration of the import
             assert(local_ref == null);
             local_ref = this;
             
-            BatchImport batch_import = new BatchImport(jobs, dcamera.display_name, (manifest) => {
+            BatchImport batch_import = new BatchImport(listed, dcamera.display_name, (manifest) => {
                 // the view hides what the import brought in before the report is shown
                 refresh_for_library_now();
                 import_reporter(manifest);

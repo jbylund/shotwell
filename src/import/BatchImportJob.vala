@@ -25,6 +25,12 @@ public abstract class BatchImportJob {
         return null;
     }
     
+    // The job of the JPEG that is imported with this job's RAW file, if whoever made the jobs paired them (a camera's
+    // page, with ImportList.find_pairs()). The listing pairs only the files that it finds itself.
+    public virtual BatchImportJob? get_paired_job() {
+        return null;
+    }
+    
     // Returns the file size of the BatchImportJob or returns a file/directory which can be queried
     // by BatchImportJob to determine it.  Returns true if the size is return, false if the File is
     // specified.

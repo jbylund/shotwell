@@ -266,11 +266,13 @@ private string per_file_json(ImportManifest manifest) {
 // A file that is downloaded when the import asks for it, by reading a file into memory, one at a time and in order,
 // the way the import from a camera downloads its files (SHOTWELL_BENCHMARK_LAZY_JOBS=1 imports the files of the
 // source folder as these jobs; it is how the import of jobs that are not files is tested without a camera). Each
-// file is a job of its own, as each file of a camera is: the import pairs a RAW file with its JPEG.
+// file is a job of its own, as each file of a camera is, and the job of a RAW file has the job of its JPEG, as a
+// camera's page gives them.
 internal class LazyCopyJob : BatchImportJob {
     private File source;
     private DateTime modified;
     private uint64 filesize;
+    public LazyCopyJob? paired = null;
 
     public LazyCopyJob(File source) throws Error {
         this.source = source;
@@ -285,6 +287,10 @@ internal class LazyCopyJob : BatchImportJob {
 
     public override string get_source_identifier() {
         return source.get_basename();
+    }
+
+    public override BatchImportJob? get_paired_job() {
+        return paired;
     }
 
     public override string get_basename() {
@@ -339,7 +345,27 @@ internal class LazyCopyJob : BatchImportJob {
     }
 }
 
+// The jobs of the files under `dir`, paired once, as a camera's page pairs its files (ImportList.find_pairs()): the
+// job of a RAW file has the job of its JPEG, which is not in `jobs`
 private void add_lazy_jobs(Gee.List<BatchImportJob> jobs, File dir) {
+    Gee.List<LazyCopyJob> found = new Gee.ArrayList<LazyCopyJob>();
+    find_lazy_jobs(found, dir);
+    Gee.List<string> paths = new Gee.ArrayList<string>();
+    foreach (LazyCopyJob job in found)
+        paths.add(File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path());
+    
+    Gee.Set<int> paired_jpegs = new Gee.HashSet<int>();
+    foreach (Gee.Map.Entry<int, int> pair in ImportList.find_pairs(paths).entries) {
+        found.get(pair.key).paired = found.get(pair.value);
+        paired_jpegs.add(pair.value);
+    }
+    for (int i = 0; i < found.size; i++) {
+        if (!paired_jpegs.contains(i))
+            jobs.add(found.get(i));
+    }
+}
+
+private void find_lazy_jobs(Gee.List<LazyCopyJob> jobs, File dir) {
     try {
         FileEnumerator enumerator = dir.enumerate_children("standard::name,standard::type",
             FileQueryInfoFlags.NOFOLLOW_SYMLINKS);
@@ -347,7 +373,7 @@ private void add_lazy_jobs(Gee.List<BatchImportJob> jobs, File dir) {
         while ((info = enumerator.next_file()) != null) {
             File child = dir.get_child(info.get_name());
             if (info.get_file_type() == FileType.DIRECTORY)
-                add_lazy_jobs(jobs, child);
+                find_lazy_jobs(jobs, child);
             else if (info.get_file_type() == FileType.REGULAR)
                 jobs.add(new LazyCopyJob(child));
         }
