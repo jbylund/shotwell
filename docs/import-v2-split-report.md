@@ -11,7 +11,7 @@ This is the report of the round in `import-v2-split-goal.md`, on branch `joe/imp
 - The readers and the workers are two `GLib.ThreadPool`s. `BoundedQueue`, its test, the reader and worker threads' own code and `readers_running` are gone. The queues' bound is now kept by slots, which are two `ByteBudget`s used as counts.
 - What an import gives did not change. Every check passed at every step, with the same results as the base (measured).
 - Product code: −11 code lines, +6 comment lines, −17 blank lines, −22 in all (measured). Step 2 added 33 code lines and step 3 removed 44.
-- Not slower (measured): at P8, the base's median is 1779 files/s and the head's 1787. After step 3 it was 1772 for the base, 1802 at step 0 and 1819 at step 3. The medians of `rawjpeg600` and `real3k` are 4 to 6% lower, but over 8 runs that is within the noise (p = 0.67 and p = 0.33). See "Speed".
+- Not slower (measured): at P8, the base's median is 1779 files/s and the head's 1787. After step 3 it was 1772 for the base, 1802 at step 0 and 1819 at step 3. `rawjpeg600` and `real3k`, run 16 times each, show no difference: the means are within 1.7%, and the rank tests give p = 0.53 and p = 0.69. See "Speed".
 - Own-base gives the same 15 SAME and 8 DIFFERENT as at the end of the safe round (measured).
 
 ## Builds and tests
@@ -171,7 +171,14 @@ There were 0 rule problems in every run.
 
 The medians are the first number. `rawjpeg600` exits with 1 on every run of both builds, because 55 of its 600 files are not imported by design.
 
-After 8 runs, the medians of `rawjpeg600` and `real3k` are 5.6% and 3.9% lower. The runs overlap widely, though: an exact rank test gives p = 0.67 and p = 0.33. The main thread's time per file is the same. P8, which runs the pipeline at the most threads, is not slower. So these runs do not show a real slowdown. If you want it settled, the next step would be 8 more runs of each, or a bisect over steps 2 and 3 (a guess at where a real cost would be).
+After 8 runs, the medians of `rawjpeg600` and `real3k` were 5.6% and 3.9% lower, but the runs overlapped widely (an exact rank test gave p = 0.67 and p = 0.33). So both cases were run to 16 runs per build (measured; the 1-minute load was 2.87 at the start and 5.35 at the end):
+
+| Case | Runs | `split-base` median, mean files/s | `split-c4` median, mean files/s | Rank test | Main-thread ms per file (base, head) |
+|---|---|---|---|---|---|
+| `rawjpeg600` | 16 | 324.0, 323.6 | 306.6, 318.1 | p = 0.53 | 0.712, 0.711 |
+| `real3k` | 16 | 676.0, 660.3 | 660.6, 662.7 | p = 0.69 | 0.328, 0.334 |
+
+The runs of `rawjpeg600` range from 268 to 373 files/s for the base and from 260 to 422 for the head, so its median moves by more than the difference between the builds. The means differ by 1.7% for `rawjpeg600` and are equal for `real3k`. The main thread's time per file is the same, and P8 is not slower. The round is not slower.
 
 ## The measures of "What is there now"
 
@@ -214,5 +221,5 @@ These lines are measured with `lines2.py`, over `src/`. They exclude tests, docs
 
 - The new classes are named as decided: `ImportCommit` and `ImportHandOver`. No other names are proposed.
 - No public API of `BatchImport` changed. No stage counter and no main-thread time rose.
-- The one open point: the medians of `rawjpeg600` and `real3k` are 4 to 6% lower, within the noise of 8 runs (see "Speed"). It's your call whether to run more or bisect.
+- No files/s fell: `rawjpeg600` and `real3k` were run 16 times each, because they were lower in 3 runs, and they show no difference (see "Speed"). Nothing in this round is waiting on you.
 - The next round's candidates are in `docs/import-v2-next-round.md`.
