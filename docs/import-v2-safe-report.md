@@ -15,7 +15,7 @@ The goal is `import-v2-safe-goal.md`. The branch is `joe/import-v2-safe`, from `
 - Comments: 0.27 comment lines per code line in the import (954 to 3,533) to 0.17 (590), at most 0.32 in one file (measured with `comment-density.py`); the rest of Shotwell is 0.11.
 - The checks are as the baseline at every step, apart from the decided differences (measured). Against `own-base`, the head gives the same 15 SAME and 8 DIFFERENT, case by case, as the one-way round's end did: only the differences decided in the earlier rounds.
 - Product code, without tests, docs, `build-aux` and benchmark code: +952 −966 lines, net −14; code lines +244, comment lines −301 (measured). The code is more by the streaming lane.
-- Not slower (measured, each run under the load gate): P8 at the end 1781 against 1760 files/s (p 0.11), main thread 0.496 against 0.508 ms a file (p 0.27). A first version of step 3 was 6% slower at P8 (p 0.002); a bisect and two probe builds found the cause, `set_contents_full()` for the thumbnails, and the branch's step 3 does not use it. `raw600`, `rawjpeg600` (plain and lazy) and `real3k` are level in files/s in 8 runs (p 0.57 to 1.00); `real3k` lazy was higher in 3.
+- Not slower (measured, each run under the load gate): P8 at the end (`safe-c4d`) 1792 against 1768 files/s (p 0.23), main thread 0.496 against 0.501 ms a file (p 0.43). A first version of step 3 was 6% slower at P8 (p 0.002); a bisect and two probe builds found the cause, `set_contents_full()` for the thumbnails, and the branch's step 3 does not use it. On the head, `raw600` and `rawjpeg600` are level in files/s in 8 runs (p 0.72, 0.28), and the lazy cases and `real3k` were higher in 3.
 - One change to an API that the goal leaves to the owner: `BatchImportJob.download_to()` is new (with a default that writes the bytes of `download()`), for the decided camera item; only the camera's job overrides it.
 
 ## Where it started
@@ -40,7 +40,7 @@ The goal is `import-v2-safe-goal.md`. The branch is `joe/import-v2-safe`, from `
 Two commits were fixed before the branch was pushed, and the commits after each were put again on the fixed one, so the branch has no commit with either fault:
 - Step 2's first version had the bug in "In short" (found by the streamed checks). Builds: `safe-c2`, `safe-c3`, `safe-c4` of the first versions; `safe-c2b` and `safe-c3b` of the fixed step 2.
 - Step 3 as first put on the fixed step 2 (`6750ab60`, build `safe-c3b`) made P8 7% slower; the thumbnails' write was the cause (see step 3). Its next version (`79481d49`, `safe-c3c`; head `58f5c6e1`, `safe-c4c`) kept the thumbnails' own write, and was measured for speed and checked in full.
-- The last version of step 3 (`82c94545`, `safe-c3d`; head `0d7d1962`, `safe-c4d`) gives a write's error as the `FileError` of its errno, as `set_contents_full()` does, and adds a test of it. It changes only how a failed write is reported, so its builds had the tests, the bug runs, the checks and the streamed checks, but not the speed runs, the observers or the camera again: those are of `safe-c4c`.
+- The last version of step 3 (`82c94545`, `safe-c3d`; head `0d7d1962`, `safe-c4d`) gives a write's error as the `FileError` of its errno, as `set_contents_full()` does, and adds a test of it. Every check of the goal ran again on both: the checks, the observers, the camera, the streamed checks, own-base, P8 after step 3 and at the end, and the speed cases.
 The builds of the branch are `safe-c1`, `safe-c2b`, `safe-c3d` and `safe-c4d`.
 
 ## The checks of each step
@@ -58,10 +58,10 @@ All measured; `meson test` is from `build.sh --test` of each build.
 | `safe-c3b` (3) | 26 of 26 | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2; every file above 1 MB streamed: 0 differences, 4 runs | | 26 SAME, 5 HOLDS; as the base |
 | `safe-c3c` (3, `79481d49`) | 26 of 26 | (`safe-c4c`'s) | | | | | |
 | `safe-c4c` (4, `58f5c6e1`) | 26 of 26 | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2 | | 26 SAME, 5 HOLDS; as the base |
-| `safe-c3d` (3, the branch's) | 26 of 26, with `/buffered-file-reader/disk-full` | (`safe-c4d`'s) | | | | | |
-| `safe-c4d` (4, the branch's) | 26 of 26 | 34, 20 | 5 of 5 | (`safe-c4c`'s) | (`safe-c4c`'s) | | 26 SAME, 5 HOLDS; as the base |
+| `safe-c3d` (3, the branch's) | 26 of 26, with `/buffered-file-reader/disk-full` | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2 | | |
+| `safe-c4d` (4, the branch's) | 26 of 26 | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2 | | 26 SAME, 5 HOLDS; as the base |
 
-"Timing only": the second `cancel` case imports another number of files before the cancel (74 against 87, for example), with 0 rule problems; two runs of the base differ from each other in the same way.
+"Timing only": the second `cancel` case imports another number of files before the cancel (74 against 87, for example), and once (`safe-c4d`) a `pairsfail` run had one progress tick where the base's had none, all with 0 rule problems; two runs of the base differ from each other in the same way.
 
 `safe-c3c` differs from `safe-c3b` only in how a thumbnail is written (the same bytes, by another call); its checks are those of `safe-c4c`, whose code is `safe-c3c`'s with comments taken out (`comments-only.py`). The same holds for `safe-c3d` and `safe-c4d`. `safe-c3b`'s row is of `6750ab60`, the step 3 that was slower at P8.
 
@@ -69,7 +69,7 @@ All measured; `meson test` is from `build.sh --test` of each build.
 
 "As the base" in the last column: with every file streamed, `s1-n99` imports 99 of 99 (plain and lazy), `s1-n99-pairs` 99 of 99, `rawjpeg600` 545 of 600 (the 55 CR3 files are skipped, as on the base), `videos` 14 of 14 (plain and lazy).
 
-own-base (the owners round's base, against `safe-c4c`; measured): 15 SAME and 8 DIFFERENT, the same result for each of the 23 cases as the one-way round's `oneway-c5` against `own-base`. The 8 are the owners round's (`rawjpeg600`, `ambiguous`, `ambiguous` with lazy jobs) and the one-way round's lazy-job folders (`s1-n99`, `s1-n99-pairs`, `corrupt-jpeg`, `s1-n99` with `FAIL_EVERY=7`, `dupes`, all with lazy jobs; `ambiguous` with lazy jobs has both). The one-way report counted 9, as it counted `ambiguous` with lazy jobs in both groups. This round decided no difference against `own-base`.
+own-base (the owners round's base, against `safe-c4c` and again against `safe-c4d`; measured): 15 SAME and 8 DIFFERENT each time, the same result for each of the 23 cases as the one-way round's `oneway-c5` against `own-base`. The 8 are the owners round's (`rawjpeg600`, `ambiguous`, `ambiguous` with lazy jobs) and the one-way round's lazy-job folders (`s1-n99`, `s1-n99-pairs`, `corrupt-jpeg`, `s1-n99` with `FAIL_EVERY=7`, `dupes`, all with lazy jobs; `ambiguous` with lazy jobs has both). The one-way report counted 9, as it counted `ambiguous` with lazy jobs in both groups. This round decided no difference against `own-base`.
 
 ## Step 0: tests and hooks that show the bugs (`fc4b4cac`, tests and benchmark only)
 
@@ -202,7 +202,34 @@ The goal gave 855 comment lines for the baseline; the script gives 795, because 
 
 All measured, each run started under the load gate (1-minute load under 5), the order of the two builds turned each run; p from a Mann-Whitney test.
 
-P8 (3,000 files into a library of 100,000), 10 runs each, at the end (`safe-c4c`), the gate opening at loads 2.82 to 4.95 (5.47 at the start, 4.12 at the end):
+### The branch's head (`safe-c4d`)
+
+P8, 10 runs each, at the end, the gate opening at loads 2.59 to 4.99 (5.93 at the start, 3.23 at the end):
+
+| | `safe-base` | `safe-c4d` | p |
+|---|---|---|---|
+| files/s, median | 1768 | 1792 | 0.23 |
+| main thread, ms a file, median | 0.501 | 0.496 | 0.43 |
+
+P8 after the branch's step 3 (`safe-c3d`), 10 runs each, the gate opening at loads 2.98 to 4.63: 1868 against 1813 files/s (p 0.33), main thread 0.485 against 0.492 ms a file (p 0.50).
+
+The other cases, 3 runs each, and 8 for the two that were lower in 3 (load 3.16 to 6.80 at the runs' ends):
+
+| Case | `safe-base` files/s | `safe-c4d` files/s | p | main ms a file, base / c4d | p |
+|---|---|---|---|---|---|
+| `raw600`, 8 runs | 132.7 (138 127 139 131 131 135 139 126) | 134.6 (126 135 139 140 127 134 139 134) | 0.72 | 1.227 / 1.236 | 0.57 |
+| `rawjpeg600`, 8 runs | 304.0 (278 307 301 329 318 285 277 308) | 329.3 (238 259 341 317 371 308 344 371) | 0.28 | 0.688 / 0.709 | 0.23 |
+| `rawjpeg600`, lazy | 247.4 (271 247 201) | 270.7 (271 240 289) | | 0.557 / 0.588 | |
+| `real3k` | 673.6 (683 657 674) | 681.1 (681 680 697) | | 0.353 / 0.331 | |
+| `real3k`, lazy | 641.8 (640 644 642) | 642.4 (626 661 642) | | 0.292 / 0.278 | |
+
+None is slower. The raw sets exit 1 on every build (their 55 CR3 files are not supported), as in the rounds before.
+
+### The version before it (`safe-c4c`)
+
+The same runs on `safe-c4c` (`58f5c6e1`), whose code differs from the head only in the error of a failed write:
+
+P8 (3,000 files into a library of 100,000), 10 runs each, on `safe-c4c`, the gate opening at loads 2.82 to 4.95 (5.47 at the start, 4.12 at the end):
 
 | | `safe-base` | `safe-c4c` | p |
 |---|---|---|---|
