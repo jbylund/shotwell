@@ -166,7 +166,14 @@ The full set at the head is 2 cases more than the split round's 34 SAME, because
 
 **The observers' record.** There were two runs at c4b and at the head against two of the base, with 0 rule problems in every run. Two differences showed, and both are timing:
 - **`pairsfail`, run 1 at c4b:** progress totals 1 against 0. The base's run 1 differs from its own run 2 in the same way.
-- **`cancel`, run 1 at the head:** 96 imported and 3 cancelled at 700 ms, against 99. The head's run 2 and both base runs imported all 99 before the cancel. The bound cannot be involved, as 512 is above the 99 files. The split round saw the same kind of difference (87 against 99).
+- **`cancel`, run 1 at the head:** 96 imported and 3 cancelled at 700 ms, against 99. To see whether this is the head or the timing, the case was run 6 more times on each build, alternated (measured):
+  - The base imported 74 of 99 in 2 of its 6 runs.
+  - The head imported 74 in 1 run and 96 in 1.
+  - Every other run of both imported all 99.
+  - The base's run cut at 74 and the head's run cut at 74 give the same record (SAME).
+  - All 12 runs have 0 rule problems.
+
+  So both builds cut the import at the cancel wherever their files have got to. The bound cannot be involved, as 512 is above the 99 files. The split round saw the same kind of difference (87 against 99).
 
 **Against own-base at the end** (`onep-head`, measured): 15 SAME and 8 DIFFERENT. These are the same cases with the same verdicts as at the end of the split round (`diff` of the two records: none).
 
@@ -255,7 +262,7 @@ These lines are measured with `lines2.py`, over `src/`. They exclude tests, docs
 
 ## For the owner
 
-- **Step 4's bound, K = 512.** The goal's example threshold (40) assumed a tick reports about 10 photos. A tick reports what arrives in 125 ms, about 215 at P8, so a bound of 40 would cut P8 to about 320 files/s. I built the bound at 512, which no measured case reaches. It holds the previews to about 250 MB, and it costs 23 code lines. You can keep it, change K, or drop the step (751b9a01 is the whole of it; the counter in 10d2190c is benchmark-only).
+- **Step 4's bound, K = 512.** The numbers were not small: the most held is above the goal's example threshold of 40 in every case but three. So, as the goal says, the bound is built, and K is chosen from the numbers. That is not the owner's decision that the goal keeps for small numbers. The example threshold assumed a tick reports about 10 photos. A tick reports what arrives in its 125 ms, though, about 215 at P8, so a bound of 40 would cut P8 to about 320 files/s. K = 512 is above every measured case (the most is 320). It holds the previews to about 250 MB, and it costs 23 code lines. If you want another K, it is one constant (`HANDOVER_MOST_NOT_REPORTED` in `BatchImport.vala`). 751b9a01 is the whole of the bound.
 - **The settings that name files** are now read when the import starts. A change during an import applies from the next import, as you decided.
 - **`BatchImportJob.get_paired_job()`** is the one new method of `BatchImportJob`, with a default of null, as you allowed.
 - Nothing is pushed beyond the branch, and there is no pull request.
