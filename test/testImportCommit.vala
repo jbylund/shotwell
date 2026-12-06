@@ -3,7 +3,7 @@
 
 // The committer of an import (ImportCommit) with the library of ImportCommitStubs.vala: for each way an outcome of the
 // pipeline goes, what is reported, what is undone and what is handed over. The two ways a file of the listing is not
-// imported (it fails to be listed, or the listing is cancelled) are BatchImport's, before there is a committer.
+// imported (it fails to be listed, or the listing is cancelled) come before there is a committer: testImportList.vala.
 
 class TestJob : BatchImportJob {
     public override string get_source_identifier() {

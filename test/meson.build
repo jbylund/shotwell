@@ -192,6 +192,14 @@ import_commit_test = executable('import-commit-test',
 
 test('import-commit', import_commit_test)
 
+import_list_test = executable('import-list-test',
+  ['testImportList.vala', 'ImportList.vala', 'ImportListStubs.vala', 'BatchImportJob.vala', 'FolderWalk.vala',
+   'RawJpegPairing.vala', 'UtilFile.vala', 'UtilFileStubs.vala', 'ImportResult.vala', 'ImportResultStubs.vala'],
+  c_args : ['-DGETTEXT_PACKAGE="shotwell"'],
+  dependencies: [gee, gio, gdk_pixbuf, threads_lib_dep])
+
+test('import-list', import_list_test)
+
 import_made_files_test = executable('import-made-files-test',
   ['testImportMadeFiles.vala', 'ImportMadeFiles.vala'],
   dependencies: [gee, gio])
