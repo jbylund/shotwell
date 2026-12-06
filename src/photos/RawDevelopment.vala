@@ -11,22 +11,15 @@ public class RawDevelopment {
     // pixels or more: a smaller one is probably meant for a thumbnail, and does not look good on the PhotoPage
     public const int MIN_EMBEDDED_SIZE = 1024;
 
-    // The developer that was asked for (at import, the default developer)
-    public RawDeveloper wanted;
     // The developer that choose() gave, which the development is of
     public RawDeveloper developer;
-    // Whether the largest embedded preview is large enough for the EMBEDDED developer
-    public bool embedded_available = false;
     // The development, or null if no image was written. For CAMERA, the JPEG that the camera made
     public BackingPhotoRow? row = null;
     // What read_backing() gave for row
     public bool readable = false;
     public Error? read_error = null;
-    // Set once a photo has the development
-    public bool used = false;
 
-    private RawDevelopment(RawDeveloper wanted, RawDeveloper developer) {
-        this.wanted = wanted;
+    private RawDevelopment(RawDeveloper developer) {
         this.developer = developer;
     }
 
@@ -51,9 +44,8 @@ public class RawDevelopment {
     // name of the development before the file is made.
     public static RawDevelopment make(PhotoFileReader master_reader, RawDeveloper wanted, bool has_camera,
         ClaimFunc? named = null) {
-        bool embedded_available = is_embedded_available(master_reader);
-        RawDevelopment development = new RawDevelopment(wanted, choose(wanted, has_camera, embedded_available));
-        development.embedded_available = embedded_available;
+        RawDevelopment development = new RawDevelopment(choose(wanted, has_camera,
+            is_embedded_available(master_reader)));
         development.develop(master_reader, named);
 
         return development;
@@ -61,7 +53,7 @@ public class RawDevelopment {
 
     // The development of the RAW file that `master_reader` reads with `developer`, which was chosen already
     public static RawDevelopment make_with(PhotoFileReader master_reader, RawDeveloper developer) {
-        RawDevelopment development = new RawDevelopment(developer, developer);
+        RawDevelopment development = new RawDevelopment(developer);
         development.develop(master_reader, null);
 
         return development;
@@ -71,7 +63,7 @@ public class RawDevelopment {
     // what the bytes of the JPEG told (its format, dimensions, size and orientation), with `timestamp`, the time of
     // `file`; without it, the row is read from `file`.
     public static RawDevelopment camera(BackingPhotoRow? row, File file, DateTime? timestamp) {
-        RawDevelopment development = new RawDevelopment(RawDeveloper.CAMERA, RawDeveloper.CAMERA);
+        RawDevelopment development = new RawDevelopment(RawDeveloper.CAMERA);
         if (row != null) {
             row.filepath = file.get_path();
             row.timestamp = timestamp;
@@ -101,20 +93,6 @@ public class RawDevelopment {
         } catch (Error err) {
             read_error = err;
         }
-    }
-
-    // Deletes the development if no photo has it (the photo it was made for chose another developer)
-    public void delete_if_unused() {
-        if (used || row == null || developer == RawDeveloper.CAMERA)
-            return;
-
-        try {
-            File.new_for_path(row.filepath).delete(null);
-        } catch (Error err) {
-            warning("Unable to delete unused RAW development %s: %s", row.filepath, err.message);
-        }
-
-        row = null;
     }
 
     // Whether the largest preview embedded in the RAW file that master_reader reads is large enough to be used as

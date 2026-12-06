@@ -249,9 +249,7 @@ void add_development_tests() {
 
         // nothing is made for the camera's JPEG, but what the file has is known
         RawDevelopment development = RawDevelopment.make(new TestRawReader(master), RawDeveloper.EMBEDDED, true);
-        assert(development.wanted == RawDeveloper.EMBEDDED);
         assert(development.developer == RawDeveloper.CAMERA);
-        assert(development.embedded_available);
         assert(development.row == null);
     });
 
@@ -270,7 +268,6 @@ void add_development_tests() {
             named += file.get_path();
             existed = file.query_exists(null);
         });
-        assert(!development.embedded_available);
         assert(development.developer == RawDeveloper.SHOTWELL);
         assert(development.row != null && development.row.filepath == development_path);
         // the name is told before the file is made
@@ -311,30 +308,6 @@ void add_development_tests() {
         assert(development.readable);
         assert(development.row.dim.equals(decoded_dimensions(jpeg)));
         assert(development.row.timestamp != null);
-
-        // it is the camera's file: it is never deleted as an unused development
-        development.delete_if_unused();
-        assert(FileUtils.test(jpeg, FileTest.EXISTS));
-    });
-
-    Test.add_func("/functional/photos/raw/delete_if_unused", () => {
-        reset_stubs();
-        string master = make_master();
-        var reader = new TestRawReader(master);
-        reader.pixbuf = make_pixbuf(37, 23);
-
-        RawDevelopment used = RawDevelopment.make_with(reader, RawDeveloper.SHOTWELL);
-        string path = used.row.filepath;
-        used.used = true;
-        used.delete_if_unused();
-        assert(FileUtils.test(path, FileTest.EXISTS));
-
-        FileUtils.unlink(path);
-        RawDevelopment unused = RawDevelopment.make_with(reader, RawDeveloper.SHOTWELL);
-        assert(unused.row.filepath == path);
-        unused.delete_if_unused();
-        assert(!FileUtils.test(path, FileTest.EXISTS));
-        assert(unused.row == null);
     });
 }
 

@@ -15,7 +15,7 @@
 //   workers, M threads      ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(). Neither
 //                           may use the library's collections or database, or wait for the main context.
 //   reorder buffer          Puts the outcomes back into the order of the files.
-//   main context            deliver(): gives the outcomes that are there to the committer (BatchImport), for a
+//   main context            deliver(): gives the outcomes that are there to the committer (ImportCommit), for a
 //                           tick budget at a time.
 //
 // Nothing after the dispatcher waits for the window, so the next outcome can always be made. Memory is bounded

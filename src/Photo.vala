@@ -584,7 +584,6 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     // Adds a development that RawDevelopment made to the photo and to the database. A development that cannot be
     // read as a photo is the photo's, but not in the database.
     public void add_development(RawDevelopment development, bool notify = true) throws Error {
-        development.used = true;
         if (development.read_error != null)
             throw development.read_error.copy();
         
@@ -626,32 +625,34 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
         }
     }
     
-    // Sets the developer and develops the photo. The developer is the one that RawDevelopment.choose() gives for
-    // `wanted`.
-    //
-    // If prefetch is true, the developed image is loaded once to check that it can be
-    // displayed. The import passes false: nothing displays the photo at that point, and the
-    // image would be decoded only to be discarded again at the end of this method.
-    //
-    // At import, prepared is what the import worker found and made for this photo
-    // (RawDevelopment.make()). It is used if it was made for the developer chosen here, which it is unless the
-    // photo has not the camera JPEG that the worker expected; otherwise the caller deletes it.
-    public void set_raw_developer(RawDeveloper wanted, bool notify = true, bool prefetch = true,
-        RawDevelopment? prepared = null) {
+    // Sets the developer that RawDevelopment.choose() gives for `wanted`, and develops the photo with it
+    public void set_raw_developer(RawDeveloper wanted) {
         if (get_master_file_format() != PhotoFileFormat.RAW)
             return;
         
-        bool embedded_available = (prepared != null) ? prepared.embedded_available
-            : is_raw_developer_available(RawDeveloper.EMBEDDED);
-        RawDeveloper d = RawDevelopment.choose(wanted, is_raw_developer_available(RawDeveloper.CAMERA),
-            embedded_available);
-            
+        show_development(RawDevelopment.choose(wanted, is_raw_developer_available(RawDeveloper.CAMERA),
+            is_raw_developer_available(RawDeveloper.EMBEDDED)), true, true, null);
+    }
+    
+    // At import: the development that the import's worker chose and made for this photo (RawDevelopment.make()) is
+    // its developer, as it is. Nothing is notified, and the image is not loaded: nothing displays the photo yet.
+    public void set_import_development(RawDevelopment development) {
+        if (get_master_file_format() != PhotoFileFormat.RAW)
+            return;
+        
+        set_default_raw_developer(development.developer);
+        show_development(development.developer, false, false, development);
+    }
+    
+    // Shows the development of `d`: `prepared`, which is of `d`, or one made now if the photo has none. If prefetch is
+    // true, the developed image is loaded once to check that it can be displayed.
+    private void show_development(RawDeveloper d, bool notify, bool prefetch, RawDevelopment? prepared) {
         lock (developments) {
             RawDeveloper stale_raw_developer = row.developer;
             
             // Perform development, bail out if it doesn't work.
             if (!is_raw_developer_complete(d))
-                develop_photo(d, notify, (prepared != null && prepared.developer == d) ? prepared : null);
+                develop_photo(d, notify, prepared);
             if (!developments.has_key(d))
                 return; // we tried!
             

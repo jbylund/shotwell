@@ -187,6 +187,17 @@ import_decision_test = executable('import-decision-test',
 
 test('import-decision', import_decision_test)
 
+import_commit_test = executable('import-commit-test',
+  ['testImportCommit.vala', 'ImportCommit.vala', 'ImportCommitStubs.vala', 'ImportDecision.vala', 'ImportIndex.vala',
+   'ImportPipeline.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'ImportMadeFiles.vala', 'BlockReader.vala',
+   'ContentHash.vala', 'ImportResult.vala', 'ImportResultStubs.vala'],
+  include_directories : [vapi_incdir, xxhash_incdir],
+  vala_args : ['--pkg', 'xxh3'],
+  c_args : ['-DGETTEXT_PACKAGE="shotwell"'],
+  dependencies: [gee, gio, posix, gdk_pixbuf, threads_lib_dep])
+
+test('import-commit', import_commit_test)
+
 import_made_files_test = executable('import-made-files-test',
   ['testImportMadeFiles.vala', 'ImportMadeFiles.vala'],
   dependencies: [gee, gio])

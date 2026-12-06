@@ -42,7 +42,7 @@ public enum Probe {
     MD5_OTHER,                  // md5_file() anywhere else
     LIBRARY_COPY,               // the copy in LibraryFiles.duplicate()
     // BatchImport callbacks on the main thread
-    MAIN_PROCESS_PREPARED_FILE, // one outcome of the pipeline: BatchImport.process_outcome()
+    MAIN_PROCESS_PREPARED_FILE, // one outcome of the pipeline: ImportCommit.commit()
     MAIN_IMPORT_FILES_COMPLETED,
     MAIN_THUMBNAIL_WRITER_COMPLETED,
     MAIN_FLUSH_READY_SOURCES,   // the photos that are ready go into the collections, in one transaction

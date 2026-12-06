@@ -4,7 +4,7 @@
 
 // The part of the import done by the workers of the pipeline, before and without the main thread: the analysis and the
 // write of a file (LibraryImportStages), and the records they pass on (ImportRequest, ImportAnalysis, ImportWritten).
-// BatchImport decides what to do with the outcomes.
+// ImportCommit decides what to do with the outcomes.
 
 // The kind of a file of an import, by its name. of() decides it once, when the listing makes the request; the listing
 // refuses the others (ImportList).
@@ -515,7 +515,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             }
         }
         
-        // the reports name a download by its copy (BatchImport.reported_file())
+        // the reports name a download by its copy (ImportCommit.reported_file())
         if (downloads)
             index.rename(facts.hashes.xxh3, item.sequence, written.file);
     }

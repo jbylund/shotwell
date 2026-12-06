@@ -94,6 +94,8 @@ executable(
         'import/FolderWalk.vala',
         'import/ImportList.vala',
         'import/LibraryImportStages.vala',
+        'import/ImportCommit.vala',
+        'import/ImportHandOver.vala',
         'import/LibraryImportView.vala',
         'import/ImportDecision.vala',
         'import/ImportMadeFiles.vala',

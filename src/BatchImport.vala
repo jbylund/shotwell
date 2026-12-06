@@ -4,31 +4,11 @@
 
 
 
-// A photo or a video put into the library, on its way to the observers and the collections (the hand-over)
-private class CompletedImportObject {
-    public MediaSource source;
-    public BatchImportJob original_job;
-    public Gdk.Pixbuf? user_preview;
-    // its files leave the LibraryMonitor's blacklist when the photo is in the collections
-    public ImportMadeFiles made;
-    public uint64 size;
-    
-    public CompletedImportObject(MediaSource source, BatchImportJob original_job, Gdk.Pixbuf? user_preview,
-        ImportMadeFiles made, uint64 size) {
-        this.source = source;
-        this.original_job = original_job;
-        this.user_preview = user_preview;
-        this.made = made;
-        this.size = size;
-    }
-}
-
-// BatchImport performs the work of taking a file (supplied by BatchImportJob's) and properly importing
-// it into the system, including database additions and thumbnail creation.  It can be monitored by
+// BatchImport imports the files of its jobs: it lists them (ImportList) and starts the pipeline
+// (LibraryImportStages); ImportCommit puts each file into the library, and ImportHandOver gives it to the
+// observers and the collections. BatchImport keeps the counts, the progress and the signals. It can be monitored by
 // multiple observers, but only one ImportReporter can be registered.
 public class BatchImport : Object {
-    private const int READY_SOURCES_COUNT_OVERFLOW = 10;
-    
     private const int MAIN_LOOP_TICK_BUDGET_MSEC = 10;
     
     private const int DISPLAY_QUEUE_TIMER_MSEC = 125;
@@ -46,21 +26,15 @@ public class BatchImport : Object {
     private int file_imports_completed = 0;
     private Cancellable cancellable = new Cancellable();
     private ulong last_preparing_ms = 0;
-    private LibraryImportView? library = null;
     private bool untrash_duplicates = true;
     private bool mark_duplicates_online = true;
-    
-    // The photos and videos put into the library, in the order of their files, until they are in the collections.
-    // The first `handed_over` have been reported to the observers; they go into the collections together
-    // (flush_handed_over()) at READY_SOURCES_COUNT_OVERFLOW, and at the end of the import.
-    private Gee.List<CompletedImportObject> handover = new Gee.LinkedList<CompletedImportObject>();
-    private int handed_over = 0;
+    private ImportHandOver handover;
     
     // The journal is for a process that is killed before the files are registered
     private ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>? pipeline = null;
+    private ImportCommit? committer = null;
     private ImportJournal? journal = null;
     private Cancellable pipeline_cancellable = new Cancellable();
-    private ImportResult abort_result = ImportResult.SUCCESS;
     private bool fatal_signalled = false;
 #if BENCHMARK
     public int ordered_prepare_count = 0;
@@ -111,7 +85,11 @@ public class BatchImport : Object {
         Application.get_instance().exiting.connect(user_halt);
         
         // Use a timer to report imported photos to observers
-        Timeout.add(DISPLAY_QUEUE_TIMER_MSEC, hand_over_timer);
+        handover = new ImportHandOver(this.import_roll, cancellable);
+        Timeout.add(DISPLAY_QUEUE_TIMER_MSEC, () => {
+            return handover.tick((source, pixbuf, to_follow) => imported(source, pixbuf, to_follow), file_done)
+                || !completed;
+        });
     }
     
     ~BatchImport() {
@@ -175,15 +153,11 @@ public class BatchImport : Object {
         }
     }
     
-    private static uint64 progress_size(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        return outcome.source.listed_size;
-    }
-    
     private bool report_failures(Gee.List<BatchImportResult> failures) {
         bool proceed = true;
         
         foreach (BatchImportResult import_result in failures) {
-            if (!file_failed(import_result, 0))
+            if (!file_reported(import_result, 0))
                 proceed = false;
         }
         
@@ -196,7 +170,7 @@ public class BatchImport : Object {
         
         completed = true;
         
-        flush_handed_over();
+        handover.flush();
         if (journal != null)
             journal.remove();
         
@@ -252,258 +226,14 @@ public class BatchImport : Object {
         start_import(list.requests);
     }
     
-    
-    // its source, but for a download that was written its copy in the library (the source is on the camera)
-    private static File reported_file(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        ImportRequest request = outcome.source;
-        
-        return (request.downloads && outcome.written != null) ? outcome.written.file : request.file;
-    }
-    
-    private static ImportCase case_of(
-        ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        ImportRequest request = outcome.source;
-        ImportCase file = new ImportCase();
-        file.file = reported_file(outcome);
-        file.sequence = outcome.sequence;
-        file.path = file.file.get_path();
-        file.is_video = request.is_video;
-        file.copied = request.copies_file() || request.downloads;
-        file.copy = (file.copied && outcome.written != null) ? outcome.written.file : null;
-        FileFacts? read = outcome.facts_of(0);
-        file.hashes = (read != null) ? read.hashes : null;
-        file.error = outcome.error;
-        ImportAnalysis? analysis = outcome.analysis;
-        if (analysis != null) {
-            file.analyzed = true;
-            file.kind = analysis.kind;
-            file.analysis_result = analysis.result;
-            file.refused_file = analysis.refused_file;
-        }
-        
-        return file;
-    }
-    
-    // Does what ImportDecision.decide() said. A file that is not imported is reported after its files are undone.
-    private void apply(ImportDecision decision, ImportCase case_,
-        ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        ImportRequest request = outcome.source;
-        ImportWritten? written = outcome.written;
-        BatchImportJob job = request.job;
-        File file = case_.file;
-        uint64 size = progress_size(outcome);
-        
-        if (decision.warning != null)
-            warning("%s", decision.warning);
-        
-        // a photo or a video that is brought back keeps the copy of the file as its master, unless it keeps its own
-        File? master = null;
-        if (decision.kind == ImportDecisionKind.REVIVED && !decision.in_place)
-            master = case_.copy ?? file;
-        if (decision.kind != ImportDecisionKind.IMPORT && written != null)
-            written.made.undo(master);
-        
-        switch (decision.kind) {
-            case ImportDecisionKind.FAILED:
-                report_outcome_failure(failure_of(decision, case_, outcome), size);
-                break;
-            
-            case ImportDecisionKind.EXISTS:
-                if (decision.mark_online != null)
-                    ((MediaSource) decision.mark_online).mark_online();
-                file_failed(result_of(job, file, ImportResult.PHOTO_EXISTS, duplicate_of(decision)), size);
-                break;
-            
-            case ImportDecisionKind.REVIVED:
-                MediaSource source = revive(decision, master);
-                manifest.imported.add(source);
-                manifest.add_result(result_of(job, file, ImportResult.SUCCESS));
-                file_done(size);
-                break;
-            
-            case ImportDecisionKind.IMPORT:
-                report_progress(0);
-                if (import_ready(request, outcome.analysis, written, size))
-                    library.index.imported(case_.hashes.xxh3, case_.sequence);
-                break;
-        }
-    }
-    
-    private static BatchImportResult failure_of(ImportDecision decision, ImportCase case_,
-        ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-        BatchImportJob job = outcome.source.job;
-        File file = case_.file;
-        string path = case_.path;
-        
-        switch (decision.naming) {
-            case ImportReportNaming.FROM_ERROR:
-                return new BatchImportResult.from_error(job, file, path, path, outcome.error, ImportResult.FILE_ERROR);
-            
-            case ImportReportNaming.BY_REFUSED_FILE:
-                return result_of(job, case_.refused_file, decision.result);
-            
-            default:
-                return new BatchImportResult(job, file, job.get_source_identifier(), path, null, decision.result);
-        }
-    }
-    
-    private static BatchImportResult result_of(BatchImportJob job, File file, ImportResult result,
-        DuplicatedFile? duplicate_of = null) {
-        return new BatchImportResult(job, file, file.get_path(), file.get_path(), duplicate_of, result);
-    }
-    
-    private static DuplicatedFile duplicate_of(ImportDecision decision) {
-        if (decision.duplicate_source != null)
-            return DuplicatedFile.create_from_file(((MediaSource) decision.duplicate_source).get_master_file());
-        if (decision.duplicate_file != null)
-            return DuplicatedFile.create_from_file(decision.duplicate_file);
-        if (decision.duplicate_video_id >= 0)
-            return DuplicatedFile.create_from_video_id(VideoID(decision.duplicate_video_id));
-        
-        return DuplicatedFile.create_from_photo_id(PhotoID(decision.duplicate_photo_id));
-    }
-    
-    private static MediaSource revive(ImportDecision decision, File? master) {
-        MediaSource source = (MediaSource) decision.revived;
-        if (master != null)
-            ((Monitorable) source).set_master_file(master);
-        string path = source.get_master_file().get_path();
-        
-        if (decision.revived_is_video) {
-            debug("duplicate video found offline, marking as online: %s", path);
-            ((Video) source).mark_online();
-            
-            return source;
-        }
-        
-        LibraryPhoto photo = (LibraryPhoto) source;
-        switch (decision.revival) {
-            case ImportRevival.UNTRASH:
-                debug("duplicate linked photo found in trash, untrashing and removing transforms for %s", path);
-                photo.untrash();
-                photo.remove_all_transformations();
-                break;
-            
-            case ImportRevival.MARK_ONLINE:
-                debug("duplicate photo found marked offline, marking online: %s", path);
-                photo.mark_online();
-                break;
-            
-            default:
-                break;
-        }
-        
-        return photo;
-    }
-    
-    // False for a failure that stops the import (report_failure()).
-    private bool file_failed(BatchImportResult result, uint64 size) {
+    // A file that is not imported, or that brought a photo back, is reported and done. False for a failure that stops
+    // the import (report_failure()).
+    private bool file_reported(BatchImportResult result, uint64 size) {
         bool proceed = report_failure(result);
         file_done(result.result.is_abort() ? 0 : size);
         
         return proceed;
     }
-    
-    // Puts a copied file into the library: its row, tombstone, RAW developer and RAW+JPEG pair. False if not imported.
-    private bool import_ready(ImportRequest request, ImportAnalysis analysis, ImportWritten written, uint64 size) {
-        // the user cancelled the import: a file whose outcome comes after that is not imported
-        if (cancellable.is_cancelled()) {
-            not_imported(request, written, ImportResult.USER_ABORT, size);
-            
-            return false;
-        }
-        
-        Tombstone? tombstone = Tombstone.global.locate(written.file);
-        if (tombstone != null)
-            Tombstone.global.resurrect(tombstone);
-    
-        MediaSource? source = null;
-        ImportResult result;
-        if (request.is_video) {
-            result = Video.import_create(written.video_row, out source, written.video_id);
-        } else {
-            PhotoAnalysis photo_analysis = analysis.photo;
-            PhotoRow row = photo_analysis.row;
-            row.master.filepath = written.file.get_path();
-            row.master.timestamp = written.final_timestamp;
-            result = LibraryPhoto.import_create(row, photo_analysis.keywords,
-                photo_analysis.hierarchical_keywords, out source, written.photo_id);
-        }
-        
-        if (result != ImportResult.SUCCESS) {
-            not_imported(request, written, result, size);
-            
-            return false;
-        }
-        
-        bool regenerate_thumbnails = !request.is_video && add_developments((LibraryPhoto) source, written);
-        
-        // the thumbnails are written already, under the id of the row (LibraryImportStages.write_thumbnails())
-        manifest.imported.add(source);
-        manifest.add_result(result_of(request.job, written.file, result));
-        if (regenerate_thumbnails) {
-            debug("Regenerating the thumbnails of %s", source.to_string());
-            ((LibraryPhoto) source).notify_altered(new Alteration("image", "developer"));
-        }
-        
-        Gdk.Pixbuf? preview = request.is_video ? written.video_thumbnails.get(ThumbnailCache.Size.LARGEST)
-            : written.thumbnails.get_preview();
-        handover.add(new CompletedImportObject(source, request.job, preview, written.made, size));
-        
-        return true;
-    }
-    
-    // True if the photo shows another image than the one the worker made its thumbnails from; they are then made
-    // again.
-    private static bool add_developments(LibraryPhoto photo, ImportWritten written) {
-        // the worker made the thumbnails from the image the photo shows: setting its developer and orientation must not
-        // make them again
-        photo.block_thumbnail_generation = true;
-        
-        if (written.camera_development != null) {
-            debug("Associating %s with sibling %s", photo.get_file().get_path(), written.camera_jpeg.get_path());
-            try {
-                // no notification, which would regenerate the thumbnails; see below
-                photo.add_development(written.camera_development, false);
-            } catch (Error e) {
-                warning("Unable to associate JPEG with RAW. File: %s Error: %s", written.camera_jpeg.get_path(),
-                    e.message);
-            }
-        }
-        
-        // the photo chooses the developer by the same rule as the worker, and develops itself only if it has not
-        // the camera JPEG that the worker expected
-        if (written.raw_development != null) {
-            RawDevelopment development = written.raw_development;
-            photo.set_default_raw_developer(development.developer);
-            photo.set_raw_developer(development.wanted, false, false, development);
-            
-            development.delete_if_unused();
-        }
-        
-        // the worker made the thumbnails of a pair from the image of the developer it used; a photo that shows
-        // another image has them made again once they have been written
-        bool regenerate = false;
-        if (written.camera_jpeg != null) {
-            BackingPhotoRow? thumbnails_backing = written.thumbnails.backing;
-            regenerate = thumbnails_backing == null
-                || !photo.is_untransformed_development(written.thumbnails.developer, thumbnails_backing);
-        }
-        photo.block_thumbnail_generation = false;
-        
-        return regenerate;
-    }
-    
-    private void not_imported(ImportRequest request, ImportWritten written, ImportResult result, uint64 size) {
-        debug("on_import_file_completed: %s", result.to_string());
-        
-        written.made.undo();
-        file_failed(result_of(request.job, written.file, result), size);
-    }
-    
-    // ImportPipeline does the work in parallel and gives the outcomes in the order of the files. Here is what only
-    // the library can decide, on the main thread: duplicates, the trash, offline photos, the row, the tombstone,
-    // the RAW developer, and the reports.
     
     private void start_import(Gee.List<ImportRequest> requests) {
 #if BENCHMARK
@@ -518,152 +248,14 @@ public class BatchImport : Object {
         // cancel
         cancellable.cancelled.connect(() => { pipeline_cancellable.cancel(); });
         
-        library = new LibraryImportView();
+        LibraryImportView library = new LibraryImportView();
         pipeline = LibraryImportStages.start_pipeline(requests, import_roll.import_id, library.index, journal,
             pipeline_cancellable);
+        committer = new ImportCommit(library, manifest, handover, cancellable, pipeline_cancellable,
+            untrash_duplicates, mark_duplicates_online, file_reported, report_progress);
         // at a low priority, so that the main loop draws the window between two ticks of the import
         pipeline.deliver((outcome) => {
-            process_outcome(outcome);
+            committer.commit(outcome);
         }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000);
     }
-    
-    private void report_outcome_failure(BatchImportResult result, uint64 size) {
-        file_failed(result, size);
-        
-        if (result.result.is_nonuser_abort() && abort_result == ImportResult.SUCCESS) {
-            abort_result = result.result;
-            pipeline_cancellable.cancel();
-        }
-    }
-    
-    private void process_outcome(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
-#endif
-        ImportCase case_ = case_of(outcome);
-        apply(ImportDecision.decide(case_, library, abort_result, untrash_duplicates, mark_duplicates_online),
-            case_, outcome);
-    }
-    
-    // The hand-over: the observers of the import, and the collections
-    
-    private void flush_handed_over() {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_READY_SOURCES); bench_scope.start();
-#endif
-        if (handed_over == 0)
-            return;
-        
-        Gee.List<CompletedImportObject> ready = new Gee.ArrayList<CompletedImportObject>();
-        for (; handed_over > 0; handed_over--)
-            ready.add(handover.remove_at(0));
-        
-        Gee.ArrayList<MediaSource> all = new Gee.ArrayList<MediaSource>();
-        Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
-        Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
-        Gee.HashMap<MediaSource, BatchImportJob> completion_list =
-            new Gee.HashMap<MediaSource, BatchImportJob>();
-        foreach (CompletedImportObject completed in ready) {
-            all.add(completed.source);
-            
-            if (completed.source is LibraryPhoto)
-                photos.add((LibraryPhoto) completed.source);
-            else if (completed.source is Video)
-                videos.add((Video) completed.source);
-            
-            completion_list.set(completed.source, completed.original_job);
-        }
-        
-        MediaCollectionRegistry.get_instance().begin_transaction_on_all();
-        Event.global.freeze_notifications();
-        Tag.global.freeze_notifications();
-        
-#if BENCHMARK
-        var import_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_IMPORT_MANY); import_scope.start();
-#endif
-        LibraryPhoto.global.import_many(photos);
-        Video.global.import_many(videos);
-#if BENCHMARK
-        import_scope = null;
-#endif
-        foreach (CompletedImportObject completed in ready)
-            completed.made.release();
-        
-        // allow the BatchImportJob to perform final work on the MediaSource
-#if BENCHMARK
-        var complete_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_COMPLETE_JOBS); complete_scope.start();
-#endif
-        foreach (MediaSource media in completion_list.keys) {
-            try {
-                completion_list.get(media).complete(media, import_roll);
-            } catch (Error err) {
-                warning("Completion error when finalizing import of %s: %s", media.to_string(),
-                    err.message);
-            }
-        }
-#if BENCHMARK
-        complete_scope = null;
-#endif
-        
-        // generate events for MediaSources not yet assigned
-#if BENCHMARK
-        var events_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_EVENTS); events_scope.start();
-#endif
-        Event.generate_many_events(all, import_roll.generated_events);
-#if BENCHMARK
-        events_scope = null;
-#endif
-        
-#if BENCHMARK
-        var commit_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_COMMIT); commit_scope.start();
-#endif
-        Tag.global.thaw_notifications();
-        Event.global.thaw_notifications();
-        MediaCollectionRegistry.get_instance().commit_transaction_on_all();
-#if BENCHMARK
-        commit_scope = null;
-#endif
-    }
-    
-    // One tick of the hand-over: the sources not reported yet are reported to the observers, in order, until the
-    // time budget of the tick is used up, so that the GTK event queue still runs; each one is then done.
-    private bool hand_over_timer() {
-#if BENCHMARK
-        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_DISPLAY_IMPORTED_TIMER); bench_scope.start();
-#endif
-        if (handed_over == handover.size)
-            return !completed;
-        
-        if (cancellable.is_cancelled())
-            debug("Importing %d photos at once", handover.size - handed_over);
-        
-        int64 deadline = get_monotonic_time() + MAIN_LOOP_TICK_BUDGET_MSEC * 1000;
-        bool more = true;
-        while (more) {
-            CompletedImportObject completed_object = handover.get(handed_over);
-            // reported before it is done, so that the last one goes into the collections when the import completes
-            handed_over++;
-            
-            Gdk.Pixbuf user_preview = completed_object.user_preview;
-            completed_object.user_preview = null;
-            
-            // decide now whether another source follows in this burst, as "imported" reports it
-            int to_follow = handover.size - handed_over;
-            more = to_follow > 0 && get_monotonic_time() < deadline;
-#if BENCHMARK
-            var signal_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_IMPORTED_SIGNAL); signal_scope.start();
-#endif
-            imported(completed_object.source, user_preview, more ? to_follow : 0);
-#if BENCHMARK
-            signal_scope = null;
-#endif
-            file_done(completed_object.size);
-        }
-        
-        if (handed_over >= READY_SOURCES_COUNT_OVERFLOW || cancellable.is_cancelled())
-            flush_handed_over();
-        
-        return true;
-    }
 } /* class BatchImport */
-

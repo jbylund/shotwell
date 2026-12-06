@@ -4,7 +4,7 @@
 
 // What the committer of an import decides about one file, as a function of what the workers made of it and of what the
 // library has. decide() asks the library through ImportLibraryView and changes nothing but the import's own table of
-// the contents it has seen; BatchImport does what the decision says. This file uses no type of the rest of Shotwell but
+// the contents it has seen; ImportCommit does what the decision says. This file uses no type of the rest of Shotwell but
 // ImportResult and ContentHashes, so that a unit test can give decide() a library of its own.
 
 public enum ImportAnalysisKind {

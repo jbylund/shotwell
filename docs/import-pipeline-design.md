@@ -227,7 +227,7 @@ are for the machine above and are to be measured again on others.
 - **As built (2026-12-05).** The main thread reads no file and hashes nothing, but it does ask the database per
   file: `decide()` (in file order, from the reorder buffer) with one duplicate query, then the row of each
   imported file (`LibraryPhoto.import_create()`, `Video.import_create()`). The rows go into the collections in
-  batches, every 125 ms (`BatchImport.flush_handed_over()`). At P8 (3,000 files into a library of 100,000) the
+  batches, every 125 ms (`ImportHandOver.flush()`). At P8 (3,000 files into a library of 100,000) the
   main thread's callbacks take 1.76 s of an import of about 1.8 s, so it is not below 10%.
 
 ### P11. The result does not depend on the timing
