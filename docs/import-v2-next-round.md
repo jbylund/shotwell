@@ -29,11 +29,7 @@ private void read(owned ImportItem<S, A, W> item) {
 - **Size:** about 5 to 10 fewer lines, counting the counters (a guess). The gain is that the rule holds by construction.
 - **Checks:** the full per-step set, plus the cancel-while-waiting test (`/import-pipeline/cancel-waiting`) and P8. This change is in the pipeline, so the camera check applies too.
 
-## 2. A unit test of the two listing paths
-
-A listing that fails and a listing that is cancelled stay in BatchImport and have no unit test. The ImportCommit test covers the other ways a file ends up not imported. The matrix's SKIP_EVERY and FAIL_EVERY cases cover the listing failures, but nothing covers a cancelled listing below the observer runs. One option is to test them through ImportList with a stub listing, as the ImportCommit test stubs the library.
-
-## 3. Checks, proposed and not agreed
+## 2. Checks, proposed and not agreed
 
 This one is agreed (2026-12-05): a commit that changes only comments or docs gets no per-step checks. `build-aux/bench/comments-only.py <parent>` proves that it changes no code. A head commit keeps its build, its unit tests and the round's end checks.
 

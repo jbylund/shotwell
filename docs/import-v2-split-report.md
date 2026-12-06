@@ -5,7 +5,7 @@ This is the report of the round in `import-v2-split-goal.md`, on branch `joe/imp
 ## In short
 
 - `BatchImport` is now three classes with one job each. `BatchImport` (258 lines, from 669) keeps the listing, the counts and the signals. `ImportCommit` turns an outcome into a row. `ImportHandOver` gives the imported photos to the library.
-- Each way a file ends up not imported goes through `failed()`, `exists()` or `stopped()`. Each of them undoes what the file made, in one place, and then reports it. `ImportCommit` has a unit test of 10 cases.
+- Each way a file ends up not imported goes through `failed()`, `exists()` or `stopped()`. Each of them undoes what the file made, in one place, and then reports it. `ImportCommit` has a unit test of 10 cases, and the two listing paths have one of 7 cases (`ImportList`).
 - "Is this a download?" is asked of the job in 2 places (from 7 calls and a wrapper).
 - The RAW developer is chosen once, in the worker. The committer takes that choice, and a photo is never developed on the main thread at import.
 - The readers and the workers are two `GLib.ThreadPool`s. `BoundedQueue`, its test, the reader and worker threads' own code and `readers_running` are gone. The queues' bound is now kept by slots, which are two `ByteBudget`s used as counts.
@@ -24,6 +24,7 @@ This is the report of the round in `import-v2-split-goal.md`, on branch `joe/imp
 | `split-c2` | 3fdf3349 (step 2) | 27 of 27 (adds `import-commit`) |
 | `split-c3` | a03d64b0 (step 3) | 26 of 26 (adds `import-commit`, removes `bounded-queue`) |
 | `split-c4` | b4f29abe (step 4, comments and notes) | 26 of 26 |
+| `split-list` | the worktree at the listing test's commit (test files only) | 27 of 27 (adds `import-list`) |
 
 The camera builds are `cam-split-*` and `camh-split-*`. They have the stage counters through `docs/camera-repro/cam2-stage-counts.patch`.
 
@@ -70,8 +71,8 @@ The unit test of the not-imported paths needs the committer to exist, so it was 
 
 | Path | Goes through | Test case |
 |---|---|---|
-| a listing that fails | `BatchImport.report_failure()` | none (see "Not done") |
-| a listing that is cancelled | `BatchImport` | none (see "Not done") |
+| a listing that fails | `ImportList.fail()`, then `BatchImport.report_failure()` | `import-list`: `job-fails`, `folder-fails`, `refused` |
+| a listing that is cancelled | `ImportList`, then `BatchImport.on_listed()` | `import-list`: `cancelled-before`, `cancelled-while-listing`, `cancelled-before-it-runs` |
 | decision `FAILED` | `failed()` | `failed` |
 | decision `EXISTS` | `exists()` | `exists`, `exists-offline` |
 | a cancel before the row | `stopped()` | `stopped` |
@@ -80,7 +81,9 @@ The unit test of the not-imported paths needs the committer to exist, so it was 
 | a user halt | `failed()` | `user-halt` |
 | `REVIVED` | `revived()` | `revived`, `revived-in-place` |
 
-There is also an `import` case for a file that is imported. `failed()`, `exists()` and `stopped()` each call `undo()` and then report (read). `import_create` fails only with `DATABASE_ERROR`, which is not an abort result. So the one abort check in `failed()` changes no outcome (read).
+There is also an `import` case for a file that is imported.
+
+The two listing paths are tested where they happen, in `ImportList` (`test/testImportList.vala`, stubs in `test/ImportListStubs.vala`; added after step 4, test files only). The test checks that a job that fails, a folder that cannot be read and a file refused by its name each give a failure and no request. It also checks a cancel: before the listing, every job is reported as `USER_ABORT`; during it, the listing stops after the job it was listing; before the listing's job runs, `ImportList.start()` gives the list once, as cancelled. Nothing is made at the listing, so nothing is undone or handed over. `BatchImport.on_listed()` hands these failures to `file_reported()`, the same function that the committer reports through. That function needs `BatchImport`, so it is not unit-tested; the matrix (`SKIP_EVERY`, `FAIL_EVERY`) and the observers' `cancel` runs cover it. `failed()`, `exists()` and `stopped()` each call `undo()` and then report (read). `import_create` fails only with `DATABASE_ERROR`, which is not an abort result. So the one abort check in `failed()` changes no outcome (read).
 
 **Measured.** Code: +33 lines. `BatchImport` lost 269 lines, and the two new classes have 311. Each new class has its own fields, constructor and callbacks, and the comments that say what it owns. The developer cases (SHOTWELL, `OMP_NUM_THREADS=1`) are SAME. So are the observers' records, apart from timing (see "Checks").
 
@@ -186,7 +189,7 @@ The runs of `rawjpeg600` range from 268 to 373 files/s for the base and from 260
 |---|---|---|
 | `BatchImport.vala` | 669 lines, five jobs | 258 lines: the listing, the counts and the signals. The commit is in `ImportCommit` (295) and the hand-over in `ImportHandOver` (170) |
 | Paths by which a file is not imported | 9, undone in three different places | the same 9. The seven after the listing are undone in `undo()`, through `failed()`, `exists()`, `stopped()` and `revived()` |
-| Unit tests of the commit | none | 10 cases, for 7 of the 9 paths and an import |
+| Unit tests of the commit | none | 10 cases of `import-commit` for the 7 paths after the listing and an import; 7 cases of `import-list` for the 2 listing paths |
 | Places that ask "is this a download?" | 7 calls and `needs_prepare()` | 2 calls. `item.prepare != null` is still the pipeline's form of the same answer |
 | Rules for the RAW developer at import | 2 | 1 (`RawDevelopment.choose()`, in the worker) |
 | The pipeline's threads | a dispatcher thread, N + M threads of its own, three loops, `readers_running`, `BoundedQueue` (72 lines and a test) | the dispatcher thread and two `GLib.ThreadPool`s, with slots in two `ByteBudget`s |
@@ -211,7 +214,6 @@ These lines are measured with `lines2.py`, over `src/`. They exclude tests, docs
 
 ## Not done, or not checked
 
-- **The two listing paths have no unit test.** They are a listing that fails and a listing that is cancelled. They stay in `BatchImport`. The matrix's `SKIP_EVERY` and `FAIL_EVERY` cases cover the listing failures; a cancelled listing has only the observers' `cancel` runs.
 - **The reader gives back its read slot by hand on three ways out.** A future way out that forgets it would leak a slot. One `try`/`catch`/`finally` in `read()` would hold this rule by construction. This is queued in `docs/import-v2-next-round.md`.
 - **`item.prepare != null`** in the pipeline is a second form of the download answer. It is the pipeline's own state (a unit with a prepare step), not a question to the job, so it was left as it is.
 - **The step 0 unit test** was written in step 2, because it needs the committer.
