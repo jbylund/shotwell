@@ -184,7 +184,11 @@ are for the machine above and are to be measured again on others.
   `ReorderBuffer` (`take_until` for a consumer that has to hand on what it has when the next result is late):
   PR 56, PR 57, `joe/xxh3/04-parallel-hash`. A hold on the budget is released exactly once, also when the
   file is dropped (`BudgetHold`). As built: a file above `LARGE_FILE_MB` is streamed (P1) and holds nothing in
-  the budget, so the one file larger than the budget that the budget lets through is at most 512 MB.
+  the budget, so the one file larger than the budget that the budget lets through is at most 512 MB. The readers
+  and the workers are two `GLib.ThreadPool`s, whose queues have no bound: an item takes one of 3N read slots
+  before it goes to the N readers and one of 3M work slots before it goes to the M workers (a `ByteBudget`
+  counted by one, which wakes on a cancel), so at most 3N items are in the read stage and 3M in the work stage
+  (`import-v2-split-report.md`, step 3).
 - **Test.** Peak memory in a long import is below the budget plus a margin; cancelling at any stage leaves
   no partial copy, no thread, no held budget.
 
@@ -228,7 +232,10 @@ are for the machine above and are to be measured again on others.
   file: `decide()` (in file order, from the reorder buffer) with one duplicate query, then the row of each
   imported file (`LibraryPhoto.import_create()`, `Video.import_create()`). The rows go into the collections in
   batches, every 125 ms (`ImportHandOver.flush()`). At P8 (3,000 files into a library of 100,000) the
-  main thread's callbacks take 1.76 s of an import of about 1.8 s, so it is not below 10%.
+  main thread's callbacks take 1.76 s of an import of about 1.8 s, so it is not below 10%. The developer of a RAW
+  file is the one its worker chose and developed (`RawDevelopment.make()`): the committer gives that development
+  to the photo as it is (`Photo.set_import_development()`), so no photo is developed on the main thread at
+  import.
 
 ### P11. The result does not depend on the timing
 
@@ -360,8 +367,10 @@ the metadata, not for the preview, not for the copy.
 the RAW files with their JPEGs, and refuses a file given by itself that is not a photo or a video by its name;
 a camera's files are downloaded into memory one at a time, in order, by the thread that hands the units out.
 The duplicate check is the first thing the analysis does (`LibraryImportStages.analyze()`, against
-`ImportIndex`). The committer decides each file with `ImportDecision.decide()` and asks the database (P6, P10).
-The comment at the top of `src/import/ImportPipeline.vala` describes the threads.
+`ImportIndex`). The committer (`ImportCommit`) decides each file with `ImportDecision.decide()`, asks the
+database (P6, P10) and makes the row; `ImportHandOver` gives the rows to the observers and the collections, and
+`BatchImport` keeps the listing, the progress and the signals. The comment at the top of
+`src/import/ImportPipeline.vala` describes the threads.
 
 **Failure and cancellation** at any step release the buffer and the budget (the hold of P7) and report the
 file; the writer removes what it has written for that file.

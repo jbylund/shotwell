@@ -2,8 +2,6 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-
-
 // BatchImport imports the files of its jobs: it lists them (ImportList) and starts the pipeline
 // (LibraryImportStages); ImportCommit puts each file into the library, and ImportHandOver gives it to the
 // observers and the collections. BatchImport keeps the counts, the progress and the signals. It can be monitored by
@@ -29,10 +27,9 @@ public class BatchImport : Object {
     private bool untrash_duplicates = true;
     private bool mark_duplicates_online = true;
     private ImportHandOver handover;
-    
-    // The journal is for a process that is killed before the files are registered
     private ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>? pipeline = null;
     private ImportCommit? committer = null;
+    // for a process that is killed before the files are registered
     private ImportJournal? journal = null;
     private Cancellable pipeline_cancellable = new Cancellable();
     private bool fatal_signalled = false;
