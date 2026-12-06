@@ -4,7 +4,7 @@
      
      // RawJpegPairing with the extensions of the formats that Shotwell knows. Ambiguous names are logged.
      public static Gee.Map<int, int> find_pairs(Gee.List<string> paths) {
-+        message("BENCH find_pairs: %d paths", paths.size); // BENCH-ONLY: how many times an import pairs
++        warning("BENCH find_pairs: %d paths", paths.size); // BENCH-ONLY: how many times an import pairs
          Gee.ArrayList<string> ambiguous = new Gee.ArrayList<string>();
          Gee.Map<int, int> pairs = RawJpegPairing.find_pairs(paths,
              (extension) => { return RawFileFormatProperties.get_instance().is_recognized_extension(extension); },
