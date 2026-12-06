@@ -10,22 +10,24 @@
 //   dispatcher, 1 thread    Numbers the items in their order. Waits while an item is `window` or more ahead of the
 //                           next outcome to be taken. Runs the prepare function of a lazy item (a camera downloads
 //                           its files there, one unit at a time and in order).
-//   readers, N threads      Read each member of a unit once into memory and hash it. The bytes are held in the
+//   readers, a pool of N    Read each member of a unit once into memory and hash it. The bytes are held in the
 //                           ByteBudget. A member above `large_bytes` is not held: the stages stream it.
-//   workers, M threads      ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(). Neither
+//   workers, a pool of M    ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(). Neither
 //                           may use the library's collections or database, or wait for the main context.
 //   reorder buffer          Puts the outcomes back into the order of the files.
 //   main context            deliver(): gives the outcomes that are there to the committer (ImportCommit), for a
 //                           tick budget at a time.
 //
-// Nothing after the dispatcher waits for the window, so the next outcome can always be made. Memory is bounded
-// twice: the bytes of files by the budget, and the files that are out by the window.
+// An item waits for a slot before each pool: at most 3N are in the read stage and 3M in the work stage, a read that
+// waits for a work slot included. Nothing after the dispatcher waits for the window, so the next outcome can always be
+// made. Memory is bounded twice: the bytes of files by the budget, and the files that are out by the slots and the
+// window.
 //
 // A worker writes a file under the id its row is to have (PhotoTable.reserve_id()) and gives it to the
 // ImportJournal. If the committer does not import the file, it deletes what the import made for it, and nothing else.
 //
 // Cancel: every item still gets an outcome, in its place (IOError.CANCELLED for the ones not done), and nothing
-// stays held in the budget. After the last outcome the pipeline joins its threads.
+// stays held in the budget or in a slot. After the last outcome the pipeline joins its thread and frees its pools.
 //
 // A class with no base class that a thread is the first to use must be registered on the main thread first
 // (TypeRegistration.register_types_used_by_threads()); a -Dbenchmark build stops the process if it is not.
@@ -39,7 +41,7 @@ public delegate void ImportPrepareFunc<S, A, W>(ImportItem<S, A, W> item, Cancel
 // stages add the read of each member (`facts`), the analysis (A), the record of what was written (W) or the error.
 //
 // Each field is written by one stage before the item goes to the next stage, and is read only after that (the locks
-// of the queues and of the reorder buffer make the writes visible). The dispatcher writes `sequence` and what
+// of the pools' queues and of the reorder buffer make the writes visible). The dispatcher writes `sequence` and what
 // `prepare` makes, a reader `facts`, a worker `analysis` and `written`, any stage that fails `error`; the committer
 // only reads.
 public class ImportItem<S, A, W> {
@@ -156,17 +158,18 @@ public class ImportPipeline<S, A, W> : Object {
     private int64 large_bytes;
     private bool with_md5;
     
-    private BoundedQueue<ImportItem<S, A, W>> read_queue;
-    private BoundedQueue<ImportItem<S, A, W>> work_queue;
+    // A pool's queue has no bound: an item takes one of 3N read slots before it goes to the readers, and one of 3M
+    // work slots before it goes to the workers, so that at most 2N items wait for a reader and 2M for a worker
+    private ThreadPool<ImportItem<S, A, W>>? readers = null;
+    private ThreadPool<ImportItem<S, A, W>>? workers = null;
+    private ByteBudget read_slots;
+    private ByteBudget work_slots;
     private ReorderBuffer<ImportItem<S, A, W>> results;
     private int64 window;
     private Cancellable cancellable;
     
     private ImportItem<S, A, W>?[] to_dispatch;
     private Thread<bool> dispatcher;
-    private Thread<bool>[] readers;
-    private Thread<bool>[] workers;
-    private int readers_running = 0;
     private bool started = false;
 
     private ImportOutcomeFunc<S, A, W>? deliver_func = null;
@@ -193,19 +196,18 @@ public class ImportPipeline<S, A, W> : Object {
         started = true;
         this.cancellable = (cancellable != null) ? cancellable : new Cancellable();
         
-        read_queue = new BoundedQueue<ImportItem<S, A, W>>(read_thread_count * 2);
-        work_queue = new BoundedQueue<ImportItem<S, A, W>>(work_thread_count * 2);
+        read_slots = new ByteBudget(3 * read_thread_count);
+        work_slots = new ByteBudget(3 * work_thread_count);
         // The window is not in the reorder buffer: its put() would wait in a worker, which could block the next file.
         window = 4 * (read_thread_count + work_thread_count) + 16;
         results = new ReorderBuffer<ImportItem<S, A, W>>();
         
-        readers_running = read_thread_count;
-        readers = new Thread<bool>[read_thread_count];
-        workers = new Thread<bool>[work_thread_count];
-        for (int ctr = 0; ctr < work_thread_count; ctr++)
-            workers[ctr] = new Thread<bool>("import-work", work_loop);
-        for (int ctr = 0; ctr < read_thread_count; ctr++)
-            readers[ctr] = new Thread<bool>("import-read", read_loop);
+        try {
+            workers = new ThreadPool<ImportItem<S, A, W>>.with_owned_data(work, work_thread_count, true);
+            readers = new ThreadPool<ImportItem<S, A, W>>.with_owned_data(read, read_thread_count, true);
+        } catch (ThreadError err) {
+            error("Unable to start the threads of the import: %s", err.message);
+        }
         
         to_dispatch = new ImportItem<S, A, W>?[items.size];
         for (int ctr = 0; ctr < items.size; ctr++)
@@ -286,11 +288,10 @@ public class ImportPipeline<S, A, W> : Object {
         if (!started)
             return;
         
+        // every read is pushed to the workers before the readers are done
         dispatcher.join();
-        foreach (Thread<bool> reader in readers)
-            reader.join();
-        foreach (Thread<bool> worker in workers)
-            worker.join();
+        ThreadPool.free((owned) readers, false, true);
+        ThreadPool.free((owned) workers, false, true);
         started = false;
     }
     
@@ -316,9 +317,7 @@ public class ImportPipeline<S, A, W> : Object {
                     ImportStageCounts.enter(ref ImportStageCounts.unread, ref ImportStageCounts.most_unread);
 #endif
                 } catch (Error err) {
-                    release_reads(item);
-                    item.error = err;
-                    results.put(item.sequence, item);
+                    give_up(item, err);
                     
                     continue;
                 }
@@ -327,94 +326,125 @@ public class ImportPipeline<S, A, W> : Object {
 #if BENCHMARK || STAGE_COUNTS
             ImportStageCounts.enter(ref ImportStageCounts.reading, ref ImportStageCounts.most_reading);
 #endif
-            read_queue.put(item);
-        }
-        
-        read_queue.close();
-        results.close(count);
-        
-        return true;
-    }
-    
-    private void release_reads(ImportItem<S, A, W> item) {
-        foreach (FileFacts? read in item.facts) {
-            if (read != null)
-                read.release();
-        }
-        item.facts = {};
-    }
-    
-    private bool read_loop() {
-        for (;;) {
-            ImportItem<S, A, W>? item = read_queue.take();
-            if (item == null)
-                break;
-            
             try {
-                int members = stages.member_count(item.source);
-                if (item.facts.length == 0) {
-                    int64 others = 0;
-                    for (int member = 1; member < members; member++) {
-                        int64 size = BufferedFileReader.size_of(stages.member_path(item.source, member));
-                        if (!is_large(size))
-                            others += size;
-                    }
-                    FileFacts?[] reads = new FileFacts?[members];
-                    string first = stages.member_path(item.source, 0);
-                    if (is_large(BufferedFileReader.size_of(first))) {
-                        // the hold of the others; freeing it gives it back if the stream throws
-                        BudgetHold? hold = (others > 0) ? new BudgetHold(budget, others) : null;
-                        if (hold != null && !hold.acquire(cancellable))
-                            throw new IOError.CANCELLED("%s: cancelled while waiting for room", first);
-                        reads[0] = stages.stream_member(item, 0, first, with_md5, cancellable);
-                        reads[0].hold = hold;
-                    } else {
-                        reads[0] = BufferedFileReader.read(first, with_md5, budget, cancellable, others);
-                    }
-#if BENCHMARK || STAGE_COUNTS
-                    count_bytes();
-#endif
-                    item.facts = (owned) reads;
-                }
-                for (int member = 0; member < item.facts.length; member++) {
-                    if (item.facts[member] != null && item.facts[member].hashes == null)
-                        BufferedFileReader.hash(item.facts[member], with_md5 && member == 0, cancellable);
-                }
-                for (int member = 1; member < members; member++) {
-                    if (item.facts[member] == null && stages.wants_member(item, member))
-                        item.facts[member] = read_member(item, member);
-                }
+                take_slot(read_slots);
             } catch (Error err) {
-                release_reads(item);
-                item.error = err;
 #if BENCHMARK || STAGE_COUNTS
                 if (item.prepare != null)
                     ImportStageCounts.leave(ref ImportStageCounts.unread);
                 ImportStageCounts.leave(ref ImportStageCounts.reading);
 #endif
-                results.put(item.sequence, item);
+                give_up(item, err);
                 
                 continue;
             }
+            push(readers, item);
+        }
+        
+        results.close(count);
+        
+        return true;
+    }
+    
+    // Waits for one of `slots`; throws if the pipeline is cancelled first
+    private void take_slot(ByteBudget slots) throws Error {
+        if (!slots.acquire(1, cancellable))
+            cancellable.set_error_if_cancelled();
+    }
+    
+    private void push(ThreadPool<ImportItem<S, A, W>> pool, ImportItem<S, A, W> item) {
+        try {
+            pool.add(item);
+        } catch (ThreadError err) {
+            error("Unable to give a file of the import to its threads: %s", err.message);
+        }
+    }
+    
+    // The item's outcome is `err`, and it holds nothing
+    private void give_up(ImportItem<S, A, W> item, Error err) {
+        foreach (FileFacts? read in item.facts) {
+            if (read != null)
+                read.release();
+        }
+        item.facts = {};
+        item.error = err;
+        results.put(item.sequence, item);
+    }
+    
+    // A task of the readers: reads the item's members and hashes them, then gives it to the workers
+    private void read(owned ImportItem<S, A, W> item) {
+        try {
+            int members = stages.member_count(item.source);
+            if (item.facts.length == 0) {
+                int64 others = 0;
+                for (int member = 1; member < members; member++) {
+                    int64 size = BufferedFileReader.size_of(stages.member_path(item.source, member));
+                    if (!is_large(size))
+                        others += size;
+                }
+                FileFacts?[] reads = new FileFacts?[members];
+                string first = stages.member_path(item.source, 0);
+                if (is_large(BufferedFileReader.size_of(first))) {
+                    // the hold of the others; freeing it gives it back if the stream throws
+                    BudgetHold? hold = (others > 0) ? new BudgetHold(budget, others) : null;
+                    if (hold != null && !hold.acquire(cancellable))
+                        throw new IOError.CANCELLED("%s: cancelled while waiting for room", first);
+                    reads[0] = stages.stream_member(item, 0, first, with_md5, cancellable);
+                    reads[0].hold = hold;
+                } else {
+                    reads[0] = BufferedFileReader.read(first, with_md5, budget, cancellable, others);
+                }
+#if BENCHMARK || STAGE_COUNTS
+                count_bytes();
+#endif
+                item.facts = (owned) reads;
+            }
+            for (int member = 0; member < item.facts.length; member++) {
+                if (item.facts[member] != null && item.facts[member].hashes == null)
+                    BufferedFileReader.hash(item.facts[member], with_md5 && member == 0, cancellable);
+            }
+            for (int member = 1; member < members; member++) {
+                if (item.facts[member] == null && stages.wants_member(item, member))
+                    item.facts[member] = read_member(item, member);
+            }
+        } catch (Error err) {
 #if BENCHMARK || STAGE_COUNTS
             if (item.prepare != null)
                 ImportStageCounts.leave(ref ImportStageCounts.unread);
-            ImportStageCounts.enter(ref ImportStageCounts.working, ref ImportStageCounts.most_working);
-#endif
-            
-            assert(item.facts.length == stages.member_count(item.source));
-            foreach (FileFacts? read in item.facts)
-                assert(read == null || read.hashes != null);
-            work_queue.put(item);
-#if BENCHMARK || STAGE_COUNTS
             ImportStageCounts.leave(ref ImportStageCounts.reading);
 #endif
+            read_slots.release(1);
+            give_up(item, err);
+            
+            return;
         }
+#if BENCHMARK || STAGE_COUNTS
+        if (item.prepare != null)
+            ImportStageCounts.leave(ref ImportStageCounts.unread);
+        ImportStageCounts.enter(ref ImportStageCounts.working, ref ImportStageCounts.most_working);
+#endif
         
-        if (AtomicInt.dec_and_test(ref readers_running))
-            work_queue.close();
-        
-        return true;
+        assert(item.facts.length == stages.member_count(item.source));
+        foreach (FileFacts? read in item.facts)
+            assert(read == null || read.hashes != null);
+        // the item keeps its read slot while it waits for a work slot
+        try {
+            take_slot(work_slots);
+        } catch (Error err) {
+#if BENCHMARK || STAGE_COUNTS
+            ImportStageCounts.leave(ref ImportStageCounts.working);
+            ImportStageCounts.leave(ref ImportStageCounts.reading);
+#endif
+            read_slots.release(1);
+            give_up(item, err);
+            
+            return;
+        }
+        push(workers, item);
+#if BENCHMARK || STAGE_COUNTS
+        ImportStageCounts.leave(ref ImportStageCounts.reading);
+#endif
+        read_slots.release(1);
     }
     
 #if BENCHMARK || STAGE_COUNTS
@@ -446,33 +476,27 @@ public class ImportPipeline<S, A, W> : Object {
         }
     }
     
-    private bool work_loop() {
-        for (;;) {
-            ImportItem<S, A, W>? item = work_queue.take();
-            if (item == null)
-                break;
-            
-            // the analysis and the record are the item's only if both are made
-            try {
-                cancellable.set_error_if_cancelled();
-                A analysis = stages.analyze(item);
-                W? written = stages.write(item, analysis);
-                item.analysis = analysis;
-                item.written = written;
-            } catch (Error err) {
-                item.error = err;
-            }
-            
-            foreach (FileFacts? read in item.facts) {
-                if (read != null)
-                    read.release();
-            }
-#if BENCHMARK || STAGE_COUNTS
-            ImportStageCounts.leave(ref ImportStageCounts.working);
-#endif
-            results.put(item.sequence, item);
+    // A task of the workers: the analysis and the write. The item keeps the read of each member, without the bytes.
+    private void work(owned ImportItem<S, A, W> item) {
+        // the analysis and the record are the item's only if both are made
+        try {
+            cancellable.set_error_if_cancelled();
+            A analysis = stages.analyze(item);
+            W? written = stages.write(item, analysis);
+            item.analysis = analysis;
+            item.written = written;
+        } catch (Error err) {
+            item.error = err;
         }
         
-        return true;
+        foreach (FileFacts? read in item.facts) {
+            if (read != null)
+                read.release();
+        }
+#if BENCHMARK || STAGE_COUNTS
+        ImportStageCounts.leave(ref ImportStageCounts.working);
+#endif
+        work_slots.release(1);
+        results.put(item.sequence, item);
     }
 }

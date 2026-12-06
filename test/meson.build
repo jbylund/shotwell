@@ -117,12 +117,6 @@ content_hash_test = executable('content-hash-test',
 
 test('content-hash', content_hash_test)
 
-bounded_queue_test = executable('bounded-queue-test',
-  ['testBoundedQueue.vala'],
-  dependencies: [gee, gio, threads_lib_dep])
-
-test('bounded-queue', bounded_queue_test)
-
 reorder_buffer_test = executable('reorder-buffer-test',
   ['testReorderBuffer.vala'],
   dependencies: [gee, gio, threads_lib_dep])

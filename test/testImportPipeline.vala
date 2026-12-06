@@ -256,6 +256,49 @@ void cancelling_leaves_an_outcome_for_every_file_and_holds_nothing() throws Erro
     assert(cancelled > 0 && cancelled < 400);
 }
 
+// The worker waits until the test lets it go: the work slots fill, then the read slots, and the dispatcher waits
+class GatedStages : FakeStages {
+    public Cancellable gate = new Cancellable();
+    
+    public override string analyze(ImportItem<TestUnit, string, Object?> item) throws Error {
+        while (!gate.is_cancelled())
+            Thread.usleep(1000);
+        
+        return base.analyze(item);
+    }
+}
+
+void a_cancel_while_the_dispatcher_waits_for_a_slot_ends() throws Error {
+    var items = make_files(50, 0, 0);
+    GatedStages stages = new GatedStages();
+    Cancellable cancellable = new Cancellable();
+    ImportPipeline<TestUnit, string, Object?> pipeline = new ImportPipeline<TestUnit, string, Object?>(stages, 1, 1,
+        1 << 20);
+    pipeline.start(items, cancellable);
+    // 1 reader and 1 worker: 3 work slots and 3 read slots, far less than the window of 24
+    Thread.usleep(300 * 1000);
+    assert(AtomicInt.get(ref stages.analyzed) == 0);
+    cancellable.cancel();
+    stages.gate.cancel();
+    
+    int outcomes = 0;
+    int cancelled = 0;
+    for (ImportItem<TestUnit, string, Object?>? outcome = pipeline.take_outcome(); outcome != null;
+        outcome = pipeline.take_outcome()) {
+        assert(outcome.sequence == outcomes);
+        outcomes++;
+        if (!outcome.is_success()) {
+            assert(outcome.error is IOError.CANCELLED);
+            cancelled++;
+        }
+    }
+    pipeline.join();
+    assert(outcomes == 50);
+    // the one in the worker is analyzed; the others are cancelled where they waited
+    assert(cancelled >= 49);
+    assert(pipeline.get_bytes_held() == 0);
+}
+
 void an_empty_import_ends() throws Error {
     var outcomes = run(new Gee.ArrayList<ImportItem<TestUnit, string, Object?>>(), new FakeStages(), 2, 2, 1000);
     assert(outcomes.size == 0);
@@ -521,6 +564,7 @@ void main(string[] args) {
     Test.add_func("/import-pipeline/missing", () => { try { a_file_that_is_not_there_is_a_failure(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/budget", () => { try { keeps_to_the_budget(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/cancel", () => { try { cancelling_leaves_an_outcome_for_every_file_and_holds_nothing(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/cancel-waiting", () => { try { a_cancel_while_the_dispatcher_waits_for_a_slot_ends(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/empty", () => { try { an_empty_import_ends(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/slow-first-file", () => { try { a_slow_first_file_does_not_stop_the_others(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/members", () => { try { the_members_of_a_unit_are_read_with_it(); } catch (Error err) { error("%s", err.message); } });

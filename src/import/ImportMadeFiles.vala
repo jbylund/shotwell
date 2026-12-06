@@ -11,7 +11,7 @@
 // the photo is in the collections. release() and undo() take them off the blacklist.
 //
 // The record is filled on a worker of the pipeline and undone or released on the main context, one after the other:
-// the queues of the pipeline order them.
+// the pools of the pipeline and its reorder buffer order them.
 public class ImportMadeFiles {
     public delegate void FileFunc(File file);
 

@@ -29,7 +29,6 @@ threads_lib = static_library(
         'threads/BackgroundJob.vala',
         'threads/Semaphore.vala',
         'threads/ByteBudget.vala',
-        'threads/BoundedQueue.vala',
         'threads/ReorderBuffer.vala',
   ],
   vala_header: 'shotwell-threads.h',
