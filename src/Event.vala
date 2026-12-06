@@ -541,23 +541,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     public void break_link_many(Gee.Collection<DataSource> sources) {
         unlinking = true;
-        
-        Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
-        Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
-        MediaSourceCollection.filter_media((Gee.Collection<MediaSource>) sources, photos, videos);
-        
-        try {
-            MediaSource.set_many_to_event(photos, null, LibraryPhoto.global.transaction_controller);
-        } catch (Error err) {
-            AppWindow.error_message("%s".printf(err.message));
-        }
-        
-        try {
-            MediaSource.set_many_to_event(videos, null, Video.global.transaction_controller);
-        } catch (Error err) {
-            AppWindow.error_message("%s".printf(err.message));
-        }
-        
+        set_many_to((Gee.Collection<MediaSource>) sources, null);
         unlinking = false;
     }
     
@@ -571,24 +555,27 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     public void establish_link_many(Gee.Collection<DataSource> sources) {
         relinking = true;
-        
+        set_many_to((Gee.Collection<MediaSource>) sources, this);
+        relinking = false;
+    }
+    
+    // Puts each of `media` into `event`, or into none: the photos in one call, the videos in another
+    private static void set_many_to(Gee.Collection<MediaSource> media, Event? event) {
         Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
         Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
-        MediaSourceCollection.filter_media((Gee.Collection<MediaSource>) sources, photos, videos);
+        MediaSourceCollection.filter_media(media, photos, videos);
         
         try {
-            MediaSource.set_many_to_event(photos, this, LibraryPhoto.global.transaction_controller);
+            MediaSource.set_many_to_event(photos, event, LibraryPhoto.global.transaction_controller);
         } catch (Error err) {
             AppWindow.error_message("%s".printf(err.message));
         }
         
         try {
-            MediaSource.set_many_to_event(videos, this, Video.global.transaction_controller);
+            MediaSource.set_many_to_event(videos, event, Video.global.transaction_controller);
         } catch (Error err) {
             AppWindow.error_message("%s".printf(err.message));
         }
-        
-        relinking = false;
     }
     
     private void update_indexable_keywords() {
@@ -697,9 +684,15 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             global.add(event);
     }
     
-    // Each of `sources` without an event joins the event of `events` whose day holds its time, or a new one
+    // Each of `sources` without an event joins the event of `events` whose day holds its time, or a new one; the
+    // photos of each event join it in one call, the events in the order of their first photo
     public static void generate_many_events(Gee.Collection<MediaSource> sources, ImportEvents events) {
         Gee.Collection<Event> to_add = new Gee.ArrayList<Event>();
+        Gee.List<Event> joined = new Gee.ArrayList<Event>();
+        Gee.Map<Event, Gee.List<MediaSource>> joining = new Gee.HashMap<Event, Gee.List<MediaSource>>();
+#if BENCHMARK
+        events.check_all();
+#endif
         foreach (MediaSource media in sources) {
             // do not replace existing assignments
             if (media.get_event() != null)
@@ -728,9 +721,21 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
                 to_add.add(event);
             }
             
-            media.set_event(event);
-            events.update(event);
+            Gee.List<MediaSource>? group = joining.get(event);
+            if (group == null) {
+                group = new Gee.ArrayList<MediaSource>();
+                joining.set(event, group);
+                joined.add(event);
+            }
+            group.add(media);
+            events.join(event, exposure_time);
         }
+        
+        foreach (Event event in joined)
+            set_many_to(joining.get(event), event);
+#if BENCHMARK
+        events.check_all();
+#endif
         
         if (to_add.size > 0)
             global.add_many(to_add);

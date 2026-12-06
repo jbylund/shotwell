@@ -4,8 +4,8 @@
 
 // The events that an import made, by the days that they cover (EventDay), so that a photo finds its event in one
 // step: of the events whose day holds the photo's time, the first one made, as a walk over all of them in that order
-// finds it. An event is under the day of its earliest photo now, or under none if it has no photo. The import puts
-// an event there again after each photo joins it; a user can change the events while the import runs (move their
+// finds it. An event is under the day of its earliest photo, or under none if it has no photo; in a flush, the photos
+// that are to join it count (they are attached at its end). A user can change the events while the import runs (move their
 // photos, empty them, change a photo's time), and an event then says so (an alteration with "metadata:time"), or
 // leaves the collection when its last photo goes.
 public class ImportEvents : Object {
@@ -48,13 +48,24 @@ public class ImportEvents : Object {
         made.add(event);
     }
 
-    // Puts `event` under the day of its earliest photo now
-    public void update(Event event) {
-        unplace(event);
-        DateTime? time = event.get_start_time();
-        if (time == null)
-            return;
+    // A photo at `time` is to join `event`
+    public void join(Event event, DateTime time) {
+        DateTime? now = earliest.get(event);
+        if (now == null || time.compare(now) < 0)
+            place(event, time);
+    }
 
+    // Puts `event` under the day of its earliest photo now
+    private void update(Event event) {
+        DateTime? time = event.get_start_time();
+        if (time != null)
+            place(event, time);
+        else
+            unplace(event);
+    }
+
+    private void place(Event event, DateTime time) {
+        unplace(event);
         earliest.set(event, time);
         int64 day = EventDay.of_earliest(time, Application.timezone);
         Gee.List<Event>? events = by_day.get(day);
@@ -99,14 +110,17 @@ public class ImportEvents : Object {
 
 #if BENCHMARK
     // SHOTWELL_BENCHMARK_CHECK_EVENTS=1: each lookup also walks the events in the order they were made, as the
-    // import did before ImportEvents, and the run stops if the two find different events
+    // import did before ImportEvents, with the earliest photo of each that join() and the events' alterations
+    // keep; check_all(), before and after each flush, checks those against the events' photos. The run stops if
+    // either finds a difference.
     private void check(DateTime time, Event? found) {
         if (Environment.get_variable("SHOTWELL_BENCHMARK_CHECK_EVENTS") != "1")
             return;
 
         Event? walked = null;
         foreach (Event event in made) {
-            if (event.is_in_starting_day(time)) {
+            DateTime? start = earliest.get(event);
+            if (start != null && EventDay.holds(EventDay.start_of(start, Application.timezone), time)) {
                 walked = event;
                 break;
             }
@@ -116,6 +130,19 @@ public class ImportEvents : Object {
                 (found != null) ? found.to_string() : "none", (walked != null) ? walked.to_string() : "none");
         }
         EventCounts.checked++;
+    }
+
+    public void check_all() {
+        if (Environment.get_variable("SHOTWELL_BENCHMARK_CHECK_EVENTS") != "1")
+            return;
+
+        foreach (Event event in made) {
+            DateTime? kept = earliest.get(event), now = event.get_start_time();
+            if ((kept == null) != (now == null) || (kept != null && kept.compare(now) != 0)) {
+                error("The events of the import: %s starts at %s, and ImportEvents has %s", event.to_string(),
+                    (now != null) ? now.format_iso8601() : "none", (kept != null) ? kept.format_iso8601() : "none");
+            }
+        }
     }
 
     // SHOTWELL_BENCHMARK_EDIT_EVENTS_AFTER_FLUSH: what a user can do to the import's events while it runs, as the
