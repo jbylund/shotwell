@@ -47,13 +47,19 @@ mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUN
 chmod 0700 "$XDG_RUNTIME_DIR"
 data_dir="$run_dir/data"
 
-# Settings live in memory, unless a default RAW developer is asked for (RAW_DEVELOPER: CAMERA,
-# EMBEDDED or SHOTWELL); then they are in a key file in the run directory.
-if [ -n "${RAW_DEVELOPER:-}" ]; then
+# Settings live in memory, unless a setting of the files is asked for: a default RAW developer (RAW_DEVELOPER:
+# CAMERA, EMBEDDED or SHOTWELL), lower-case names (LOWERCASE_NAMES=1) or a pattern of the date folders
+# (DIRECTORY_PATTERN, as strftime() takes it); then they are in a key file in the run directory.
+if [ -n "${RAW_DEVELOPER:-}${LOWERCASE_NAMES:-}${DIRECTORY_PATTERN:-}" ]; then
     export GSETTINGS_BACKEND=keyfile
     mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
-    printf "[org/gnome/shotwell/preferences/files]\nraw-developer-default='%s'\n" "$RAW_DEVELOPER" \
-        > "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
+    {
+        printf "[org/gnome/shotwell/preferences/files]\n"
+        [ -n "${RAW_DEVELOPER:-}" ] && printf "raw-developer-default='%s'\n" "$RAW_DEVELOPER"
+        [ "${LOWERCASE_NAMES:-}" = 1 ] && printf "use-lowercase-filenames=true\n"
+        [ -n "${DIRECTORY_PATTERN:-}" ] && printf "directory-pattern='%s'\n" "$DIRECTORY_PATTERN"
+        true
+    } > "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
 else
     export GSETTINGS_BACKEND=memory
 fi
