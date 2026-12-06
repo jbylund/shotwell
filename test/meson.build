@@ -236,6 +236,12 @@ raw_jpeg_pairing_test = executable('raw-jpeg-pairing-test',
 
 test('raw-jpeg-pairing', raw_jpeg_pairing_test)
 
+event_day_test = executable('event-day-test',
+  ['testEventDay.vala', 'EventDay.vala'],
+  dependencies: [gee, gio])
+
+test('event-day', event_day_test, timeout : 600)
+
 folder_walk_test = executable('folder-walk-test',
   ['testFolderWalk.vala', 'FolderWalk.vala'],
   dependencies: [gee, gio])

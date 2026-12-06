@@ -258,6 +258,7 @@ executable(
         'DragAndDropHandler.vala',
         'Properties.vala',
         'Event.vala',
+        'EventDay.vala',
         'International.vala',
         'AppDirs.vala',
         'PixbufCache.vala',

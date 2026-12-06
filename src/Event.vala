@@ -107,7 +107,6 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     public const string PROP_SHOW_COMMENTS = "show-comments";
     
     // In 24-hour time.
-    public const int EVENT_BOUNDARY_HOUR = 4;
     
     private class EventSnapshot : SourceSnapshot {
         private EventRow row;
@@ -623,26 +622,8 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         
         // media sources are stored in ViewCollection from earliest to latest
         MediaSource earliest_media = (MediaSource) ((DataView) view.get_at(0)).get_source();
-        var earliest_tm = earliest_media.get_exposure_time().to_timezone(Application.timezone);
         
-        // use earliest to generate the boundary hour for that day
-        var start_boundary = new DateTime(Application.timezone,
-            earliest_tm.get_year(),
-                                            earliest_tm.get_month(),
-                                            earliest_tm.get_day_of_month(),
-                                            EVENT_BOUNDARY_HOUR,
-                                            0,
-                                            0);        
-        // if the earliest's exposure time was on the day but *before* the boundary hour,
-        // step it back a day to the prior day's boundary
-        if (earliest_tm.get_hour() < EVENT_BOUNDARY_HOUR) {
-            debug("Hour before boundary, shifting back one day");
-            start_boundary = start_boundary.add_days(-1);
-        }
-        
-        var end_boundary = start_boundary.add_days(1).add_seconds(-1);
-
-        return time.compare(start_boundary) >= 0 && time.compare(end_boundary) <= 0;
+        return EventDay.holds(EventDay.start_of(earliest_media.get_exposure_time(), Application.timezone), time);
     }
     
     // This method attempts to add a media source to an event in the supplied list that it would
