@@ -982,6 +982,10 @@ private bool finish() {
         AtomicInt.get(ref ImportStageCounts.most_reading), AtomicInt.get(ref ImportStageCounts.most_working),
         AtomicInt.get(ref ImportStageCounts.most_unread), AtomicInt.get(ref ImportStageCounts.most_kb) / 1024.0,
         ImportStageCounts.most_handed, ImportStageCounts.most_unreported, ImportStageCounts.most_preview_kb / 1024.0);
+    json.append_printf("  \"events\": { \"made\": %d, \"day_tests\": %s, \"attached_singly\": %d, "
+        + "\"attached_in_groups\": %d },\n", EventCounts.made, EventCounts.day_tests.to_string(),
+        EventCounts.attached_singly, EventCounts.attached_in_groups);
+    json.append_printf("  \"time_zone\": \"%s\",\n", Application.timezone.get_identifier());
     json.append_printf("  \"peak_rss_mb_before_import\": %.1f,\n", peak_rss_before_kb / 1024.0);
     json.append_printf("  \"progress_bytes\": { \"done\": %s, \"total\": %s },\n",
         batch_import.bench_completed_bytes.to_string(), batch_import.bench_total_bytes.to_string());

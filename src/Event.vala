@@ -89,6 +89,17 @@ public class EventSourceCollection : ContainerSourceCollection {
     }
 }
 
+#if BENCHMARK
+// For the benchmark's result: the events that were made, the day tests that finding them took, and the photos that
+// joined an event one at a time and in groups
+public class EventCounts {
+    public static int made = 0;
+    public static int64 day_tests = 0;
+    public static int attached_singly = 0;
+    public static int attached_in_groups = 0;
+}
+
+#endif
 public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     public const string TYPENAME = "event";
     
@@ -651,6 +662,9 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         int count = events_so_far.get_count();
         for (int ctr = 0; ctr < count; ctr++) {
             Event event = (Event) ((EventView) events_so_far.get_at(ctr)).get_source();
+#if BENCHMARK
+            EventCounts.day_tests++;
+#endif
             
             if ((event_name != null && event.has_name() && event_name == event.get_name())
                 || event.is_in_starting_day(exposure_time)) {
@@ -663,6 +677,9 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         // no Event so far fits the bill for this photo or video, so create a new one
         try {
             Event event = new Event(EventTable.get_instance().create(media.get_source_id(), null));
+#if BENCHMARK
+            EventCounts.made++;
+#endif
             if (event_name != null)
                 event.rename(event_name);
             

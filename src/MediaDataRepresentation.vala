@@ -260,8 +260,12 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
             if (event != null)
                 event.detach(this);
 
-            if (new_event != null)
+            if (new_event != null) {
                 new_event.attach(this);
+#if BENCHMARK
+                EventCounts.attached_singly++;
+#endif
+            }
             
             event = new_event;
             
@@ -286,8 +290,12 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
             media.event = event;
         }
         
-        if (event != null)
+        if (event != null) {
             event.attach_many(media_sources);
+#if BENCHMARK
+            EventCounts.attached_in_groups += media_sources.size;
+#endif
+        }
         
         Alteration alteration = new Alteration("metadata", "event");
         foreach (MediaSource media in media_sources)

@@ -67,7 +67,7 @@ export GSK_RENDERER=cairo
 export GTK_A11Y=none
 export NO_AT_BRIDGE=1
 
-echo "corpus: $(du -sh "$photos" | cut -f1) in $(find "$photos" -type f | wc -l) files; mode $mode; cpus $(nproc)" >&2
+echo "corpus: $(du -sh "$photos" | cut -f1) in $(find "$photos" -type f | wc -l) files; mode $mode; cpus $(nproc); time zone ${TZ:-UTC}" >&2
 echo "io.max: $(cat /sys/fs/cgroup/io.max 2>/dev/null | tr '\n' ' ')" >&2
 
 # --- 1. T_read --------------------------------------------------------------------------------
