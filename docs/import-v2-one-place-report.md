@@ -164,7 +164,16 @@ Every check ran against `onep-base`, at `THUMBNAIL_TOLERANCE=8` (measured):
 
 The full set at the head is 2 cases more than the split round's 34 SAME, because it adds `videos` plain and lazy.
 
-**The observers' record.** There were two runs at c4b and at the head against two of the base, with 0 rule problems in every run. Two differences showed, and both are timing:
+**The observers' record** (measured, every head record against every base record):
+
+| Case | Head against base |
+|---|---|
+| `n99` | SAME, 4 pairs of 4 |
+| `n99fail` | SAME, 4 pairs of 4 |
+| `pairsfail` | SAME in 2 pairs of 4; the other 2 differ in a progress total, as base 1 against base 2 does |
+| `cancel` | each head run is SAME as the base runs that stopped at the same file; 2 head runs stopped at 96, which no base run did |
+
+The rule that `observers.py` and the earlier rounds use is this: compare what does not depend on the timing, and check the rules for the rest. The rules hold in every record. Two differences showed, and both are timing:
 - **`pairsfail`, run 1 at c4b:** progress totals 1 against 0. The base's run 1 differs from its own run 2 in the same way.
 - **`cancel`, run 1 at the head:** 96 imported and 3 cancelled at 700 ms, against 99. To see whether this is the head or the timing, the case was run 6 more times on each build, alternated (measured):
   - The base imported 74 of 99 in 2 of its 6 runs.
@@ -173,7 +182,11 @@ The full set at the head is 2 cases more than the split round's 34 SAME, because
   - The base's run cut at 74 and the head's run cut at 74 give the same record (SAME).
   - All 12 runs have 0 rule problems.
 
-  So both builds cut the import at the cancel wherever their files have got to. The bound cannot be involved, as 512 is above the 99 files. The split round saw the same kind of difference (87 against 99).
+  So both builds cut the import at the cancel wherever their files have got to. Every pair of the 8 runs of each build was compared (measured):
+  - Each head run that imported 99 or 74 is SAME as every base run that imported as many.
+  - The two head runs that imported 96 are SAME as each other. No base run stopped at 96.
+  - The base against itself is DIFFERENT too: its runs at 74 against its runs at 99.
+  - In all 18 cancel records (base, c4b and head), the sources are imported in the same order, the order of a full run, up to where the import stops. The bound cannot be involved, as 512 is above the 99 files. The split round saw the same kind of difference (87 against 99).
 
 **Against own-base at the end** (`onep-head`, measured): 15 SAME and 8 DIFFERENT. These are the same cases with the same verdicts as at the end of the split round (`diff` of the two records: none).
 
@@ -252,6 +265,18 @@ These lines are measured with `lines2.py`, over `src/`. They exclude tests, docs
 
 **Comment density** (`comment-density.py --import`, measured): 0.17 comment lines per code line (622 of 3672). The highest in one file is 0.32, in `BatchImportJob.vala` and `ImportIndex.vala`. The limits are 0.18 and 0.35.
 
+## The definition of done, item by item
+
+| Item | Where it is shown | Status |
+|---|---|---|
+| 1. Steps 1 to 5 done | "The steps" | done; step 4 built, as its numbers were not small |
+| 2. `meson test` passes, with the new tests | "Builds and tests" | 27 of 27 at the head |
+| 3. Every check passes where it runs, or its differences are the ones decided | "Checks" | SAME or HOLDS everywhere; the observers' differences are timing (the cancel cut-off and a progress total), and the base shows both against itself |
+| 4. P8 at the end, 10 runs interleaved, under the load gate, with the load | "Speed" | 10 runs each; loads 3.12 at the start and 4.17 at the end; medians 1777 and 1796 files/s |
+| 4. The speed cases, 3 runs, then 8, then 16 for `rawjpeg600` | "Speed" | 3 runs of each; `raw600`, `real3k` and `rawjpeg600` lazy were lower at 3, so they ran 8 times; `rawjpeg600` lazy ran 16 times; means and rank tests given |
+| 5. The structure and the lines of product code against `onep-base` | "The measures of 'What is there now'" and "Lines of product code" | +76 code lines, with the reason |
+| 6. The report | this file | done |
+
 ## Not done, or not checked
 
 - **The hide check did not run at step 3.** The page changes only in making the jobs. It ran at step 4 and at the head, both SAME.
@@ -263,6 +288,7 @@ These lines are measured with `lines2.py`, over `src/`. They exclude tests, docs
 ## For the owner
 
 - **Step 4's bound, K = 512.** The numbers were not small: the most held is above the goal's example threshold of 40 in every case but three. So, as the goal says, the bound is built, and K is chosen from the numbers. That is not the owner's decision that the goal keeps for small numbers. The example threshold assumed a tick reports about 10 photos. A tick reports what arrives in its 125 ms, though, about 215 at P8, so a bound of 40 would cut P8 to about 320 files/s. K = 512 is above every measured case (the most is 320). It holds the previews to about 250 MB, and it costs 23 code lines. If you want another K, it is one constant (`HANDOVER_MOST_NOT_REPORTED` in `BatchImport.vala`). 751b9a01 is the whole of the bound.
+- **The `cancel` case of the observers' record** stopped at 96 in 2 of the head's 8 runs, a file no base run stopped at. I read this as timing: where the import is cut depends on when the cancel lands, every record imports in the same order up to its cut, and the base's own runs differ from each other in the same way. If you want a cut-off difference counted as a failure, say so, and I will find which commit makes 96 more likely.
 - **The settings that name files** are now read when the import starts. A change during an import applies from the next import, as you decided.
 - **`BatchImportJob.get_paired_job()`** is the one new method of `BatchImportJob`, with a default of null, as you allowed.
 - Nothing is pushed beyond the branch, and there is no pull request.
