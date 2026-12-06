@@ -92,6 +92,7 @@ executable(
         'import/RawJpegPairing.vala',
         'import/FolderWalk.vala',
         'import/ImportList.vala',
+        'import/ImportEvents.vala',
         'import/LibraryImportStages.vala',
         'import/ImportCommit.vala',
         'import/ImportHandOver.vala',

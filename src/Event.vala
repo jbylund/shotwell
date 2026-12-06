@@ -97,6 +97,9 @@ public class EventCounts {
     public static int64 day_tests = 0;
     public static int attached_singly = 0;
     public static int attached_in_groups = 0;
+    // the lookups that ImportEvents checked against the walk, and its edits as a user
+    public static int checked = 0;
+    public static int edits = 0;
 }
 
 #endif
@@ -694,22 +697,39 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             global.add(event);
     }
     
-    public static void generate_many_events(Gee.Collection<MediaSource> sources, ViewCollection events_so_far) {
+    // Each of `sources` without an event joins the event of `events` whose day holds its time, or a new one
+    public static void generate_many_events(Gee.Collection<MediaSource> sources, ImportEvents events) {
         Gee.Collection<Event> to_add = new Gee.ArrayList<Event>();
         foreach (MediaSource media in sources) {
             // do not replace existing assignments
             if (media.get_event() != null)
                 continue;
             
-            bool new_event;
-            Event? event = generate_event(media, events_so_far, null, out new_event);
-            if (event == null)
+            DateTime? exposure_time = media.get_exposure_time();
+            if (exposure_time == null) {
+                debug("Skipping event assignment to %s: no exposure time and no event name", media.to_string());
+                
                 continue;
+            }
+            
+            Event? event = events.find(exposure_time);
+            if (event == null) {
+                try {
+                    event = new Event(EventTable.get_instance().create(media.get_source_id(), null));
+                } catch (DatabaseError err) {
+                    AppWindow.database_error(err);
+                    
+                    continue;
+                }
+#if BENCHMARK
+                EventCounts.made++;
+#endif
+                events.add(event);
+                to_add.add(event);
+            }
             
             media.set_event(event);
-            
-            if (new_event)
-                to_add.add(event);
+            events.update(event);
         }
         
         if (to_add.size > 0)

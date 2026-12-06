@@ -42,6 +42,9 @@ public class ImportHandOver {
 #if BENCHMARK || STAGE_COUNTS
     private int64 preview_bytes = 0;
 #endif
+#if BENCHMARK
+    private int flushes = 0;
+#endif
     
     // `cancellable` is the user's: once it is cancelled, the photos go into the collections at each tick
     public ImportHandOver(BatchImportRoll import_roll, Cancellable cancellable, int most_not_reported) {
@@ -171,7 +174,7 @@ public class ImportHandOver {
 #if BENCHMARK
         var events_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_EVENTS); events_scope.start();
 #endif
-        Event.generate_many_events(all, import_roll.generated_events);
+        Event.generate_many_events(all, import_roll.events);
 #if BENCHMARK
         events_scope = null;
 #endif
@@ -184,6 +187,8 @@ public class ImportHandOver {
         MediaCollectionRegistry.get_instance().commit_transaction_on_all();
 #if BENCHMARK
         commit_scope = null;
+        if (++flushes == (int) LibraryImportStages.tuned("SHOTWELL_BENCHMARK_EDIT_EVENTS_AFTER_FLUSH"))
+            import_roll.events.edit_as_a_user();
 #endif
     }
 }

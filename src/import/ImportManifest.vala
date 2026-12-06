@@ -8,7 +8,7 @@
 // once.
 public class BatchImportRoll {
     public ImportID import_id;
-    public ViewCollection generated_events = new ViewCollection("BatchImportRoll generated events");
+    public ImportEvents events = new ImportEvents();
     
     public BatchImportRoll() {
         this.import_id = ImportID.generate();
