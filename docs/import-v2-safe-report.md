@@ -54,7 +54,7 @@ All measured; `meson test` is from `build.sh --test` of each build.
 | `safe-base` | 24 of 24 | | | (the record) | | | |
 | `safe-c0` (0) | 24 of 26: the 2 new tests of the bugs fail, as they should | | | | | | |
 | `safe-c1` (1) | 26 of 26 | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2 self | SAME on 3 cards | |
-| `safe-c2b` (2) | 26 of 26 | 34, 20 (`safe-c2`'s: below) | 5 of 5 (`safe-c2`'s) | timing only (`safe-c2`'s) | 0 differences, 6 + 2 (`safe-c2`'s) | | 26 SAME, 5 HOLDS; as the base |
+| `safe-c2b` (2) | 26 of 26 | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2 | | 26 SAME, 5 HOLDS; as the base |
 | `safe-c3b` (3) | 26 of 26 | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2; every file above 1 MB streamed: 0 differences, 4 runs | | 26 SAME, 5 HOLDS; as the base |
 | `safe-c3c` (3, `79481d49`) | 26 of 26 | (`safe-c4c`'s) | | | | | |
 | `safe-c4c` (4, `58f5c6e1`) | 26 of 26 | 34, 20 | 5 of 5 | timing only | 0 differences, 6 + 2 | | 26 SAME, 5 HOLDS; as the base |
@@ -65,7 +65,7 @@ All measured; `meson test` is from `build.sh --test` of each build.
 
 `safe-c3c` differs from `safe-c3b` only in how a thumbnail is written (the same bytes, by another call); its checks are those of `safe-c4c`, whose code is `safe-c3c`'s with comments taken out (`comments-only.py`). The same holds for `safe-c3d` and `safe-c4d`. `safe-c3b`'s row is of `6750ab60`, the step 3 that was slower at P8.
 
-`safe-c2b`'s checks without streaming are `safe-c2`'s, the first version of step 2: the fix changes only what a streamed member gives the writer, and at the default size only `large-video` has a streamed member. `safe-c2b`'s bug runs, `large-video` and the streamed checks were run again.
+Every check in the `safe-c2b` row ran on `safe-c2b` itself, the build of `df830066` on the branch (measured): the checks 34 SAME and 20 HOLDS, the crash runs 5 of 5 with 0 problems, the observers SAME but for one cancel run that differs by timing only (A 74, B 99, 0 rule problems; its second run SAME), and the camera build `cam-safe-c2b` 8 runs with 0 differences. The first version of step 2 (`safe-c2`) had the same results.
 
 "As the base" in the last column: with every file streamed, `s1-n99` imports 99 of 99 (plain and lazy), `s1-n99-pairs` 99 of 99, `rawjpeg600` 545 of 600 (the 55 CR3 files are skipped, as on the base), `videos` 14 of 14 (plain and lazy).
 
@@ -307,7 +307,6 @@ What the big-picture review found that this round did not do. The goal put each 
 - **A large photo** is tested only with every file streamed (`LARGE_FILE_MB=1`): the bench has no photo above 512 MB. The large file at the default size is a video.
 - **A large camera file** is checked only with a camera build that streams every file above 1 MB (`cam2-stream-all.patch`, as a camera build has no benchmark variables), at step 3 (`cam-c3s` from `6750ab60`): 2 runs on each of the pairs card (173 of its 198 files above 1 MB) and the mixed card (10 of 87), against `cam-safe-base`, 0 differences, the same 99 and 81 imported (measured). No camera file above 512 MB, and no real camera, was tried.
 - **How often the guess of the folder is right** for a card or a camera is not measured: the bench corpus's modification times are not the days the files were shot, so every unit of it is moved when it is streamed.
-- **`safe-c2b`'s checks without streaming** are those of the first version of step 2 (`safe-c2`); see "The checks of each step".
 - **Old journals with temporary files** left by builds before step 3 (a write killed between `set_data()`'s temporary and its rename): the journal no longer looks for them, so such a temporary stays in the library's folder (read from the code). It needs a killed import of an earlier build of this fork; no release has that build.
 - **A failed write's error** other than a full disk was not made in a check: the `FileError` of each errno is GLib's (`g_file_error_from_errno()`), the same as for the library copy; on the base a thumbnail's failed write was `FILE_ERROR` for every errno, and now `EIO` is `DISK_FAILURE`, which stops the import, as for the library copy (measured with GLib 2.88 in the bench image: `EIO` is `FileError.IO`; `EFBIG` and `EDQUOT` are `FAILED`, `FILE_ERROR`).
 - **`download_to()`** is an addition to the API of `BatchImportJob`, with a default; only the camera's job overrides it.
