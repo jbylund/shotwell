@@ -4,10 +4,10 @@
 
 // The events that an import made, by the days that they cover (EventDay), so that a photo finds its event in one
 // step: of the events whose day holds the photo's time, the first one made, as a walk over all of them in that order
-// finds it. An event is under the day of its earliest photo, or under none if it has no photo; in a flush, the photos
-// that are to join it count (they are attached at its end). A user can change the events while the import runs (move their
-// photos, empty them, change a photo's time), and an event then says so (an alteration with "metadata:time"), or
-// leaves the collection when its last photo goes.
+// finds it. An event is under the day of its earliest photo, counting the photos of the flush that are to join it,
+// or under none if it has no photo. A user can change the events while the import runs (move their photos, empty
+// them, change a photo's time); an event then sends an alteration with "metadata:time", or leaves the collection
+// when its last photo goes.
 public class ImportEvents : Object {
     private Gee.List<Event> made = new Gee.ArrayList<Event>();
     private Gee.Map<Event, int> order = new Gee.HashMap<Event, int>();

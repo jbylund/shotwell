@@ -204,6 +204,12 @@ are for the machine above and are to be measured again on others.
 - **Test.** [open, to be written first] The same 3,000 photos imported into libraries of 0, 10,000 and
   100,000 photos, and the rate per 10,000 photos of the whole library import. A flat curve is the
   evidence; the first number in this table that we do not have.
+- **As built (2026-12-06).** A photo finds its event in one step: the flush asks `ImportEvents`, which keeps
+  the events of the import's roll by the day of their earliest photo (`EventDay`), for the events whose day
+  holds the photo's time, and takes the first one made, as the walk over all of them did (1.28 million day
+  tests at P8 before, none now). It is kept current when a user changes the import's events while it runs
+  (`metadata:time` alterations, an event removed). Each event's photos join it in one call
+  (`MediaSource.set_many_to_event()`), so the event's signals come once for each event of a flush.
 
 ### P9. The import runs at close to the floor
 

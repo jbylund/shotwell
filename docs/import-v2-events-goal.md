@@ -150,6 +150,11 @@ Decided for this round (2026-12-06):
 - The benchmark code stays until the import is in a good place overall; this round adds counters, an oracle and a hook to it.
 - Two paths for RAW+JPEG pairs stay, for now.
 
+Decided by the owner during the round (2026-12-06):
+- The day of an event should be half-open, from 04:00:00 to before 04:00:00 the next day, so that a time with a fraction of a second between 03:59:59 and 04:00:00 is in a day. Not in this round, which keeps today's rule: fork issue jbylund/shotwell#77.
+- P8 is measured at two sizes of the test import: `TEST_N=3000`, to compare with the earlier rounds, and `TEST_N=12000` (about 5 s), the size to compare against from now on. `p8.sh` keeps 3,000 as its default.
+- At the end of the round, a profile of the 12,000-file import at the head, to say what the next round could target.
+
 Still the owner's during the round:
 - **Any other change to which photos go into which event**, and the case of step 2 if exposure times have fractions of a second.
 - **Any change to the public API of `BatchImport`**: its signals, `ImportReporter`, `BatchImportJob`, or what a signal reports.
