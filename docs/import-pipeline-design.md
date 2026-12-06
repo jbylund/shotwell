@@ -231,7 +231,9 @@ are for the machine above and are to be measured again on others.
 - **As built (2026-12-05).** The main thread reads no file and hashes nothing, but it does ask the database per
   file: `decide()` (in file order, from the reorder buffer) with one duplicate query, then the row of each
   imported file (`LibraryPhoto.import_create()`, `Video.import_create()`). The rows go into the collections in
-  batches, every 125 ms (`ImportHandOver.flush()`). At P8 (3,000 files into a library of 100,000) the
+  batches, every 125 ms (`ImportHandOver.flush()`); the hand-over holds at most 512 photos not yet reported, and
+  the committer takes no outcome while it is full (2026-12-06; at P8 the most held is 316, 155 MB of previews,
+  measured). At P8 (3,000 files into a library of 100,000) the
   main thread's callbacks take 1.76 s of an import of about 1.8 s, so it is not below 10%. The developer of a RAW
   file is the one its worker chose and developed (`RawDevelopment.make()`): the committer gives that development
   to the photo as it is (`Photo.set_import_development()`), so no photo is developed on the main thread at
@@ -363,9 +365,12 @@ with `ready_files`, `ready_thumbnails`, `display_imported_queue` and `ready_sour
 A file is read from the device once in step 3. Nothing after it reads the file: not for the hash, not for
 the metadata, not for the preview, not for the copy.
 
-**As built (2026-12-05).** There is no known filter (P15). The listing (`ImportList`) walks the folders, pairs
-the RAW files with their JPEGs, and refuses a file given by itself that is not a photo or a video by its name;
-a camera's files are downloaded into memory one at a time, in order, by the thread that hands the units out.
+**As built (2026-12-06).** There is no known filter (P15). The listing (`ImportList`) walks the folders, pairs
+the RAW files that it finds with their JPEGs, and refuses a file given by itself that is not a photo or a video by
+its name; a camera's files are downloaded into memory one at a time, in order, by the thread that hands the units
+out. A camera's pairs are found once, by its page, which gives the job of a RAW file its JPEG's job
+(`BatchImportJob.get_paired_job()`). The settings that name the files in the library are read once, when the
+import starts (`LibraryFiles.Naming`), so a change during an import takes effect at the next one.
 The duplicate check is the first thing the analysis does (`LibraryImportStages.analyze()`, against
 `ImportIndex`). The committer (`ImportCommit`) decides each file with `ImportDecision.decide()`, asks the
 database (P6, P10) and makes the row; `ImportHandOver` gives the rows to the observers and the collections, and

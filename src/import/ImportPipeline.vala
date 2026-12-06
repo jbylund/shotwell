@@ -16,12 +16,13 @@
 //                           may use the library's collections or database, or wait for the main context.
 //   reorder buffer          Puts the outcomes back into the order of the files.
 //   main context            deliver(): gives the outcomes that are there to the committer (ImportCommit), for a
-//                           tick budget at a time.
+//                           tick budget at a time, while the committer is ready for them (the hand-over has room).
 //
 // An item waits for a slot before each pool: at most 3N are in the read stage and 3M in the work stage, a read that
-// waits for a work slot included. Nothing after the dispatcher waits for the window, so the next outcome can always be
-// made. Memory is bounded twice: the bytes of files by the budget, and the files that are out by the slots and the
-// window.
+// waits for a work slot included. A reader gives back its read slot in one place, whatever happens to the item.
+// Nothing after the dispatcher waits for the window, so the next outcome can always be made. Memory is bounded three
+// times: the bytes of files by the budget, the files that are out by the slots and the window, and the photos that
+// wait for the observers by the hand-over (ImportHandOver), which holds the window back when it is full.
 //
 // A worker writes a file under the id its row is to have (PhotoTable.reserve_id()) and gives it to the
 // ImportJournal. If the committer does not import the file, it deletes what the import made for it, and nothing else.
