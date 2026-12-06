@@ -257,7 +257,7 @@ public class BatchImport : Object {
     private static File reported_file(ImportItem<ImportRequest, ImportAnalysis, ImportWritten> outcome) {
         ImportRequest request = outcome.source;
         
-        return (request.job.downloads() && outcome.written != null) ? outcome.written.file : request.file;
+        return (request.downloads && outcome.written != null) ? outcome.written.file : request.file;
     }
     
     private static ImportCase case_of(
@@ -268,7 +268,7 @@ public class BatchImport : Object {
         file.sequence = outcome.sequence;
         file.path = file.file.get_path();
         file.is_video = request.is_video;
-        file.copied = request.copies_file() || request.job.downloads();
+        file.copied = request.copies_file() || request.downloads;
         file.copy = (file.copied && outcome.written != null) ? outcome.written.file : null;
         FileFacts? read = outcome.facts_of(0);
         file.hashes = (read != null) ? read.hashes : null;
@@ -508,7 +508,7 @@ public class BatchImport : Object {
     private void start_import(Gee.List<ImportRequest> requests) {
 #if BENCHMARK
         foreach (ImportRequest request in requests) {
-            if (request.needs_prepare())
+            if (request.downloads)
                 ordered_prepare_count++;
         }
 #endif

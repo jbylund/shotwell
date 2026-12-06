@@ -53,10 +53,13 @@ public class ImportRequest : Object {
     public bool is_video { get { return kind == ImportFileKind.VIDEO; } }
     // the bytes of its members, as the listing counted them in the total of the import's progress
     public uint64 listed_size { get; private set; }
+    // the job downloads the members (a camera): LibraryImportStages.prepare() does it, when the unit's turn comes
+    public bool downloads { get; private set; }
     
     public ImportRequest(BatchImportJob job, File file, bool copy_to_library, uint64 listed_size) {
         member_files = { file };
         member_jobs = { job };
+        downloads = job.downloads();
         this.copy_to_library = copy_to_library;
         this.listed_size = listed_size;
         PhotoFileFormat format;
@@ -67,6 +70,7 @@ public class ImportRequest : Object {
     public ImportRequest.paired(ImportRequest raw, ImportRequest jpeg) {
         member_files = { raw.file, jpeg.file };
         member_jobs = { raw.job, jpeg.job };
+        downloads = raw.downloads;
         copy_to_library = raw.copy_to_library;
         kind = raw.kind;
         format = raw.format;
@@ -79,11 +83,6 @@ public class ImportRequest : Object {
     
     public BatchImportJob job_of(int member) {
         return member_jobs[member];
-    }
-    
-    // The job downloads the members (a camera): LibraryImportStages.prepare() does it
-    public bool needs_prepare() {
-        return job.downloads();
     }
     
     public string get_path() {
@@ -151,7 +150,7 @@ public class VideoAnalysis {
     // `copy` is the file's copy in the library if it was streamed into it, which is read in place of the file
     public static VideoAnalysis of(ImportRequest request, File? copy) {
         VideoAnalysis analysis = new VideoAnalysis();
-        if (request.job.downloads())
+        if (request.downloads)
             return analysis;
         
         analysis.read = true;
@@ -254,7 +253,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             Config.Facade.get_instance().get_default_raw_developer(), index, journal, large_bytes);
         var items = new Gee.ArrayList<ImportItem<ImportRequest, ImportAnalysis, ImportWritten>>();
         foreach (ImportRequest request in requests) {
-            if (request.needs_prepare())
+            if (request.downloads)
                 items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>.lazy(stages.prepare, request));
             else
                 items.add(new ImportItem<ImportRequest, ImportAnalysis, ImportWritten>(request));
@@ -381,7 +380,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     private static string[] unit_basenames(ImportRequest request) {
         string[] basenames = {};
         for (int member = 0; member < request.member_count; member++) {
-            basenames += request.job.downloads() ? request.job_of(member).get_basename()
+            basenames += request.downloads ? request.job_of(member).get_basename()
                 : request.file_of(member).get_basename();
         }
         
@@ -485,7 +484,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         for (int member = 0; member < request.member_count; member++)
             members[member] = request.file_of(member);
         written.files = members;
-        bool downloads = request.job.downloads();
+        bool downloads = request.downloads;
         if (!downloads && !request.copies_file())
             return;
         
