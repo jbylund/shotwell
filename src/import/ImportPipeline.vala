@@ -86,6 +86,39 @@ public class ImportItem<S, A, W> {
 
 public delegate void ImportOutcomeFunc<S, A, W>(ImportItem<S, A, W> item);
 
+#if BENCHMARK || STAGE_COUNTS
+// For the benchmark: the most items at once in each stage of the import, and the most bytes held. An item is in a
+// stage from when the stage before it starts to give it on (a wait for room included) until it is given on or has
+// its outcome.
+public class ImportStageCounts {
+    public static int reading = 0;
+    public static int most_reading = 0;
+    public static int working = 0;
+    public static int most_working = 0;
+    // the units made by a prepare function (a camera's downloads) that a reader has not read yet
+    public static int unread = 0;
+    public static int most_unread = 0;
+    // in KB, as the budget held them just after a stage took some
+    public static int most_kb = 0;
+    
+    public static void enter(ref int count, ref int most) {
+        raise(ref most, AtomicInt.add(ref count, 1) + 1);
+    }
+    
+    public static void raise(ref int most, int now) {
+        for (;;) {
+            int seen = AtomicInt.get(ref most);
+            if (now <= seen || AtomicInt.compare_and_exchange(ref most, seen, now))
+                return;
+        }
+    }
+    
+    public static void leave(ref int count) {
+        AtomicInt.add(ref count, -1);
+    }
+}
+#endif
+
 // What a kind of import does with a file whose bytes are in memory. S is what its source knows about a file, A what
 // the import knows from the bytes, W the record of what it wrote. analyze() and write() run on many worker threads.
 public abstract class ImportStages<S, A, W> : Object {
@@ -278,6 +311,10 @@ public class ImportPipeline<S, A, W> : Object {
                     cancellable.set_error_if_cancelled();
                     item.budget = budget;
                     item.prepare(item, cancellable);
+#if BENCHMARK || STAGE_COUNTS
+                    count_bytes();
+                    ImportStageCounts.enter(ref ImportStageCounts.unread, ref ImportStageCounts.most_unread);
+#endif
                 } catch (Error err) {
                     release_reads(item);
                     item.error = err;
@@ -287,6 +324,9 @@ public class ImportPipeline<S, A, W> : Object {
                 }
             }
             
+#if BENCHMARK || STAGE_COUNTS
+            ImportStageCounts.enter(ref ImportStageCounts.reading, ref ImportStageCounts.most_reading);
+#endif
             read_queue.put(item);
         }
         
@@ -331,6 +371,9 @@ public class ImportPipeline<S, A, W> : Object {
                     } else {
                         reads[0] = BufferedFileReader.read(first, with_md5, budget, cancellable, others);
                     }
+#if BENCHMARK || STAGE_COUNTS
+                    count_bytes();
+#endif
                     item.facts = (owned) reads;
                 }
                 for (int member = 0; member < item.facts.length; member++) {
@@ -344,15 +387,28 @@ public class ImportPipeline<S, A, W> : Object {
             } catch (Error err) {
                 release_reads(item);
                 item.error = err;
+#if BENCHMARK || STAGE_COUNTS
+                if (item.prepare != null)
+                    ImportStageCounts.leave(ref ImportStageCounts.unread);
+                ImportStageCounts.leave(ref ImportStageCounts.reading);
+#endif
                 results.put(item.sequence, item);
                 
                 continue;
             }
+#if BENCHMARK || STAGE_COUNTS
+            if (item.prepare != null)
+                ImportStageCounts.leave(ref ImportStageCounts.unread);
+            ImportStageCounts.enter(ref ImportStageCounts.working, ref ImportStageCounts.most_working);
+#endif
             
             assert(item.facts.length == stages.member_count(item.source));
             foreach (FileFacts? read in item.facts)
                 assert(read == null || read.hashes != null);
             work_queue.put(item);
+#if BENCHMARK || STAGE_COUNTS
+            ImportStageCounts.leave(ref ImportStageCounts.reading);
+#endif
         }
         
         if (AtomicInt.dec_and_test(ref readers_running))
@@ -360,6 +416,12 @@ public class ImportPipeline<S, A, W> : Object {
         
         return true;
     }
+    
+#if BENCHMARK || STAGE_COUNTS
+    private void count_bytes() {
+        ImportStageCounts.raise(ref ImportStageCounts.most_kb, (int) (budget.get_held() / 1024));
+    }
+#endif
     
     private bool is_large(int64 size) {
         return large_bytes > 0 && size > large_bytes;
@@ -405,6 +467,9 @@ public class ImportPipeline<S, A, W> : Object {
                 if (read != null)
                     read.release();
             }
+#if BENCHMARK || STAGE_COUNTS
+            ImportStageCounts.leave(ref ImportStageCounts.working);
+#endif
             results.put(item.sequence, item);
         }
         
