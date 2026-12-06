@@ -978,9 +978,10 @@ private bool finish() {
     json.append_printf("  \"large_files_streamed\": %d,\n", AtomicInt.get(ref LibraryImportStages.streamed_files));
     json.append_printf("  \"large_units_moved\": %d,\n", AtomicInt.get(ref LibraryImportStages.moved_units));
     json.append_printf("  \"stage_most\": { \"reading\": %d, \"working\": %d, \"unread_downloads\": %d, "
-        + "\"bytes_mb\": %.1f },\n", AtomicInt.get(ref ImportStageCounts.most_reading),
-        AtomicInt.get(ref ImportStageCounts.most_working), AtomicInt.get(ref ImportStageCounts.most_unread),
-        AtomicInt.get(ref ImportStageCounts.most_kb) / 1024.0);
+        + "\"bytes_mb\": %.1f, \"handed_over\": %d, \"not_reported\": %d, \"preview_mb\": %.1f },\n",
+        AtomicInt.get(ref ImportStageCounts.most_reading), AtomicInt.get(ref ImportStageCounts.most_working),
+        AtomicInt.get(ref ImportStageCounts.most_unread), AtomicInt.get(ref ImportStageCounts.most_kb) / 1024.0,
+        ImportStageCounts.most_handed, ImportStageCounts.most_unreported, ImportStageCounts.most_preview_kb / 1024.0);
     json.append_printf("  \"peak_rss_mb_before_import\": %.1f,\n", peak_rss_before_kb / 1024.0);
     json.append_printf("  \"progress_bytes\": { \"done\": %s, \"total\": %s },\n",
         batch_import.bench_completed_bytes.to_string(), batch_import.bench_total_bytes.to_string());

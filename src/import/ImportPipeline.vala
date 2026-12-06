@@ -102,6 +102,11 @@ public class ImportStageCounts {
     public static int most_unread = 0;
     // in KB, as the budget held them just after a stage took some
     public static int most_kb = 0;
+    // in the hand-over (ImportHandOver): the most sources held, the most of them not reported yet, and the most KB
+    // of the previews of those not reported
+    public static int most_handed = 0;
+    public static int most_unreported = 0;
+    public static int most_preview_kb = 0;
     
     public static void enter(ref int count, ref int most) {
         raise(ref most, AtomicInt.add(ref count, 1) + 1);

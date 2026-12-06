@@ -37,6 +37,9 @@ public class ImportHandOver {
     private int handed_over = 0;
     private BatchImportRoll import_roll;
     private Cancellable cancellable;
+#if BENCHMARK || STAGE_COUNTS
+    private int64 preview_bytes = 0;
+#endif
     
     // `cancellable` is the user's: once it is cancelled, the photos go into the collections at each tick
     public ImportHandOver(BatchImportRoll import_roll, Cancellable cancellable) {
@@ -46,6 +49,12 @@ public class ImportHandOver {
     
     public void add(MediaSource source, BatchImportJob job, Gdk.Pixbuf? preview, ImportMadeFiles made, uint64 size) {
         list.add(new CompletedImportObject(source, job, preview, made, size));
+#if BENCHMARK || STAGE_COUNTS
+        preview_bytes += (preview != null) ? (int64) preview.get_byte_length() : 0;
+        ImportStageCounts.raise(ref ImportStageCounts.most_handed, list.size);
+        ImportStageCounts.raise(ref ImportStageCounts.most_unreported, list.size - handed_over);
+        ImportStageCounts.raise(ref ImportStageCounts.most_preview_kb, (int) (preview_bytes / 1024));
+#endif
     }
     
     // The sources not reported yet are reported to the observers, in order, until the time budget of the tick is used
@@ -69,6 +78,9 @@ public class ImportHandOver {
             
             Gdk.Pixbuf user_preview = completed_object.user_preview;
             completed_object.user_preview = null;
+#if BENCHMARK || STAGE_COUNTS
+            preview_bytes -= (user_preview != null) ? (int64) user_preview.get_byte_length() : 0;
+#endif
             
             // decide now whether another source follows in this burst, as "imported" reports it
             int to_follow = list.size - handed_over;

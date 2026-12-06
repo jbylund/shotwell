@@ -1,0 +1,16 @@
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -1677,4 +1677,13 @@
+                         warning("bench counts: %s", e.message);
+                     }
++                    // BENCH-ONLY: the most sources in the hand-over (ImportStageCounts)
++                    try {
++                        FileUtils.set_contents(counts_path + ".handover.json",
++                            "{\"handed_over\": %d, \"not_reported\": %d, \"preview_mb\": %.1f}\n".printf(
++                            ImportStageCounts.most_handed, ImportStageCounts.most_unreported,
++                            ImportStageCounts.most_preview_kb / 1024.0));
++                    } catch (Error e) {
++                        warning("bench hand-over counts: %s", e.message);
++                    }
+                 }
+                 Posix._exit(0);
