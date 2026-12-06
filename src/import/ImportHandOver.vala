@@ -23,7 +23,8 @@ private class CompletedImportObject {
 
 // The photos and videos that an import put into the library, in the order of their files, until they are in the
 // collections. A tick of the main loop (tick()) reports some of them to the observers; they go into the collections
-// together (flush()) at FLUSH_COUNT, and at the end of the import.
+// together (flush()) at FLUSH_COUNT, and at the end of the import. Each holds its preview until it is reported, so the
+// committer takes no more outcomes while `most_not_reported` are not (has_room()).
 public class ImportHandOver {
     // BatchImport.imported, and the end of a file of the import
     public delegate void ImportedFunc(MediaSource source, Gdk.Pixbuf pixbuf, int to_follow);
@@ -37,14 +38,20 @@ public class ImportHandOver {
     private int handed_over = 0;
     private BatchImportRoll import_roll;
     private Cancellable cancellable;
+    private int most_not_reported;
 #if BENCHMARK || STAGE_COUNTS
     private int64 preview_bytes = 0;
 #endif
     
     // `cancellable` is the user's: once it is cancelled, the photos go into the collections at each tick
-    public ImportHandOver(BatchImportRoll import_roll, Cancellable cancellable) {
+    public ImportHandOver(BatchImportRoll import_roll, Cancellable cancellable, int most_not_reported) {
         this.import_roll = import_roll;
         this.cancellable = cancellable;
+        this.most_not_reported = most_not_reported;
+    }
+    
+    public bool has_room() {
+        return list.size - handed_over < most_not_reported;
     }
     
     public void add(MediaSource source, BatchImportJob job, Gdk.Pixbuf? preview, ImportMadeFiles made, uint64 size) {

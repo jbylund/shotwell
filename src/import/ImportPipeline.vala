@@ -87,6 +87,7 @@ public class ImportItem<S, A, W> {
 }
 
 public delegate void ImportOutcomeFunc<S, A, W>(ImportItem<S, A, W> item);
+public delegate bool ImportReadyFunc();
 
 #if BENCHMARK || STAGE_COUNTS
 // For the benchmark: the most items at once in each stage of the import, and the most bytes held. An item is in a
@@ -178,6 +179,8 @@ public class ImportPipeline<S, A, W> : Object {
     private bool started = false;
 
     private ImportOutcomeFunc<S, A, W>? deliver_func = null;
+    private ImportReadyFunc? ready_func = null;
+    private int deliver_held = 0;
     private MainContext? deliver_context = null;
     private int deliver_priority;
     private int64 deliver_tick_us;
@@ -221,12 +224,14 @@ public class ImportPipeline<S, A, W> : Object {
     }
     
     // Gives the outcomes, in order, to `func` on `context` (the default main context if null), at `priority`, for at
-    // most `tick_us` at a time. Call it once, after start(), instead of take_outcome().
+    // most `tick_us` at a time. Call it once, after start(), instead of take_outcome(). While `ready` says no, no
+    // outcome is given until resume_delivery(), and the window holds the files back.
     public void deliver(owned ImportOutcomeFunc<S, A, W> func, MainContext? context = null,
-        int priority = Priority.DEFAULT, int64 tick_us = 10000) {
+        int priority = Priority.DEFAULT, int64 tick_us = 10000, owned ImportReadyFunc? ready = null) {
         assert(started && deliver_func == null);
 
         deliver_func = (owned) func;
+        ready_func = (owned) ready;
         deliver_context = context;
         deliver_priority = priority;
         deliver_tick_us = tick_us;
@@ -236,6 +241,12 @@ public class ImportPipeline<S, A, W> : Object {
 
     public int64 get_outcome_window() {
         return window;
+    }
+
+    // The delivery goes on if `ready` said no; call it on the context of the delivery
+    public void resume_delivery() {
+        if (AtomicInt.compare_and_exchange(ref deliver_held, 1, 0))
+            schedule_delivery();
     }
 
     private void schedule_delivery() {
@@ -258,6 +269,12 @@ public class ImportPipeline<S, A, W> : Object {
 
         int64 deadline = get_monotonic_time() + deliver_tick_us;
         for (;;) {
+            if (ready_func != null && !ready_func()) {
+                AtomicInt.set(ref deliver_held, 1);
+
+                return Source.REMOVE;
+            }
+
             bool timed_out;
             ImportItem<S, A, W>? outcome = results.take_until(0, out timed_out);
             if (timed_out)
@@ -283,6 +300,7 @@ public class ImportPipeline<S, A, W> : Object {
         results.set_arrival_func(null);
         join();
         deliver_func = null;
+        ready_func = null;
     }
 
     public ImportItem<S, A, W>? take_outcome() {

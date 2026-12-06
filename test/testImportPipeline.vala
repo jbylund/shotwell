@@ -508,6 +508,55 @@ void a_slow_main_context_holds_at_most_the_window() throws Error {
             window.to_string(), workers);
 }
 
+// deliver() with `ready`: no outcome is given while it says no, until resume_delivery(), and the window holds the
+// files back meanwhile
+void a_delivery_that_is_not_ready_holds_the_files_back() throws Error {
+    var items = make_files(300, 9, 0);
+    FakeStages stages = new FakeStages();
+    MainContext context = new MainContext();
+    MainLoop loop = new MainLoop(context);
+    ImportPipeline<TestUnit, string, Object?> pipeline = new ImportPipeline<TestUnit, string, Object?>(stages, 2, 3,
+        1 << 20);
+    pipeline.start(items);
+    int64 window = pipeline.get_outcome_window();
+
+    var outcomes = new Gee.ArrayList<ImportItem<TestUnit, string, Object?>>();
+    int allowed = 10;
+    int64 most_waiting = 0;
+    pipeline.deliver((outcome) => {
+        assert(outcomes.size < allowed);
+        outcomes.add(outcome);
+        if (outcomes.size == items.size)
+            loop.quit();
+    }, context, Priority.DEFAULT, 2000, () => {
+        return outcomes.size < allowed;
+    });
+    // every 5 ms, room for 10 more, once the files that can be done meanwhile are done
+    TimeoutSource more = new TimeoutSource(5);
+    more.set_callback(() => {
+        int64 waiting = AtomicInt.get(ref stages.analyzed) - outcomes.size;
+        if (waiting > most_waiting)
+            most_waiting = waiting;
+        if (outcomes.size == allowed)
+            allowed += 10;
+        pipeline.resume_delivery();
+
+        return Source.CONTINUE;
+    });
+    more.attach(context);
+    loop.run();
+    more.destroy();
+    while (context.pending())
+        context.iteration(false);
+    pipeline.join();
+
+    assert(outcomes.size == 300);
+    for (int i = 0; i < 300; i++)
+        assert(outcomes[i] == items[i]);
+    if (most_waiting > window + 1)
+        error("%s outcomes waited, with a window of %s", most_waiting.to_string(), window.to_string());
+    assert(pipeline.get_bytes_held() == 0);
+}
 
 // a file above the large size is given to stream_member(), not held: no contents, and nothing in the budget
 class StreamStages : FakeStages {
@@ -572,6 +621,7 @@ void main(string[] args) {
     Test.add_func("/import-pipeline/let-go", () => { try { an_item_that_is_taken_is_let_go_of(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/deliver", () => { try { delivers_on_the_main_context_in_order(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/deliver-window", () => { try { a_slow_main_context_holds_at_most_the_window(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/deliver-held", () => { try { a_delivery_that_is_not_ready_holds_the_files_back(); } catch (Error err) { error("%s", err.message); } });
     int result = Test.run();
 
     try {

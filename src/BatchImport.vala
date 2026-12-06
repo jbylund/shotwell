@@ -10,6 +10,9 @@ public class BatchImport : Object {
     private const int MAIN_LOOP_TICK_BUDGET_MSEC = 10;
     
     private const int DISPLAY_QUEUE_TIMER_MSEC = 125;
+    // the most photos waiting to be reported (ImportHandOver): above two ticks' worth at 1,800 files a second, about
+    // 250 MB of previews
+    private const int HANDOVER_MOST_NOT_REPORTED = 512;
     
     private Gee.Iterable<BatchImportJob> jobs;
     private BatchImportRoll import_roll;
@@ -82,10 +85,15 @@ public class BatchImport : Object {
         Application.get_instance().exiting.connect(user_halt);
         
         // Use a timer to report imported photos to observers
-        handover = new ImportHandOver(this.import_roll, cancellable);
+        handover = new ImportHandOver(this.import_roll, cancellable,
+            (int) LibraryImportStages.tuned("SHOTWELL_HANDOVER_MAX", HANDOVER_MOST_NOT_REPORTED));
         Timeout.add(DISPLAY_QUEUE_TIMER_MSEC, () => {
-            return handover.tick((source, pixbuf, to_follow) => imported(source, pixbuf, to_follow), file_done)
+            bool more = handover.tick((source, pixbuf, to_follow) => imported(source, pixbuf, to_follow), file_done)
                 || !completed;
+            if (pipeline != null)
+                pipeline.resume_delivery();
+            
+            return more;
         });
     }
     
@@ -253,6 +261,6 @@ public class BatchImport : Object {
         // at a low priority, so that the main loop draws the window between two ticks of the import
         pipeline.deliver((outcome) => {
             committer.commit(outcome);
-        }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000);
+        }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000, handover.has_room);
     }
 } /* class BatchImport */
