@@ -371,80 +371,76 @@ public class ImportPipeline<S, A, W> : Object {
         results.put(item.sequence, item);
     }
     
-    // A task of the readers: reads the item's members and hashes them, then gives it to the workers
+    // A task of the readers: reads the item's members and hashes them, then gives it to the workers. The item keeps
+    // its read slot while it waits for a work slot.
     private void read(owned ImportItem<S, A, W> item) {
         try {
-            int members = stages.member_count(item.source);
-            if (item.facts.length == 0) {
-                int64 others = 0;
-                for (int member = 1; member < members; member++) {
-                    int64 size = BufferedFileReader.size_of(stages.member_path(item.source, member));
-                    if (!is_large(size))
-                        others += size;
-                }
-                FileFacts?[] reads = new FileFacts?[members];
-                string first = stages.member_path(item.source, 0);
-                if (is_large(BufferedFileReader.size_of(first))) {
-                    // the hold of the others; freeing it gives it back if the stream throws
-                    BudgetHold? hold = (others > 0) ? new BudgetHold(budget, others) : null;
-                    if (hold != null && !hold.acquire(cancellable))
-                        throw new IOError.CANCELLED("%s: cancelled while waiting for room", first);
-                    reads[0] = stages.stream_member(item, 0, first, with_md5, cancellable);
-                    reads[0].hold = hold;
-                } else {
-                    reads[0] = BufferedFileReader.read(first, with_md5, budget, cancellable, others);
-                }
+            try {
+                read_members(item);
+            } finally {
 #if BENCHMARK || STAGE_COUNTS
-                count_bytes();
+                if (item.prepare != null)
+                    ImportStageCounts.leave(ref ImportStageCounts.unread);
 #endif
-                item.facts = (owned) reads;
             }
-            for (int member = 0; member < item.facts.length; member++) {
-                if (item.facts[member] != null && item.facts[member].hashes == null)
-                    BufferedFileReader.hash(item.facts[member], with_md5 && member == 0, cancellable);
-            }
-            for (int member = 1; member < members; member++) {
-                if (item.facts[member] == null && stages.wants_member(item, member))
-                    item.facts[member] = read_member(item, member);
-            }
-        } catch (Error err) {
 #if BENCHMARK || STAGE_COUNTS
-            if (item.prepare != null)
-                ImportStageCounts.leave(ref ImportStageCounts.unread);
+            ImportStageCounts.enter(ref ImportStageCounts.working, ref ImportStageCounts.most_working);
+#endif
+            if (!work_slots.acquire(1, cancellable)) {
+#if BENCHMARK || STAGE_COUNTS
+                ImportStageCounts.leave(ref ImportStageCounts.working);
+#endif
+                cancellable.set_error_if_cancelled();
+            }
+            push(workers, item);
+        } catch (Error err) {
+            give_up(item, err);
+        } finally {
+#if BENCHMARK || STAGE_COUNTS
             ImportStageCounts.leave(ref ImportStageCounts.reading);
 #endif
             read_slots.release(1);
-            give_up(item, err);
-            
-            return;
         }
+    }
+    
+    private void read_members(ImportItem<S, A, W> item) throws Error {
+        int members = stages.member_count(item.source);
+        if (item.facts.length == 0) {
+            int64 others = 0;
+            for (int member = 1; member < members; member++) {
+                int64 size = BufferedFileReader.size_of(stages.member_path(item.source, member));
+                if (!is_large(size))
+                    others += size;
+            }
+            FileFacts?[] reads = new FileFacts?[members];
+            string first = stages.member_path(item.source, 0);
+            if (is_large(BufferedFileReader.size_of(first))) {
+                // the hold of the others; freeing it gives it back if the stream throws
+                BudgetHold? hold = (others > 0) ? new BudgetHold(budget, others) : null;
+                if (hold != null && !hold.acquire(cancellable))
+                    throw new IOError.CANCELLED("%s: cancelled while waiting for room", first);
+                reads[0] = stages.stream_member(item, 0, first, with_md5, cancellable);
+                reads[0].hold = hold;
+            } else {
+                reads[0] = BufferedFileReader.read(first, with_md5, budget, cancellable, others);
+            }
 #if BENCHMARK || STAGE_COUNTS
-        if (item.prepare != null)
-            ImportStageCounts.leave(ref ImportStageCounts.unread);
-        ImportStageCounts.enter(ref ImportStageCounts.working, ref ImportStageCounts.most_working);
+            count_bytes();
 #endif
+            item.facts = (owned) reads;
+        }
+        for (int member = 0; member < item.facts.length; member++) {
+            if (item.facts[member] != null && item.facts[member].hashes == null)
+                BufferedFileReader.hash(item.facts[member], with_md5 && member == 0, cancellable);
+        }
+        for (int member = 1; member < members; member++) {
+            if (item.facts[member] == null && stages.wants_member(item, member))
+                item.facts[member] = read_member(item, member);
+        }
         
         assert(item.facts.length == stages.member_count(item.source));
         foreach (FileFacts? read in item.facts)
             assert(read == null || read.hashes != null);
-        // the item keeps its read slot while it waits for a work slot
-        try {
-            take_slot(work_slots);
-        } catch (Error err) {
-#if BENCHMARK || STAGE_COUNTS
-            ImportStageCounts.leave(ref ImportStageCounts.working);
-            ImportStageCounts.leave(ref ImportStageCounts.reading);
-#endif
-            read_slots.release(1);
-            give_up(item, err);
-            
-            return;
-        }
-        push(workers, item);
-#if BENCHMARK || STAGE_COUNTS
-        ImportStageCounts.leave(ref ImportStageCounts.reading);
-#endif
-        read_slots.release(1);
     }
     
 #if BENCHMARK || STAGE_COUNTS
