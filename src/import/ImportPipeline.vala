@@ -216,7 +216,9 @@ public class ImportPipeline<S, A, W> : Object {
         read_slots = new ByteBudget(3 * read_thread_count);
         work_slots = new ByteBudget(3 * work_thread_count);
         // The window is not in the reorder buffer: its put() would wait in a worker, which could block the next file.
-        window = 4 * (read_thread_count + work_thread_count) + 16;
+        // It holds the items in the stages and the outcomes that wait while the main context does other work (a flush
+        // of the hand-over): a window of the slots alone stops the dispatcher, and the workers wait, at each such pause.
+        window = 8 * (read_thread_count + work_thread_count) + 32;
         results = new ReorderBuffer<ImportItem<S, A, W>>();
         
         try {
