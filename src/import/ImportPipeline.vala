@@ -11,7 +11,7 @@
 //                           next outcome to be taken. Runs the prepare function of a lazy item (a camera downloads
 //                           its files there, one unit at a time and in order).
 //   readers, a pool of N    Read each member of a unit once into memory and hash it. The bytes are held in the
-//                           ByteBudget. A member above `large_bytes` is not held: the stages stream it.
+//                           ByteBudget. A member above the stages' `large_bytes` is not held: they stream it.
 //   workers, a pool of M    ImportStages.analyze(), a pure function of the bytes, then ImportStages.write(). Neither
 //                           may use the library's collections or database, or wait for the main context.
 //   reorder buffer          Puts the outcomes back into the order of the files.
@@ -140,6 +140,13 @@ public abstract class ImportStages<S, A, W> : Object {
     
     public abstract A analyze(ImportItem<S, A, W> item) throws Error;
     
+    // A member above this many bytes is streamed (stream_member()) and not held; 0 holds every member
+    public int64 large_bytes { get; set; default = 0; }
+    
+    public bool is_large(int64 size) {
+        return large_bytes > 0 && size > large_bytes;
+    }
+    
     // Whether a member after the first is to be read too, asked once the first is read. Called from the reader threads.
     public virtual bool wants_member(ImportItem<S, A, W> item, int member) {
         return true;
@@ -164,7 +171,6 @@ public class ImportPipeline<S, A, W> : Object {
     private int read_thread_count;
     private int work_thread_count;
     private ByteBudget budget;
-    private int64 large_bytes;
     private bool with_md5;
     
     // A pool's queue has no bound: an item takes one of 3N read slots before it goes to the readers, and one of 3M
@@ -192,7 +198,7 @@ public class ImportPipeline<S, A, W> : Object {
     private bool delivered_all = false;
     
     public ImportPipeline(ImportStages<S, A, W> stages, int read_threads, int work_threads, int64 budget_bytes,
-        bool with_md5 = false, int64 large_bytes = 0) {
+        bool with_md5 = false) {
         assert(read_threads >= 1 && work_threads >= 1);
         
         this.stages = stages;
@@ -200,7 +206,6 @@ public class ImportPipeline<S, A, W> : Object {
         this.work_thread_count = work_threads;
         this.budget = new ByteBudget(budget_bytes);
         this.with_md5 = with_md5;
-        this.large_bytes = large_bytes;
     }
     
     public void start(Gee.List<ImportItem<S, A, W>> items, Cancellable? cancellable = null) {
@@ -454,12 +459,12 @@ public class ImportPipeline<S, A, W> : Object {
             int64 others = 0;
             for (int member = 1; member < members; member++) {
                 int64 size = BufferedFileReader.size_of(stages.member_path(item.source, member));
-                if (!is_large(size))
+                if (!stages.is_large(size))
                     others += size;
             }
             FileFacts?[] reads = new FileFacts?[members];
             string first = stages.member_path(item.source, 0);
-            if (is_large(BufferedFileReader.size_of(first))) {
+            if (stages.is_large(BufferedFileReader.size_of(first))) {
                 // the hold of the others; freeing it gives it back if the stream throws
                 BudgetHold? hold = (others > 0) ? new BudgetHold(budget, others) : null;
                 if (hold != null && !hold.acquire(cancellable))
@@ -494,15 +499,11 @@ public class ImportPipeline<S, A, W> : Object {
     }
 #endif
     
-    private bool is_large(int64 size) {
-        return large_bytes > 0 && size > large_bytes;
-    }
-    
     // A member after the first, as BufferedFileReader.read_member() reads it: one that cannot be read has no facts,
     // and only a cancel throws
     private FileFacts? read_member(ImportItem<S, A, W> item, int member) throws Error {
         string path = stages.member_path(item.source, member);
-        if (!is_large(BufferedFileReader.size_of(path)))
+        if (!stages.is_large(BufferedFileReader.size_of(path)))
             return BufferedFileReader.read_member(path, cancellable);
         
         try {

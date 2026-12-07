@@ -206,7 +206,6 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     private LibraryFiles.Naming naming;
     private ImportIndex index;
     private ImportJournal journal;
-    private int64 large_bytes;
 #if BENCHMARK
     public static int streamed_files = 0;
     public static int moved_units = 0;
@@ -217,13 +216,13 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
 #endif
     
     private LibraryImportStages(ImportID import_id, RawDeveloper default_raw_developer, LibraryFiles.Naming naming,
-        ImportIndex index, ImportJournal journal, int64 large_bytes) {
+        ImportIndex index, ImportJournal journal) {
         this.import_id = import_id;
         this.default_raw_developer = default_raw_developer;
         this.naming = naming;
         this.index = index;
         this.journal = journal;
-        this.large_bytes = large_bytes;
+        large_bytes = tuned("SHOTWELL_LARGE_FILE_MB", LARGE_FILE_MB, 1 << 20) * 1024 * 1024;
 #if BENCHMARK
         fail_write_every = (int) tuned("SHOTWELL_BENCHMARK_FAIL_WRITE_EVERY");
         disk_full_at = (int) tuned("SHOTWELL_BENCHMARK_DISK_FULL_AT");
@@ -250,10 +249,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     public static ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten> start_pipeline(
         Gee.List<ImportRequest> requests, ImportID import_id, LibraryImportView library, ImportJournal journal,
         Cancellable cancellable) {
-        int64 large_bytes = tuned("SHOTWELL_LARGE_FILE_MB", LARGE_FILE_MB, 1 << 20) * 1024 * 1024;
         LibraryImportStages stages = new LibraryImportStages(import_id,
-            Config.Facade.get_instance().get_default_raw_developer(), library.naming, library.index, journal,
-            large_bytes);
+            Config.Facade.get_instance().get_default_raw_developer(), library.naming, library.index, journal);
         var items = new Gee.ArrayList<ImportItem<ImportRequest, ImportAnalysis, ImportWritten>>();
         foreach (ImportRequest request in requests) {
             if (request.downloads)
@@ -265,8 +262,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         var pipeline = new ImportPipeline<ImportRequest, ImportAnalysis, ImportWritten>(stages,
             (int) tuned("SHOTWELL_HASH_THREADS", READ_THREADS, 64),
             (int) tuned("SHOTWELL_IMPORT_WORKERS", get_work_threads(), 64),
-            tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any(),
-            large_bytes);
+            tuned("SHOTWELL_HASH_AHEAD_MB", BUDGET_MB, 1 << 20) * 1024 * 1024, LegacyHashes.may_match_any());
         pipeline.start(items, cancellable);
         
         return pipeline;
@@ -280,7 +276,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         ImportRequest request = item.source;
         uint64 size = 0;
         for (int member = 0; member < request.member_count; member++) {
-            if (!is_large(request.job_of(member).get_download_size()))
+            if (!is_large((int64) request.job_of(member).get_download_size()))
                 size += request.job_of(member).get_download_size();
         }
         BudgetHold? hold = null;
@@ -295,7 +291,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             for (int member = 0; member < request.member_count; member++) {
                 BatchImportJob job = request.job_of(member);
                 BudgetHold? member_hold = (member == 0) ? hold : null;
-                if (!is_large(job.get_download_size())) {
+                if (!is_large((int64) job.get_download_size())) {
                     reads[member] = new FileFacts.downloaded(job.download(cancellable), member_hold);
                     
                     continue;
@@ -352,10 +348,6 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             
             throw err;
         }
-    }
-    
-    private bool is_large(uint64 size) {
-        return large_bytes > 0 && size > large_bytes;
     }
     
     private static int64 mtime_of(string path) {

@@ -99,8 +99,8 @@ Gee.ArrayList<ImportItem<TestUnit, string, Object?>> copies(Gee.ArrayList<Import
 // every outcome, in the order of the files
 Gee.ArrayList<ImportItem<TestUnit, string, Object?>> run(Gee.ArrayList<ImportItem<TestUnit, string, Object?>> items, FakeStages stages, int readers,
     int workers, int64 budget, Cancellable? cancellable = null, int cancel_after = -1, int64 large = 0) throws Error {
-    ImportPipeline<TestUnit, string, Object?> pipeline = new ImportPipeline<TestUnit, string, Object?>(stages, readers, workers, budget,
-        false, large);
+    stages.large_bytes = large;
+    ImportPipeline<TestUnit, string, Object?> pipeline = new ImportPipeline<TestUnit, string, Object?>(stages, readers, workers, budget);
     pipeline.start(items, cancellable);
 
     var outcomes = new Gee.ArrayList<ImportItem<TestUnit, string, Object?>>();
