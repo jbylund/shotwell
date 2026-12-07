@@ -135,7 +135,7 @@ are for the machine above and are to be measured again on others.
 - **Design.** As built (the thumbnail round, 2026-12-07):
   - **The sizes.** `ThumbnailCache.thumbnail_sizes()`: each of 512, 360 and 128 is a best fit of the picture
     as shown, and a picture smaller than a size is enlarged to it. A second rule (each size fitted to a 720 px
-    fit of the picture) gave a size 1 px different on one side for 2,459 of 13,775 photos of the check sets;
+    fit of the picture) gave a size 1 px different on one side for 2,460 of 13,754 photos of the check sets;
     the owner chose the direct fit, which keeps the picture's aspect closer.
   - **The thumbnails.** `ThumbnailMaker.make()`: each size from the smallest picture at hand that has at
     least its pixels (the picture, or a thumbnail made smaller from it); a size larger than the picture from
