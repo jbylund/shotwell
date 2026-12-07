@@ -7,7 +7,7 @@ Branch `joe/import-v2-rows`, from `eb2ca6fb` (the events round's head, built as 
 - The rows of one tick of the delivery (about 40 at P8 with 12,000 files) are written in one transaction, not one each. Commits per 12,000-file import: 12,043 → about 366 (measured). The statements that run once per file or per event are prepared once and kept: 39,226 prepares → 10 (measured).
 - The bytes written into the database and its journal at P8 12,000 fell from 1,114 MB to 436 MB under `strace`; the bytes the import wrote in all (`write_bytes`) fell from 1,901 MB to 1,434 MB (−25%) in the paired runs (measured).
 - The main thread's time per file fell by 20% at P8 3,000, 15% at P8 12,000 and 15% at `jpeg24` (measured, p ≤ 0.0002). Files/s rose 2.2% at P8 3,000 (p < 0.0001); at P8 12,000 (+0.7%) and `jpeg24` (+0.4%) the difference is within the noise.
-- So the main thread is no longer the whole limit at P8: it is 77% busy at 12,000 files (90% before), and the files/s barely moved. In its profile SQLite's statements are now 14% of the samples (inclusive; SQLite's own code 4%), where the row alone was 32% and the prepares 6% in the events round's profile; the largest single item is the free of each photo's Exiv2 metadata, 16% (measured; where it is freed is read, the fix is a guess, see "What to target next").
+- **The goal's speed criterion is not met at P8 12,000** ("faster where the rows were the cost"; step 2's "faster in a first 3 runs"): the rows' cost is gone from the main thread, but the files/s are not shown to be higher. The reason (measured, the all-threads profiles): at P8 12,000 every CPU of the VM is busy at the base and at the head (idle under 0.4% and 2% of the samples), the workers take 67% to 71% (most of it decoding and scaling JPEGs), and the main thread under 5%. Taking 15% off the main thread frees well under 1% of the CPU, as the +0.7% says. Making P8 12,000 faster needs less work in the workers, which is not in this round's steps: the owner's decision. The main thread is 77% busy at 12,000 files (90% before). In its profile SQLite's statements are now 14% of the samples (inclusive; SQLite's own code 4%), where the row alone was 32% and the prepares 6% in the events round's profile; the largest single item is the free of each photo's Exiv2 metadata, 16% (measured; where it is freed is read, the fix is a guess, see "What to target next").
 - None of SQLite's settings (TRUNCATE, PERSIST, WAL, a 64 MB cache, temp tables in memory) is faster at p < 0.05 at P8 12,000, at `jpeg24` or at start-up (measured, 5 runs each). WAL is out by the owner's decision (it does not work on a network file system). PERSIST comes closest: 9% fewer bytes written and +2.0% files/s (p = 0.095). Which, if any, goes into the product is the owner's decision.
 - Peak memory rose 30 MB (+3%) at P8 12,000 and 55 MB (+4.5%) at `jpeg24`, and fell 5 MB at P8 3,000 (measured, p ≤ 0.03). Not explained: the photos and previews that the hand-over holds did not rise (measured).
 - Every check passes, and against `own-base` the head gives the same 15 SAME and 8 DIFFERENT as the events round (measured).
@@ -144,7 +144,16 @@ Candidates for the next round, each a guess until it is measured:
 2. **The page and the sidebar while importing** (about 15%): drawing and reparenting the sidebar for each flush.
 3. **The event_id `UPDATE`** after each row's `INSERT` (one statement a file): could be set in the `INSERT`, if the event is known by then.
 
-Since the files/s barely moved while the main thread's work fell 15% to 20%, the limit at P8 is now partly elsewhere (the workers are 85 in flight at most at both base and head, measured); the profile of all threads (frame pointers) was made with the main thread's and not analysed in this round.
+**All threads** (frame pointers, every process of the VM, cut to the import; measured, one run each):
+
+| Who | Base (events round's head, containers running) | Head (containers paused) |
+|---|---|---|
+| The workers and readers (`pool-*`) | 67.5% | 70.8% |
+| The main thread (`shotwell`) | 4.1% | 3.8% |
+| Other processes of the VM | `curl` 12.0%, `psql` 11.5% (the containers' health checks), `docker-init` 2.4% | `fstrim` 17.1%, `wget` 5.9% |
+| Idle | under 0.4% | 2.1% |
+
+At the head, the libraries' share of all samples: the kernel 34%, gdk-pixbuf 27%, libjpeg 22%, Shotwell 8%, libc 4%, Exiv2 2%, SQLite 0.15%. So P8 at 12,000 files is bound by the CPU, and most of it is the workers' decoding and scaling; the main thread's work is a few percent of it. Two things follow. The first is what limits the files/s: less work in the workers (the decode at a reduced scale and the thumbnails' scaling), not the main thread. The second is noise: with the containers paused, the VM's own `fstrim` and an unknown `wget` took 23% of the CPU during the head's profile (measured; why they ran is not known), so any speed run can lose CPU to them.
 
 ## The checks
 
@@ -205,10 +214,10 @@ Measured from the start times that the scripts print.
 
 | Item | Where it is shown | Status |
 |---|---|---|
-| 1. Steps 1 to 5 done, or stopped at an owner decision | "The steps" | done; WAL is out by the owner's decision; which setting goes into the product is the owner's |
+| 1. Steps 1 to 5 done, or stopped at an owner decision | "The steps" | steps 1 to 5 done; WAL is out by the owner's decision; which setting goes into the product is the owner's; step 2's "faster in a first 3 runs" at P8 12,000 was not met (item 4) |
 | 2. `meson test` passes | "The checks" | 29 of 29 |
 | 3. Every check passes, or its differences are the ones decided | "The checks" | all pass; `own-base` gives the events round's 15 SAME and 8 DIFFERENT |
-| 4. Faster where the rows were the cost, not slower anywhere | "Speed against the base" | P8 3,000 +2.2% (p < 0.0001); P8 12,000 +0.7% and `jpeg24` within the noise; no case lower at its last count; the main thread 15% to 33% less in every case |
+| 4. Faster where the rows were the cost, not slower anywhere | "Speed against the base", "What to target next" | **not met at P8 12,000**: +0.7% (p 0.25), because the import is bound by the workers' CPU there (measured); met at P8 3,000 (+2.2%, p < 0.0001); not slower anywhere (no case lower at its last count); the main thread 15% to 33% less in every case. Waits on the owner |
 | 5. One commit a tick; under 0.1 prepared a file; the bytes before and after | "Before and after" | about 366 commits; 0.0008 a file; database and journal 1,114 → 436 MB under `strace` |
 | 6. A profile of P8 12,000 at the head, with what to target next | "What to target next" | done |
 | 7. The report | this file | done |
@@ -216,7 +225,7 @@ Measured from the start times that the scripts print.
 ## Not done, or not checked
 
 - Peak memory rose 30 to 55 MB at P8 12,000 and `jpeg24`; the cause is not found (see "Speed against the base").
-- At P8 12,000 the files/s are not shown to be higher (+0.7%, p 0.25); at P8 3,000 they are (+2.2%).
+- At P8 12,000 the files/s are not shown to be higher (+0.7%, p 0.25); at P8 3,000 they are (+2.2%). Why P8 3,000 gains and P8 12,000 does not is a guess: in the short import, the end, where the main thread commits the last files with the workers idle, is a larger share.
 - The main thread's caller of the metadata's free is not in the profile (the stacks stop at `gexiv2_metadata_finalize`); that it is the analysis' metadata is read from the code.
 - No setting of step 4 was measured with more than 5 runs; PERSIST's +2.0% (p 0.095) would need more to say.
 - WAL's backup and restore were read, not tried.
