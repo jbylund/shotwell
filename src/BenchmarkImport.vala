@@ -350,19 +350,14 @@ internal class LazyCopyJob : BatchImportJob {
 private void add_lazy_jobs(Gee.List<BatchImportJob> jobs, File dir) {
     Gee.List<LazyCopyJob> found = new Gee.ArrayList<LazyCopyJob>();
     find_lazy_jobs(found, dir);
-    Gee.List<string> paths = new Gee.ArrayList<string>();
-    foreach (LazyCopyJob job in found)
-        paths.add(File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path());
-    
-    Gee.Set<int> paired_jpegs = new Gee.HashSet<int>();
-    foreach (Gee.Map.Entry<int, int> pair in ImportList.find_pairs(paths).entries) {
-        found.get(pair.key).paired = found.get(pair.value);
-        paired_jpegs.add(pair.value);
-    }
-    for (int i = 0; i < found.size; i++) {
-        if (!paired_jpegs.contains(i))
-            jobs.add(found.get(i));
-    }
+    Gee.List<LazyCopyJob> kept = ImportList.pair_items<LazyCopyJob>(found,
+        (job) => { return File.new_for_path(job.get_path()).get_child(job.get_basename()).get_path(); },
+        (raw, jpeg) => {
+            raw.paired = jpeg;
+            return raw;
+        });
+    foreach (LazyCopyJob job in kept)
+        jobs.add(job);
 }
 
 private void find_lazy_jobs(Gee.List<LazyCopyJob> jobs, File dir) {

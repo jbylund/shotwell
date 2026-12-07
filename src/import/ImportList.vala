@@ -199,38 +199,49 @@ public class ImportList {
         return pairs;
     }
     
-    // Pairs the files that the listing found itself; a download is paired as its job is
-    private void pair_files() {
+    public delegate string? PathOf<G>(G item);
+    public delegate G PairFunc<G>(G raw, G jpeg);
+    
+    // A new list of `items` paired by their paths (find_pairs()): for each RAW+JPEG pair, `pair` gives the item that
+    // takes the place of the RAW file's, and the JPEG's item is left out. The others stay in their order. An item with
+    // no path (`path_of` gives null) is not paired.
+    public static Gee.List<G> pair_items<G>(Gee.List<G> items, PathOf<G> path_of, PairFunc<G> pair) {
         Gee.List<string> paths = new Gee.ArrayList<string>();
         Gee.List<int> found = new Gee.ArrayList<int>();
-        for (int i = 0; i < requests.size; i++) {
-            if (!requests.get(i).downloads) {
-                paths.add(requests.get(i).get_path());
+        for (int i = 0; i < items.size; i++) {
+            string? path = path_of(items.get(i));
+            if (path != null) {
+                paths.add(path);
                 found.add(i);
             }
         }
-        if (paths.size < 2)
-            return;
-        
-        Gee.Map<int, int> pairs = find_pairs(paths);
-        
-        if (pairs.size == 0)
-            return;
-        
-        bool[] is_paired_jpeg = new bool[requests.size];
-        foreach (Gee.Map.Entry<int, int> pair in pairs.entries) {
-            int raw = found.get(pair.key);
-            int jpeg = found.get(pair.value);
-            requests.set(raw, new ImportRequest.paired(requests.get(raw), requests.get(jpeg)));
-            is_paired_jpeg[jpeg] = true;
+        // the JPEG of each RAW file, and -2 for a paired JPEG
+        int[] jpeg_of = new int[items.size];
+        for (int i = 0; i < items.size; i++)
+            jpeg_of[i] = -1;
+        if (paths.size >= 2) {
+            foreach (Gee.Map.Entry<int, int> entry in find_pairs(paths).entries) {
+                jpeg_of[found.get(entry.key)] = found.get(entry.value);
+                jpeg_of[found.get(entry.value)] = -2;
+            }
         }
         
-        Gee.List<ImportRequest> kept = new Gee.ArrayList<ImportRequest>();
-        for (int i = 0; i < requests.size; i++) {
-            if (!is_paired_jpeg[i])
-                kept.add(requests.get(i));
+        Gee.List<G> kept = new Gee.ArrayList<G>();
+        for (int i = 0; i < items.size; i++) {
+            if (jpeg_of[i] >= 0)
+                kept.add(pair(items.get(i), items.get(jpeg_of[i])));
+            else if (jpeg_of[i] == -1)
+                kept.add(items.get(i));
         }
-        requests = kept;
+        
+        return kept;
+    }
+    
+    // Pairs the files that the listing found itself; a download is paired as its job is
+    private void pair_files() {
+        requests = pair_items<ImportRequest>(requests,
+            (request) => { return request.downloads ? null : request.get_path(); },
+            (raw, jpeg) => { return new ImportRequest.paired(raw, jpeg); });
     }
 
 }

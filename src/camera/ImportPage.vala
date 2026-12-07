@@ -1207,34 +1207,18 @@ public class ImportPage : CheckerboardPage {
     // files on the camera): the JPEG is taken out of the list, and is the associated file of the RAW file, so that
     // importing the RAW file imports both. A photo in a folder that cannot be read is not paired.
     private void auto_match_raw_jpeg(Gee.ArrayList<ImportSource> import_list) {
-        var photos = new Gee.ArrayList<PhotoImportSource>();
-        var paths = new Gee.ArrayList<string>();
-        foreach (var source in import_list) {
-            var photo = source as PhotoImportSource;
-            if (photo == null || photo.get_fulldir() == null)
-                continue;
-
-            photos.add(photo);
-            paths.add(Path.build_filename(photo.get_fulldir(), photo.get_filename()));
-        }
-
-        var paired = new Gee.HashSet<ImportSource>();
-        foreach (var pair in ImportList.find_pairs(paths).entries) {
-            PhotoImportSource raw = photos.get(pair.key);
-            PhotoImportSource jpeg = photos.get(pair.value);
-            debug("Found RAW+JPEG pair: %s and %s", raw.get_filename(), jpeg.get_filename());
-            raw.set_associated(jpeg);
-            paired.add(jpeg);
-        }
-
-        // Take the paired JPEGs out of the list, keeping the order of the others. Removing them one
-        // by one would search and move the rest of the list every time.
-        var kept = new Gee.ArrayList<ImportSource>();
-        foreach (var source in import_list) {
-            if (!paired.contains(source))
-                kept.add(source);
-        }
-
+        Gee.List<ImportSource> kept = ImportList.pair_items<ImportSource>(import_list,
+            (source) => {
+                var photo = source as PhotoImportSource;
+                if (photo == null || photo.get_fulldir() == null)
+                    return null;
+                return Path.build_filename(photo.get_fulldir(), photo.get_filename());
+            },
+            (raw, jpeg) => {
+                debug("Found RAW+JPEG pair: %s and %s", raw.get_filename(), jpeg.get_filename());
+                ((PhotoImportSource) raw).set_associated((PhotoImportSource) jpeg);
+                return raw;
+            });
         import_list.clear();
         import_list.add_all(kept);
     }
