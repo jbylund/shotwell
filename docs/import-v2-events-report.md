@@ -277,6 +277,23 @@ A profile of P8 at 12,000 files with the head (measured, one run each; `shotwell
 
 **Another load on the machine** (measured): during the profile, two processes that are not ours, `curl` and `psql`, took about 12% of all the samples each, almost all in the kernel: the health checks of the containers `magictcg_api` and `magictcg_postgres`, which run every second (`docker inspect`). On an idle VM they are 0.07%. They are in every speed run of the round, for both builds alike.
 
+## An import of photos at a camera's resolution (jpeg24)
+
+P8's photo is 357×233 pixels, so P8 measures the main thread's work for each row and almost no decoding. To see an import of a camera's photos, `build-aux/bench/make-jpeg24-set.sh` makes the set `jpeg24`: 3,000 copies of a 6000×4000 JPEG of 2.5 MB (the largest preview of a Canon EOS 200D RAW of `s1-n99-pairs`), each with its own `ImageUniqueID` and date, 7.1 GB in all. 6000×4000 is the resolution of the Canon EOS R50, the best-selling camera in Japan in the first half of 2026 (BCN); the Sony A7 V and A7 IV (33 MP) lead the lists of US shops. No 33 MP photo is in the corpus. A camera's JPEG at its highest quality is larger than this preview (a guess, not measured), and decoding costs more for more bytes.
+
+**Numbers** (measured; `evt-head`, P8 with `TEST_SET=jpeg24 TEST_N=3000` into 100,000 photos, 3 runs, the health checks of the other containers running):
+
+| | P8, 12,000 photos of lib60k | `jpeg24`, 3,000 photos |
+|---|---|---|
+| Files/s | about 2,280 | 604, 579, 578 |
+| MB/s | about 72 | 1,517, 1,452, 1,451 |
+| The main thread busy | about 90% | 49%, 45%, 43% |
+| Bytes written | 2.31 GB | 7.96 GB (the copies are 7.5 GB) |
+
+**Profile** (measured; `perf record -a`, frame pointers, one run, cut to the import, 0.85 s to 5.5 s of the record): the 18 CPUs are busy all through the import (2,200 of 2,245 samples in each quarter second), almost all in the workers. libjpeg is 83% of the samples, nearly all under `jpeg_read_scanlines`; the kernel 7%, Shotwell 5%, libc 2%, SQLite 0.1%. Encoding the thumbnails (`jpeg_write_scanlines`) is 3%. `ThumbnailMaker.from_jpeg()` decodes each photo once, at the smallest DCT scale that has the largest thumbnail's pixels (1/8 here, `jpeg_idct_1x1` 2.7%), and makes the three thumbnails from that (read). So what is left is libjpeg's entropy decoding of the whole file, which the scale does not skip (the libjpeg frames have no symbols; that it is the entropy decoding is a guess from the scale). It is about 28 ms of CPU for each photo.
+
+**What it means** (a guess, not measured): an import of a camera's JPEGs is bound by decoding in the workers, on this VM's 18 CPUs and more so on a machine with fewer. Writing the rows in one transaction would not make `jpeg24` faster here, because its main thread is half idle; it is for imports of many small files and for the main thread's time. The round that groups the rows measures `jpeg24` too, to show that it is not slower.
+
 ## The cost of the checks (for a later round)
 
 The head's chain took 58 minutes (measured, 14:10 to 15:08): 43 minutes for the build and the full set, and 15 minutes for the speed runs back to back; the runs to 8 and 16 took 12 minutes more. With the load gate, as the goal said, the speed runs were estimated at about 1.5 hours. What could make it shorter, by how much it would save (each saving is a guess until it is tried):
