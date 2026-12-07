@@ -25,7 +25,7 @@ public class PhotoThumbnails {
     public EncodedThumbnail[]? encoded = null;
     // or, for a format that can be written (PNG, TIFF, BMP), pixbufs, which the thumbnail writer writes in that format
     public Thumbnails? pixbufs = null;
-    // the image the thumbnails came from, and its developer, for a pair (generate_for_untransformed_photo()); else null
+    // the image the thumbnails came from, and its developer, for a pair (make_pair_thumbnails()); else null
     public BackingPhotoRow? backing = null;
     public RawDeveloper developer = RawDeveloper.CAMERA;
 
@@ -42,43 +42,10 @@ public class PhotoThumbnails {
     }
 }
 
-// A picture that is already decoded, as the reader for ThumbnailCache.generate_for_photo(): one decode for any format.
-public class DecodedPictureReader : PhotoFileReader {
-    private Gdk.Pixbuf pixbuf;
-    
-    public DecodedPictureReader(string filepath, PhotoFileFormat file_format, Gdk.Pixbuf pixbuf) {
-        base (filepath, file_format);
-        this.pixbuf = pixbuf;
-    }
-    
-    public override PhotoMetadata read_metadata() throws Error {
-        throw new IOError.NOT_SUPPORTED("the metadata is read from the bytes of the file");
-    }
-    
-    public override Gdk.Pixbuf unscaled_read() throws Error {
-        return pixbuf;
-    }
-    
-    public override Gdk.Pixbuf scaled_read(Dimensions full, Dimensions scaled) throws Error {
-        return pixbuf.scale_simple(scaled.width, scaled.height, Gdk.InterpType.HYPER);
-    }
-}
-
 // The analysis of a photo of any format from its bytes. A JPEG, and the JPEG that a RAW file embeds, are decoded at the
-// DCT scale of the first thumbnail and scaled by ThumbnailMaker; every other picture is decoded once, by the sniffer,
-// and made into thumbnails by ThumbnailCache.generate_for_photo().
+// DCT scale of the first thumbnail; every other picture is decoded once, by the sniffer or the reader of its format.
+// Whatever decoded it, ThumbnailMaker makes the thumbnails of the picture.
 public class PhotoAnalyzer {
-    // The sizes of the thumbnails of a picture as shown (turned): ThumbnailCache.thumbnail_sizes()
-    public static void thumbnail_sizes(int width, int height, out int[] widths, out int[] heights) {
-        Dimensions[] sizes = ThumbnailCache.thumbnail_sizes(Dimensions(width, height));
-        widths = new int[sizes.length];
-        heights = new int[sizes.length];
-        for (int ctr = 0; ctr < sizes.length; ctr++) {
-            widths[ctr] = sizes[ctr].width;
-            heights[ctr] = sizes[ctr].height;
-        }
-    }
-
     // Fills the row, the keywords and the metadata from the bytes. `dim` is the size of the image: the metadata's can
     // lie.
     public static void describe(PhotoAnalysis analysis, FileFacts facts, ImportID import_id,
@@ -218,7 +185,7 @@ public class PhotoAnalyzer {
                 break;
             
             default:
-                analysis.result = make_thumbnails(analysis, new DecodedPictureReader(path, format, detected.decoded),
+                analysis.result = make_thumbnails(analysis.thumbnails, detected.decoded, analysis.row.orientation,
                     format);
                 break;
         }
@@ -226,11 +193,12 @@ public class PhotoAnalyzer {
         return analysis;
     }
     
-    // The thumbnails of a JPEG: at the DCT scale of the first one; a small or non-RGB picture goes to the reader of the
-    // format.
+    // The thumbnails of a JPEG: at the DCT scale of the first one; a picture that libjpeg cannot make into RGB is read
+    // by the reader of the format.
     private static ImportResult make_jpeg_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts) {
         try {
-            JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, thumbnail_sizes, (int) analysis.row.orientation);
+            JpegAnalysis jpeg = JpegAnalyzer.analyze(facts.contents, ThumbnailCache.thumbnail_sizes,
+                (int) analysis.row.orientation);
             analysis.thumbnails.encoded = jpeg.thumbnails;
             
             return ImportResult.SUCCESS;
@@ -240,7 +208,14 @@ public class PhotoAnalyzer {
         
         JfifReader reader = new JfifReader(path);
         reader.use_contents(facts.contents);
-        return make_thumbnails(analysis, reader, PhotoFileFormat.JFIF);
+        Gdk.Pixbuf picture;
+        try {
+            picture = reader.unscaled_read();
+        } catch (Error err) {
+            return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
+        }
+        
+        return make_thumbnails(analysis.thumbnails, picture, analysis.row.orientation, PhotoFileFormat.JFIF);
     }
     
     // The thumbnails of a RAW file: from the JPEG the camera embeds; any other preview, or none, by the RAW reader.
@@ -254,7 +229,7 @@ public class PhotoAnalyzer {
             if (thumbnail.tformat == LibRaw.ThumbnailFormat.JPEG && thumbnail.thumb.length > 0) {
                 Dimensions dim = analysis.row.master.dim;
                 analysis.thumbnails.encoded = JpegAnalyzer.thumbnails_as(new Bytes(thumbnail.thumb), dim.width,
-                    dim.height, thumbnail_sizes, (int) analysis.row.orientation);
+                    dim.height, ThumbnailCache.thumbnail_sizes, (int) analysis.row.orientation, false);
                 
                 return ImportResult.SUCCESS;
             }
@@ -265,22 +240,26 @@ public class PhotoAnalyzer {
         RawReader reader = new RawReader(path);
         reader.use_contents(facts.contents);
         reader.set_role(PhotoFileReader.Role.THUMBNAIL);
-        return make_thumbnails(analysis, reader, PhotoFileFormat.RAW);
-    }
-    
-    // The thumbnails of a picture that a reader gives, made by the code that makes them from a file, and encoded. A
-    // photo that can be written in its own format keeps pixbufs for the thumbnail writer; the others are JPEG files,
-    // with alpha laid over white.
-    private static ImportResult make_thumbnails(PhotoAnalysis analysis, PhotoFileReader reader,
-        PhotoFileFormat format) {
-        Thumbnails thumbnails = new Thumbnails();
+        // developed at the size of the largest thumbnail, or whole if it cannot be
+        Dimensions dim = analysis.row.master.dim;
+        Gdk.Pixbuf picture;
         try {
-            ThumbnailCache.generate_for_photo(thumbnails, reader, analysis.row.orientation, analysis.row.master.dim);
+            try {
+                picture = reader.scaled_read(dim, ThumbnailCache.Size.LARGEST.get_scaling().get_scaled_dimensions(dim));
+            } catch (Error err) {
+                picture = reader.unscaled_read();
+            }
         } catch (Error err) {
             return ImportResult.convert_error(err, ImportResult.FILE_ERROR);
         }
         
-        return keep_thumbnails(analysis.thumbnails, thumbnails, format);
+        return make_thumbnails(analysis.thumbnails, picture, analysis.row.orientation, PhotoFileFormat.RAW);
+    }
+    
+    // The thumbnails of a decoded picture, turned to `orientation` here, kept as keep_thumbnails() keeps them
+    private static ImportResult make_thumbnails(PhotoThumbnails target, Gdk.Pixbuf picture, Orientation orientation,
+        PhotoFileFormat format) {
+        return keep_thumbnails(target, ThumbnailCache.make_thumbnails(orientation.rotate_pixbuf(picture)), format);
     }
     
     // The thumbnails of a RAW+JPEG pair (PhotoAnalysis.pair), which the writer makes once it has developed the RAW
@@ -292,52 +271,43 @@ public class PhotoAnalyzer {
     public static ImportResult make_pair_thumbnails(PhotoAnalysis analysis, string path, FileFacts facts, FileFacts? jpeg,
         RawDevelopment development, RawDevelopment? camera) {
         RawDevelopment? shown = (development.developer == RawDeveloper.CAMERA) ? camera : development;
-        if (shown != null && shown.row != null && shown.readable) {
-            if (shown == camera && jpeg != null && jpeg.contents != null
-                && make_camera_jpeg_thumbnails(analysis.thumbnails, path, jpeg.contents, camera.row))
-                return ImportResult.SUCCESS;
-            if (make_development_thumbnails(analysis.thumbnails, path, shown.row, development.developer))
-                return ImportResult.SUCCESS;
-        }
+        if (shown != null && shown.row != null && shown.readable && make_development_thumbnails(analysis.thumbnails,
+            path, shown.row, development.developer, (shown == camera && jpeg != null) ? jpeg.contents : null))
+            return ImportResult.SUCCESS;
         
         return make_raw_thumbnails(analysis, path, facts);
     }
     
-    // The thumbnails of the camera JPEG of a pair, from its bytes; false if they cannot be made that way
-    private static bool make_camera_jpeg_thumbnails(PhotoThumbnails target, string path, Bytes jpeg,
-        BackingPhotoRow backing) {
-        try {
-            target.encoded = JpegAnalyzer.analyze(jpeg, thumbnail_sizes,
-                (int) backing.original_orientation).thumbnails;
-        } catch (Error err) {
-            debug("Not making the thumbnails of the camera JPEG of %s from its bytes: %s", path, err.message);
-            
-            return false;
-        }
-        
-        target.backing = backing;
-        target.developer = RawDeveloper.CAMERA;
-        
-        return true;
-    }
-    
-    // The thumbnails of a development of a RAW file, from its file, as
-    // ThumbnailCache.generate_for_untransformed_photo()
-    // makes them; false if they cannot be made. `path` names the photo in the log.
+    // The thumbnails of a development of a RAW file (`backing`), from its file or, for the camera's JPEG, from its bytes
+    // (`jpeg`) if they were read: a JPEG at the DCT scale of the first thumbnail, any other picture by the reader of its
+    // format. False if they cannot be made. `path` names the photo in the log.
     private static bool make_development_thumbnails(PhotoThumbnails target, string path, BackingPhotoRow backing,
-        RawDeveloper developer) {
-        Thumbnails made = new Thumbnails();
+        RawDeveloper developer, Bytes? jpeg) {
         try {
-            ThumbnailCache.generate_for_untransformed_photo(made, backing.file_format.create_reader(backing.filepath),
-                backing.original_orientation, backing.dim);
+            bool made = false;
+            Bytes? contents = jpeg;
+            if (contents == null && backing.file_format == PhotoFileFormat.JFIF) {
+                uint8[] data;
+                FileUtils.get_data(backing.filepath, out data);
+                contents = new Bytes.take((owned) data);
+            }
+            if (contents != null) {
+                try {
+                    target.encoded = JpegAnalyzer.analyze(contents, ThumbnailCache.thumbnail_sizes,
+                        (int) backing.original_orientation).thumbnails;
+                    made = true;
+                } catch (Error err) {
+                    debug("Not making the thumbnails of %s from the JPEG %s: %s", path, backing.filepath, err.message);
+                }
+            }
+            if (!made && make_thumbnails(target, backing.file_format.create_reader(backing.filepath).unscaled_read(),
+                backing.original_orientation, PhotoFileFormat.RAW) != ImportResult.SUCCESS)
+                return false;
         } catch (Error err) {
             debug("Unable to make thumbnails of %s from %s: %s", path, backing.filepath, err.message);
             
             return false;
         }
-        
-        if (keep_thumbnails(target, made, PhotoFileFormat.RAW) != ImportResult.SUCCESS)
-            return false;
         
         target.backing = backing;
         target.developer = developer;
@@ -345,40 +315,21 @@ public class PhotoAnalyzer {
         return true;
     }
     
-    // Keeps `thumbnails` in `target`, as pixbufs or encoded. Not SUCCESS if they cannot be encoded.
-    private static ImportResult keep_thumbnails(PhotoThumbnails target, Thumbnails thumbnails, PhotoFileFormat format) {
+    // Keeps `thumbnails` (in the order of ThumbnailCache.ALL_SIZES) in `target`: a photo that can be written in its own
+    // format keeps pixbufs for the thumbnail writer; the others are JPEG files. Not SUCCESS if they cannot be encoded.
+    private static ImportResult keep_thumbnails(PhotoThumbnails target, Gdk.Pixbuf[] thumbnails, PhotoFileFormat format) {
         if (Photo.thumbnail_format_for(format) != PhotoFileFormat.JFIF) {
-            target.pixbufs = thumbnails;
+            target.pixbufs = new Thumbnails.of(thumbnails);
             
             return ImportResult.SUCCESS;
         }
         
-        EncodedThumbnail[] encoded = new EncodedThumbnail[ThumbnailCache.ALL_SIZES.length];
-        for (int ctr = 0; ctr < encoded.length; ctr++) {
-            Gdk.Pixbuf thumbnail = thumbnails.get(ThumbnailCache.ALL_SIZES[ctr]);
+        foreach (Gdk.Pixbuf thumbnail in thumbnails) {
             if (thumbnail.bits_per_sample != 8 || thumbnail.n_channels < 3)
                 return ImportResult.UNSUPPORTED_FORMAT;
-            
-            Bytes pixels;
-            int rowstride;
-            if (thumbnail.has_alpha) {
-                Bytes? flat = JpegScaled.strip_alpha(thumbnail.get_pixels(), thumbnail.width, thumbnail.height,
-                    thumbnail.rowstride);
-                if (flat == null)
-                    return ImportResult.FILE_ERROR;
-                pixels = flat;
-                rowstride = thumbnail.width * 3;
-            } else {
-                pixels = thumbnail.read_pixel_bytes();
-                rowstride = thumbnail.rowstride;
-            }
-            
-            encoded[ctr] = ThumbnailMaker.encode(pixels, thumbnail.width, thumbnail.height, rowstride, ctr == 0);
-            if (encoded[ctr] == null)
-                return ImportResult.FILE_ERROR;
         }
-        target.encoded = encoded;
+        target.encoded = ThumbnailMaker.encode_all(thumbnails);
         
-        return ImportResult.SUCCESS;
+        return (target.encoded != null) ? ImportResult.SUCCESS : ImportResult.FILE_ERROR;
     }
 }

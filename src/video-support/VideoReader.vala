@@ -168,8 +168,7 @@ public class VideoReader {
         row.time_reimported = 0;
         row.flags = 0;
 
-        thumbnails = new Thumbnails();
-        ThumbnailCache.generate_for_video_frame(thumbnails, preview_frame);
+        thumbnails = new Thumbnails.of(ThumbnailCache.make_thumbnails(preview_frame));
 
 #if MEASURE_IMPORT
         debug("IMPORT: total time to import video = %lf", total_time.elapsed());

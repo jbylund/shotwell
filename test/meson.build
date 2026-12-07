@@ -10,6 +10,7 @@ jfif_support_test = executable('jfif-support-test',
                                 'jfif/PhotoFileAdapter.vala',
                                 'jfif/JfifSupport.vala',
                                 'jfif/GlycinSupport.vala',
+                                'ThumbnailMaker.vala',
                                 'jfif/SvgSupport.vala',
                                 'jfif/KeyValueMap.vala',
                                 'jfif/Dimensions.vala',
@@ -37,6 +38,7 @@ raw_developer_test = executable('raw-developer-test',
                                  'raw-developer/PhotoFileAdapter.vala',
                                  'raw-developer/JfifSupport.vala',
                                  'raw-developer/GlycinSupport.vala',
+                                 'ThumbnailMaker.vala',
                                  'raw-developer/KeyValueMap.vala',
                                  'raw-developer/Dimensions.vala',
                                  'raw-developer/string.vala',
@@ -157,7 +159,7 @@ thumbnail_maker_test = executable('thumbnail-maker-test',
   ['testThumbnailMaker.vala', 'ThumbnailMaker.vala'],
   include_directories : vapi_incdir,
   vala_args : ['--pkg', 'jpeg-scaled'],
-  dependencies : [gio, libjpeg],
+  dependencies : [gio, libjpeg, gdk_pixbuf],
   c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())])
 
 test('thumbnail-maker', thumbnail_maker_test)
@@ -175,7 +177,7 @@ import_v2_driver = executable('import-v2-driver',
   ['ImportV2Driver.vala', 'ImportPipeline.vala', 'JpegAnalyzer.vala', 'ThumbnailMaker.vala', 'BufferedFileReader.vala', 'FileFacts.vala', 'ImportMadeFiles.vala', 'BlockReader.vala', 'ContentHash.vala'],
   include_directories : [vapi_incdir, xxhash_incdir],
   vala_args : ['--pkg', 'xxh3', '--pkg', 'jpeg-scaled'],
-  dependencies: [gee, gio, posix, sqlite, libjpeg, threads_lib_dep])
+  dependencies: [gee, gio, posix, sqlite, libjpeg, gdk_pixbuf, threads_lib_dep])
 
 import_decision_test = executable('import-decision-test',
   ['testImportDecision.vala', 'ImportDecision.vala', 'ImportResult.vala', 'ImportResultStubs.vala', 'ContentHash.vala', 'BlockReader.vala'],

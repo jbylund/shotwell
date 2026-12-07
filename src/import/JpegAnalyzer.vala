@@ -28,20 +28,27 @@ public class JpegAnalyzer {
         if (!JpegScaled.dimensions(jpeg.get_data(), out width, out height))
             throw new IOError.INVALID_DATA("not a JPEG");
         
-        return new JpegAnalysis(width, height, thumbnails_as(jpeg, width, height, rule, orientation));
+        return new JpegAnalysis(width, height, thumbnails_as(jpeg, width, height, rule, orientation, true));
     }
     
-    // The thumbnails of a JPEG, or of one that a RAW file embeds, for a picture of width x height. Throws as analyze()
-    // does.
+    // The thumbnails of a JPEG for a picture of width x height: the JPEG is the picture (`whole`), or a smaller one
+    // that a RAW file embeds. Such a preview gives no thumbnail larger than itself: it throws, so that the RAW file
+    // is read instead. Throws as analyze() does.
     public static EncodedThumbnail[] thumbnails_as(Bytes jpeg, int width, int height, ThumbnailSizeRule rule,
-        int orientation = 1) throws Error {
+        int orientation, bool whole) throws Error {
         bool turned = orientation >= 5 && orientation <= 8;
         int[] widths, heights;
         rule(turned ? height : width, turned ? width : height, out widths, out heights);
         
-        EncodedThumbnail[]? thumbnails = ThumbnailMaker.from_jpeg(jpeg, widths, heights, orientation);
+        Gdk.Pixbuf? picture = ThumbnailMaker.decode_jpeg(jpeg, widths[0], heights[0], orientation);
+        if (picture == null)
+            throw new IOError.INVALID_DATA("the JPEG cannot be decoded to RGB");
+        if (!whole && (picture.width < widths[0] || picture.height < heights[0]))
+            throw new IOError.INVALID_DATA("the JPEG is smaller than its thumbnails");
+        
+        EncodedThumbnail[]? thumbnails = ThumbnailMaker.encode_all(ThumbnailMaker.make(picture, widths, heights));
         if (thumbnails == null)
-            throw new IOError.INVALID_DATA("the JPEG cannot be decoded to RGB or is smaller than its thumbnails");
+            throw new IOError.FAILED("the thumbnails cannot be encoded");
         
         return thumbnails;
     }

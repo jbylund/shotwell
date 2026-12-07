@@ -545,8 +545,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
     }
     
     // Whether this photo shows the image in backing, developed by d, without any transformation.
-    // Then thumbnails made from backing by prepare_pair_thumbnails_for_import() are the ones
-    // LibraryPhoto.generate_thumbnails() would make.
+    // Then the thumbnails the import made from backing (PhotoAnalyzer.make_pair_thumbnails()) are
+    // of the image, and at the sizes, that LibraryPhoto.generate_thumbnails() would make them of.
     public bool is_untransformed_development(RawDeveloper d, BackingPhotoRow backing) {
         if (has_editable())
             return false;

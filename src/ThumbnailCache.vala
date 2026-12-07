@@ -9,6 +9,13 @@ public class Thumbnails {
     public Thumbnails() {
     }
     
+    // The thumbnails in the order of ThumbnailCache.ALL_SIZES
+    public Thumbnails.of(Gdk.Pixbuf[] thumbnails) {
+        assert(thumbnails.length == ThumbnailCache.ALL_SIZES.length);
+        for (int ctr = 0; ctr < thumbnails.length; ctr++)
+            map.set(ThumbnailCache.ALL_SIZES[ctr], thumbnails[ctr]);
+    }
+    
     public void set(ThumbnailCache.Size size, Gdk.Pixbuf pixbuf) {
         map.set(size, pixbuf);
     }
@@ -358,71 +365,25 @@ public class ThumbnailCache : Object {
         }
     }
     
-    // The sizes of the thumbnails of an image whose dimensions as it is shown (turned by its orientation) are `shown`,
-    // in the order of ALL_SIZES: each is fitted to `shown`, as LibraryPhoto.generate_thumbnails() fits them
-    public static Dimensions[] thumbnail_sizes(Dimensions shown) {
-        Dimensions[] sizes = new Dimensions[ALL_SIZES.length];
-        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++)
-            sizes[ctr] = ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(shown);
-        
-        return sizes;
-    }
-    
-    // This does not add the thumbnails to the ThumbnailCache, merely generates them for the
-    // supplied image file.
-    public static void generate_for_photo(Thumbnails thumbnails, PhotoFileReader reader,
-        Orientation orientation, Dimensions original_dim) throws Error {
-        // The largest thumbnail is made straight from the image and each of the smaller ones from
-        // the one before it, so that the scaling reads as few pixels as possible
-        Dimensions[] sizes = thumbnail_sizes(orientation.rotate_dimensions(original_dim));
-        
-        Dimensions dim = ALL_SIZES[0].get_scaling().get_scaled_dimensions(original_dim);
-        Gdk.Pixbuf? current = null;
-        try {
-            current = reader.scaled_read(original_dim, dim);
-        } catch (Error err) {
-            // if the scaled read generated an error, catch it and try to do an unscaled read
-            // followed by a downsample. If the call to unscaled_read() below throws an error,
-            // just propagate it up to the caller
-            current = reader.unscaled_read();
-        }
-        current = orientation.rotate_pixbuf(current);
-        
+    // The sizes of the thumbnails of a picture of width x height as it is shown (turned by its orientation), in the
+    // order of ALL_SIZES: each is fitted to it, as LibraryPhoto.generate_thumbnails() fits them (a ThumbnailSizeRule)
+    public static void thumbnail_sizes(int width, int height, out int[] widths, out int[] heights) {
+        widths = new int[ALL_SIZES.length];
+        heights = new int[ALL_SIZES.length];
         for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
-            dim = sizes[ctr];
-            if (!dim.equals(Dimensions.for_pixbuf(current)))
-                current = GlycinReader.scale_down(current, dim.width, dim.height);
-            
-            thumbnails.set(ALL_SIZES[ctr], current);
+            Dimensions dim = ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(Dimensions(width, height));
+            widths[ctr] = dim.width;
+            heights[ctr] = dim.height;
         }
     }
     
-    // Makes the thumbnails of a photo that has no transformations (as at import) from its whole
-    // image, the way _import_from_source() makes them through Photo.get_pixbuf(): the image is
-    // decoded at full size, rotated to the photo's orientation and scaled to each size with
-    // BILINEAR. dim are the dimensions of the unrotated image, as in its BackingPhotoRow. This
-    // gives the same pixels as LibraryPhoto.generate_thumbnails() would, but without a Photo,
-    // so it can run in a worker thread. generate_for_photo() is cheaper and gives other pixels.
-    public static void generate_for_untransformed_photo(Thumbnails thumbnails, PhotoFileReader reader,
-        Orientation orientation, Dimensions dim) throws Error {
-        Gdk.Pixbuf pixbuf = orientation.rotate_pixbuf(reader.unscaled_read());
-        Dimensions rotated_dim = orientation.rotate_dimensions(dim);
-        Dimensions[] sizes = thumbnail_sizes(rotated_dim);
+    // The thumbnails of a picture as it is shown, in the order of ALL_SIZES (ThumbnailMaker.make()). This does not add
+    // them to the ThumbnailCache.
+    public static Gdk.Pixbuf[] make_thumbnails(Gdk.Pixbuf shown) {
+        int[] widths, heights;
+        thumbnail_sizes(shown.width, shown.height, out widths, out heights);
         
-        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
-            Dimensions scaled = sizes[ctr];
-            thumbnails.set(ALL_SIZES[ctr], rotated_dim.equals(scaled) ? pixbuf
-                : pixbuf.scale_simple(scaled.width, scaled.height, Gdk.InterpType.BILINEAR));
-        }
-    }
-    
-    public static void generate_for_video_frame(Thumbnails thumbnails, Gdk.Pixbuf preview_frame) {
-        foreach (Size size in ALL_SIZES) {
-            Scaling current_scaling = size.get_scaling();
-            Gdk.Pixbuf current_thumbnail = current_scaling.perform_on_pixbuf(preview_frame,
-                Gdk.InterpType.HYPER, true);
-            thumbnails.set(size, current_thumbnail);
-        }
+        return ThumbnailMaker.make(shown, widths, heights);
     }
     
     // Displaying a debug message for each thumbnail loaded and dropped can cause a ton of messages
