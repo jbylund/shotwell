@@ -13,7 +13,7 @@ public class ImportEvents : Object {
     private Gee.Map<Event, int> order = new Gee.HashMap<Event, int>();
     // the time of each placed event's earliest photo, and each day's events in the order they were made
     private Gee.Map<Event, DateTime> earliest = new Gee.HashMap<Event, DateTime>();
-    private Gee.Map<int64?, Gee.List<Event>> by_day = new Gee.HashMap<int64?, Gee.List<Event>>(
+    private Gee.Map<int64?, Gee.SortedSet<Event>> by_day = new Gee.HashMap<int64?, Gee.SortedSet<Event>>(
         (day) => { return int64_hash(day); }, (a, b) => { return int64_equal(a, b); });
 
     ~ImportEvents() {
@@ -27,7 +27,7 @@ public class ImportEvents : Object {
     public Event? find(DateTime time) {
         Event? found = null;
         foreach (int64 day in EventDay.holding(time, Application.timezone)) {
-            Gee.List<Event>? events = by_day.get(day);
+            Gee.SortedSet<Event>? events = by_day.get(day);
             if (events != null && (found == null || order.get(events.first()) < order.get(found)))
                 found = events.first();
         }
@@ -68,15 +68,17 @@ public class ImportEvents : Object {
         unplace(event);
         earliest.set(event, time);
         int64 day = EventDay.of_earliest(time, Application.timezone);
-        Gee.List<Event>? events = by_day.get(day);
+        Gee.SortedSet<Event>? events = by_day.get(day);
         if (events == null) {
-            events = new Gee.ArrayList<Event>();
+            events = in_order_made(order);
             by_day.set(day, events);
         }
-        int at = 0;
-        while (at < events.size && order.get(events.get(at)) < order.get(event))
-            at++;
-        events.insert(at, event);
+        events.add(event);
+    }
+    
+    // static, so that the set does not hold this
+    private static Gee.SortedSet<Event> in_order_made(Gee.Map<Event, int> order) {
+        return new Gee.TreeSet<Event>((a, b) => { return order.get(a) - order.get(b); });
     }
 
     private void unplace(Event event) {
@@ -85,7 +87,7 @@ public class ImportEvents : Object {
             return;
 
         int64 day = EventDay.of_earliest(time, Application.timezone);
-        Gee.List<Event> events = by_day.get(day);
+        Gee.SortedSet<Event> events = by_day.get(day);
         events.remove(event);
         if (events.size == 0)
             by_day.unset(day);
