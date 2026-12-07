@@ -257,6 +257,24 @@ A profile of P8 at 12,000 files with the head (measured, one run each; `shotwell
 3. **Statements are prepared for each call** (the `INSERT`, the duplicate query): cached statements would save part of the 6%.
 4. **The sidebar** is reorganised as the import's events come (the events' branch); 3%.
 
+**The main thread by library** (measured, self samples of the same profile): the kernel 24% (most of it the journal's opens, writes and deletes), libc 17% (`malloc` and `free`), GObject 15% (`ref`, `unref`, type checks, `g_object_new`), GLib 11% (hash table lookups), SQLite 8%, Shotwell's own code 7%, Gee 6%, cairo and pixman 7%, exiv2 1.5%. After the database, the cost is objects made, counted and freed, spread over many callers, with no single function standing out.
+
+**After the import** (measured, not looked into): the main loop is busy 1.95 s of the bench's 2 s settle time after the import's end (`main_loop_busy_after_completion_s`, all ten 12,000-file runs, base and head alike). It is not in the import's time or files/s.
+
+**Where the import writes its bytes** (measured, one 12,000-file run of `evt-head` under `strace -f -y`, a local image `shotwell-bench:p8strace`; the sum matches the run's `/proc/self/io`). The import writes 2.31 GB (`wchar`) for 380 MB of photos; 1.90 GB of it is `write_bytes` and 0.60 GB `cancelled_write_bytes` (written to files that were deleted before they reached the disk). The ten 12,000-file speed runs give the same numbers within 1%, at the base and at the head.
+
+| Where | MB | Share | What |
+|---|---|---|---|
+| Thumbnails | 814 | 35% | 36,000 files, 128, 360 and 512 pixels for each photo, written by the workers |
+| `photo.db-journal` | 558 | 24% | 12,532 journals, each made, written (about 44 KB) and deleted |
+| `photo.db` | 555 | 23% | about 11 pages written for each commit, into a file of 47 MB |
+| The library's copies | 380 | 16% | the photos |
+| Other | about 55 | 2% | almost all one file of 50 MB written at start-up, before the import (by its size and folder, the database's backup; a guess) |
+
+- **The thumbnails are larger than the photos because P8's photo is small**: one JPEG of lib60k, 357×233 pixels and about 27 KB (padded to about 31 KB). Its 512-pixel thumbnail is 38 KB. With a camera's photos the thumbnails are a small part of the bytes (a guess, not measured). They are written by the workers, not on the main thread.
+- **The database's 1.1 GB is the same pages written again and again.** All 564,000 of its write calls are on the main thread (measured, the thread of each call). Each row's commit copies about 11 pages into a new journal, writes them into `photo.db` and deletes the journal. `PhotoTable` has its rows and seven indexes, and the hash indexes (MD5, XXH3) have random keys, so each row changes its own leaf page in each of them (read; the count of 11 pages per row is the measured mean, the reason is a guess). In one transaction, a page that many rows change is written once. So these bytes, the journal files made and deleted, and the 24% of the main thread should fall together; the round that groups the rows can use the journal's and the database's bytes as a check next to files/s.
+- **The database's settings** (read, `DatabaseTable.init()`): `synchronous=OFF` and nothing else; the journal is SQLite's default (`delete`, 4,096-byte pages, the default page cache). With the rows grouped, `journal_mode=WAL`, `PERSIST` or `TRUNCATE` (no file made and deleted for each commit) and a larger `cache_size` are what to look at next; each is measured after the grouping, not instead of it, and `WAL` changes the files next to `photo.db` (`-wal`, `-shm`), so its effect on backups and on the files a user copies has to be settled first.
+
 **Another load on the machine** (measured): during the profile, two processes that are not ours, `curl` and `psql`, took about 12% of all the samples each, almost all in the kernel: the health checks of the containers `magictcg_api` and `magictcg_postgres`, which run every second (`docker inspect`). On an idle VM they are 0.07%. They are in every speed run of the round, for both builds alike.
 
 ## The cost of the checks (for a later round)
