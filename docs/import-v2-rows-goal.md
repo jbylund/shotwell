@@ -52,7 +52,9 @@ What the code says about a transaction around the rows (read at eb2ca6fb):
 
 - `ImportPipeline.deliver()` takes, next to the function it calls for each outcome, a way for its caller to be told when a tick starts and ends (two delegates, or one that wraps the tick). The pipeline stays free of the database.
 - `BatchImport` passes the committer's pair: the tick's first outcome opens a transaction (`DatabaseTable.begin_transaction()`), the end of the tick commits it. A tick that commits nothing opens nothing. A failed `COMMIT` is fatal (`DatabaseTable.fatal()`).
-- A video row that fails inside the tick's transaction: if SQLite rolled the transaction back (`sqlite3_get_autocommit()` is true after the error), that is fatal, with a message that says so, because the tick's earlier rows are lost; otherwise the file fails as today. Photos are fatal already. Write in the report what this changes for videos (read): a disk-full or I/O error on a video's row now stops the program when it rolls back the tick, where today it fails one file.
+- One rule for the rows of photos and of videos: a constraint error (`SQLITE_CONSTRAINT`: the `UNIQUE` file name, or the id) fails that one file, and the tick's other rows stay; any other error is fatal (`DatabaseTable.fatal()`), as it is for photos today. `VideoTable.add()` and `Video.import_create()` change to it; write in the report what this changes for videos (read): a disk-full or I/O error on a video's row stops the program, where today it fails one file. No `sqlite3_get_autocommit()` case is needed.
+- Each row is its own `INSERT`, run with the one prepared statement (step 3), not one `INSERT` of the tick's rows. Measured on a copy of a P8 database (12,000 rows into 100,000, 3 runs, the bench container, `synchronous=OFF`; scratchpad `evt/wr/ins/bench.py`): one commit a row 44 µs a row; one transaction a tick of 42 single-row `INSERT`s 12.1; one 42-row `INSERT` 11.0; one 42-row `INSERT ... ON CONFLICT DO NOTHING RETURNING id` 11.7 to 13.2; one transaction for all 12,000 rows 5.6. With the conflict handling that a multi-row `INSERT` needs to know which rows went in, it is no faster than single rows, and it would move the rows' writes to the end of the tick (after the photos are made and handed over), undo a file that conflicts there, need a statement for each number of rows, and meet SQLite's older limit of 999 values (38 rows of 26 columns).
+- **A test** (`meson test` if it can be one, or a bench case): a constraint error in the middle of a tick fails that file only, and the tick's other rows are in the database after the commit.
 - No transaction is open when a tick returns to the main loop, on every way out of `deliver_some()` (the budget, no room, the end of the outcomes, a cancel). A `BENCHMARK` assertion says so.
 - Read whether any thread but the main one uses the connection during an import. If one does, stop and say so: its statements would join the main thread's transaction.
 - **Done when** commits per import fall from about one per file to about one per tick (P8: about 300 at 12,000 files), and the database's and journal's bytes fall with them (the write split); the checks of this step pass; and P8 at 12,000 files is faster in a first 3 runs against the base.
@@ -130,6 +132,8 @@ Decided already (the earlier rounds):
 - The day of an event stays as it is (half-open is fork issue jbylund/shotwell#77, not this round).
 
 Decided for this round (2026-12-06):
+- One rule for the rows of photos and videos: a constraint error fails the one file, any other error is fatal (step 2).
+- Single-row `INSERT`s with one prepared statement, in the tick's transaction, not one multi-row `INSERT ... ON CONFLICT DO NOTHING RETURNING` a tick: measured no faster once the conflict handling is in (step 2).
 - Group the rows' writes, and keep the statements that run once per file prepared ("as close to a free win as possible").
 - SQLite's settings are measured, with what each costs, and not changed: the owner expects them to come with tradeoffs, and decides after the round.
 - Pause `magictcg_api` and `magictcg_postgres` for the round, and unpause them at its end.
@@ -142,7 +146,6 @@ Chosen by this goal; the owner may change it before the round starts:
 Still the owner's during the round:
 - **Any change to SQLite's settings in the product.**
 - **Any change to what a crash loses beyond the open tick's rows,** or to what `clean_up()` deletes.
-- **The failure of a video's row that rolls back the tick** is fatal (step 2); any other way to handle it (undo and fail the tick's files) is the owner's.
 - **Any change to the public API of `BatchImport`**: its signals, `ImportReporter`, `BatchImportJob`, or what a signal reports.
 - **A rise of the main thread's time at P8, or a lower files/s, that the runs show to be real**, at P8 or `jpeg24`.
 - **Anything outward** except a normal push of the branch to the fork: no force-push, and no pull request, issue or comment until the owner says so.
@@ -150,6 +153,7 @@ Still the owner's during the round:
 ## Not in this round
 
 - Writing the event's id in the row's `INSERT` instead of an `UPDATE` in the flush.
+- A `UNIQUE` index on the content hash (`xxh3`), so that the database holds the duplicate rule that the import keeps today. It needs a decision for libraries that already have two rows with one hash (their upgrade would fail), allows the rows not yet hashed (`NULL`), and is one index a table: a photo and a video with one hash would not be duplicates, which the owner finds right (such a pair can only be a hash collision). Later, with the owner.
 - Drawing the page (8% of the main thread at P8, the bench's software renderer), the sidebar (3%), and the objects made, counted and freed (GObject 15%, GLib 11%, libc 17% by library).
 - The main loop busy for the whole 2 s after an import's end (`main_loop_busy_after_completion_s`).
 - Decoding at a camera's resolution, which bounds `jpeg24` (libjpeg 83% of the samples); a 33 MP set.
