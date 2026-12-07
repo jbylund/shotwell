@@ -239,7 +239,15 @@ are for the machine above and are to be measured again on others.
   imported file (`LibraryPhoto.import_create()`, `Video.import_create()`). The rows go into the collections in
   batches, every 125 ms (`ImportHandOver.flush()`); the hand-over holds at most 512 photos not yet reported, and
   the committer takes no outcome while it is full (2026-12-06; at P8 the most held is 316, 155 MB of previews,
-  measured). At P8 (3,000 files into a library of 100,000) the
+  measured). The rows that one tick of the delivery commits (`ImportPipeline.deliver()`, a 10 ms budget; about 42
+  rows a tick at P8 with 12,000 files) are written in one transaction, which the tick's end commits
+  (`ImportCommit.end_tick()`), not one transaction per row. It is one a tick because a tick is one callback of the
+  main loop: no other code of the main thread runs while it is open, so a user's edit never joins it, and its size
+  is bounded by the tick's budget. The flush keeps its own transaction for the events. A constraint error fails only its file; any other
+  database error stops the program. A crash loses the rows of the open tick; their copies and thumbnails are in the
+  journal and are deleted at the next start. The statements that run once per file or per event are prepared once
+  and kept on the main thread (`DatabaseTable.statement_of()`), so an import prepares about ten statements, not
+  three per file. At P8 (3,000 files into a library of 100,000) the
   main thread's callbacks take 1.76 s of an import of about 1.8 s, so it is not below 10%. The developer of a RAW
   file is the one its worker chose and developed (`RawDevelopment.make()`): the committer gives that development
   to the photo as it is (`Photo.set_import_development()`), so no photo is developed on the main thread at
