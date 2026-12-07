@@ -30,7 +30,7 @@ public class ImportMadeFiles {
     }
 
     public void add(File file) {
-        record(file);
+        files.add(file);
         tell(file);
     }
 
@@ -40,12 +40,9 @@ public class ImportMadeFiles {
             journal(file);
     }
 
-    // Into the record only: a name that was claimed, and was told before
-    public void record(File file) {
+    // A name that was claimed, and was told before: into the record, and held
+    public void claim(File file) {
         files.add(file);
-    }
-
-    public void hold(File file) {
         if (held == null)
             held = new Gee.ArrayList<File>(file_equal);
         held.add(file);

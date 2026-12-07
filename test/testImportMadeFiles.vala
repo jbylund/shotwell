@@ -92,10 +92,8 @@ void a_forgotten_file_is_not_undone() throws Error {
     File moved = make_file(dir, "moved.mp4");
     var released = new Gee.ArrayList<string>();
     var made = new ImportMadeFiles(null, (file) => { released.add(file.get_basename()); });
-    made.record(guess);
-    made.hold(guess);
-    made.record(moved);
-    made.hold(moved);
+    made.claim(guess);
+    made.claim(moved);
     
     made.forget(File.new_for_path(guess.get_path()));
     assert(made.size == 1 && released.size == 1 && released[0] == "guess.mp4");

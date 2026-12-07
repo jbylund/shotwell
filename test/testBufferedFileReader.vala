@@ -210,7 +210,7 @@ void a_claim_that_is_not_taken_is_undone() throws Error {
     File dropped = File.new_for_path(write_file("claim-dropped", make_content(10)));
     
     var taken_record = new ImportMadeFiles();
-    taken_record.record(kept);
+    taken_record.claim(kept);
     FileFacts taken = new FileFacts(10, 0, null, null);
     taken.set_claim({ kept }, taken_record);
     File[]? names;
@@ -219,7 +219,7 @@ void a_claim_that_is_not_taken_is_undone() throws Error {
     assert(kept.query_exists(null));
     
     var dropped_record = new ImportMadeFiles();
-    dropped_record.record(dropped);
+    dropped_record.claim(dropped);
     FileFacts dropped_facts = new FileFacts(10, 0, null, null);
     dropped_facts.set_claim({ dropped }, dropped_record);
     dropped_facts.release();

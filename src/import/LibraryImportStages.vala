@@ -372,10 +372,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     // `time`, which is the folder of the unit when its metadata has the same day or no date (write_files())
     private File[] claim_guess(ImportRequest request, DateTime? time, ImportMadeFiles made) throws Error {
         File[] names = LibraryFiles.claim_unit(naming, unit_basenames(request), null, time, made.tell);
-        foreach (File name in names) {
-            made.record(name);
-            made.hold(name);
-        }
+        foreach (File name in names)
+            made.claim(name);
         
         return names;
     }
@@ -512,10 +510,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         } else {
             // the journal is told of each name before it is claimed; the record has only the names that were claimed
             written.files = LibraryFiles.write_unit(naming, unit, metadata, time, written.made.tell);
-            foreach (File file in written.files) {
-                written.made.record(file);
-                written.made.hold(file);
-            }
+            foreach (File file in written.files)
+                written.made.claim(file);
         }
         
         // the reports name a download by its copy (ImportCommit.reported_file())
@@ -531,10 +527,8 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
         File[] files = claimed;
         if (!LibraryFiles.folder_for(naming, metadata, time).equal(claimed[0].get_parent())) {
             files = LibraryFiles.claim_unit(naming, unit_basenames(request), metadata, time, made.tell);
-            foreach (File file in files) {
-                made.record(file);
-                made.hold(file);
-            }
+            foreach (File file in files)
+                made.claim(file);
             for (int member = 0; member < files.length; member++) {
                 claimed[member].move(files[member], FileCopyFlags.OVERWRITE | FileCopyFlags.NOFOLLOW_SYMLINKS);
                 made.forget(claimed[member]);
