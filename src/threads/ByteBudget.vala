@@ -21,25 +21,32 @@ public class ByteBudget {
     // Waits while too much is held, and holds `bytes`. With a cancellable, the wait stops when it is cancelled: false,
     // nothing held.
     public bool acquire(int64 bytes, Cancellable? cancellable = null) {
+        // a cancel wakes the wait. Connected and disconnected without the lock: connect() runs the handler at once if
+        // the cancellable is cancelled already, and disconnect() waits for a handler that runs.
+        ulong woken = (cancellable != null) ? cancellable.connect(wake) : 0;
+        bool granted = true;
         mutex.lock();
         while (held > 0 && held + bytes > limit) {
-            if (cancellable == null) {
-                cond.wait(mutex);
+            if (cancellable != null && cancellable.is_cancelled()) {
+                granted = false;
                 
-                continue;
+                break;
             }
-            if (cancellable.is_cancelled()) {
-                mutex.unlock();
-                
-                return false;
-            }
-            
-            cond.wait_until(mutex, get_monotonic_time() + 100 * 1000);
+            cond.wait(mutex);
         }
-        held += bytes;
+        if (granted)
+            held += bytes;
         mutex.unlock();
+        if (woken != 0)
+            cancellable.disconnect(woken);
         
-        return true;
+        return granted;
+    }
+    
+    private void wake() {
+        mutex.lock();
+        cond.broadcast();
+        mutex.unlock();
     }
     
     public void release(int64 bytes) {

@@ -85,6 +85,17 @@ void acquire_with_a_cancellable_is_granted_when_the_bytes_are_released() {
     assert(budget.get_held() == 50);
 }
 
+// a cancellable that is cancelled already: what is free is still taken, and a wait ends at once
+void acquire_with_a_cancelled_cancellable_does_not_wait() {
+    var budget = new ByteBudget(100);
+    var cancellable = new Cancellable();
+    cancellable.cancel();
+    
+    assert(budget.acquire(60, cancellable));
+    assert(!budget.acquire(50, cancellable));
+    assert(budget.get_held() == 60);
+}
+
 int main(string[] args) {
     Test.init(ref args);
     Test.add_func("/under-the-limit", grants_under_the_limit);
@@ -93,6 +104,7 @@ int main(string[] args) {
 
     Test.add_func("/acquire-cancelled", acquire_with_a_cancellable_takes_what_is_free_and_gives_up_when_cancelled);
     Test.add_func("/acquire-granted", acquire_with_a_cancellable_is_granted_when_the_bytes_are_released);
+    Test.add_func("/acquire-cancelled-before", acquire_with_a_cancelled_cancellable_does_not_wait);
 
     return Test.run();
 }
