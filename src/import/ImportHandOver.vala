@@ -126,8 +126,6 @@ public class ImportHandOver {
         Gee.ArrayList<MediaSource> all = new Gee.ArrayList<MediaSource>();
         Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
         Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
-        Gee.HashMap<MediaSource, BatchImportJob> completion_list =
-            new Gee.HashMap<MediaSource, BatchImportJob>();
         foreach (CompletedImportObject completed in ready) {
             all.add(completed.source);
             
@@ -135,8 +133,6 @@ public class ImportHandOver {
                 photos.add((LibraryPhoto) completed.source);
             else if (completed.source is Video)
                 videos.add((Video) completed.source);
-            
-            completion_list.set(completed.source, completed.original_job);
         }
         
         MediaCollectionRegistry.get_instance().begin_transaction_on_all();
@@ -154,15 +150,15 @@ public class ImportHandOver {
         foreach (CompletedImportObject completed in ready)
             completed.made.release();
         
-        // allow the BatchImportJob to perform final work on the MediaSource
+        // allow the BatchImportJob to perform final work on the MediaSource, in the order of the files
 #if BENCHMARK
         var complete_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_COMPLETE_JOBS); complete_scope.start();
 #endif
-        foreach (MediaSource media in completion_list.keys) {
+        foreach (CompletedImportObject completed in ready) {
             try {
-                completion_list.get(media).complete(media, import_roll);
+                completed.original_job.complete(completed.source, import_roll);
             } catch (Error err) {
-                warning("Completion error when finalizing import of %s: %s", media.to_string(),
+                warning("Completion error when finalizing import of %s: %s", completed.source.to_string(),
                     err.message);
             }
         }
