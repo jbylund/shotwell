@@ -257,8 +257,10 @@ PATHS = {}
 # N of 255 on average (a JPEG that is made by another way of scaling is not the same bytes, and is the same picture)
 def close_thumbnails(A, B, tha, thb, report):
     tolerance = float(os.environ["THUMBNAIL_TOLERANCE"])
+    pixbuf = subprocess.run(["pkg-config", "--cflags", "--libs", "gdk-pixbuf-2.0"], capture_output=True, text=True,
+                            check=True).stdout.split()
     subprocess.check_call(["gcc", "-O2", "-w", "-o", "/tmp/thumbdiff", os.path.join(os.path.dirname(__file__), "thumbdiff.c"),
-                           "-ljpeg", "-lm"])
+                           "-ljpeg", "-lm"] + pixbuf)
     worst = 0.0
     for key in sorted(set(tha) | set(thb)):
         if key not in tha or key not in thb:
