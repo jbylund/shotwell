@@ -11,7 +11,7 @@ Builds named below: `thumbs-base` (`94a4d80f`), `thumbs-c1` (step 1, `740dbf53`)
 - **Pixels.** 0 change for JPEG, RAW previews, pairs and `jpeg24`; the worst thumbnail's mean difference is 4.21 of 255 (a RAW file developed by Shotwell), so the owner set `THUMBNAIL_TOLERANCE=5` (measured).
 - **P8 is about 40% faster.** Files/s 2,329 → 3,267 (+40%) at 3,000 files and 2,247 → 3,212 (+43%) at 12,000, p < 0.0001; the CPU of every thread per file 5.7 → 3.4 ms (−41% and −43%) (measured, 10 runs each).
 - **Not slower elsewhere** at a rank test: `jpeg24` −1.5% (p = 0.57); rawjpeg600 higher at 8 runs (p = 0.82); real3k higher at 16 runs (624.2 against 617.1 files/s, p = 0.63) (measured).
-- **Two results for the owner.** At P8 the main thread's busy share rose from 70% to 79% (3,000) and from 78% to 86% (12,000) while its time per file fell 20% and 24%: the same main-thread work in a shorter import. Peak memory rose 57 MB (+6%) at P8 3,000 and 37 MB (+4%) at 12,000, and fell 90 MB at `jpeg24` (measured). The goal asks for the busy share "not higher"; whether this rise is acceptable is the owner's decision.
+- **Two results for the owner.** At P8 the main thread's busy share rose from 70% to 79% (3,000) and from 78% to 86% (12,000) while its time per file fell 20% and 24%: the same main-thread work in a shorter import. Peak memory rose 57 MB (+6%) at P8 3,000 and 37 MB (+4%) at 12,000, and fell 90 MB at `jpeg24` (measured). The goal asks for the busy share "not higher"; **the owner accepted this rise (2026-12-07)**, as the result of faster workers doing the same main-thread work in a shorter import.
 - **Step 4:** 7 of 9 items done, one commit each; item 3 (three "first failure" rules) left, they are three rules; item 5b (`remove_all()`) left, there is no one-by-one removal (read).
 - Every check passes at the head; the differences against `thumbs-base` are the 1 px size changes of rule 2 and pixels within 5 of 255 (measured).
 - Product code: −69 code lines, −4 comment, −27 blank against `thumbs-base` (measured).
@@ -189,7 +189,7 @@ Medians. "CPU of every thread" is the process's user + system time over the file
 
 The load during the 8-run block rose from 2.5 to 12–14, and was 9.3 to 13.5 during the 16 runs of real3k; the host's own processes (a monitoring agent at 49% of a CPU, another at 14%) were the largest outside the VM (measured, `ps`). rawjpeg600 varies widely in both builds (base 186–343, head 172–490 files/s at 8 runs).
 
-**The main thread's busy share** is higher at P8 while its time per file is lower: the workers finish sooner, so the same main-thread work fills more of a shorter import (read from the numbers: 0.242 ms × 3,267 files/s = 0.79). The goal's "its busy share not higher" cannot hold when the workers get faster and the main thread does not; this is for the owner.
+**The main thread's busy share** is higher at P8 while its time per file is lower: the workers finish sooner, so the same main-thread work fills more of a shorter import (read from the numbers: 0.242 ms × 3,267 files/s = 0.79). The goal's "its busy share not higher" cannot hold when the workers get faster and the main thread does not. Meeting it would need about 11% less main-thread work a file at P8 3,000 (0.242 → 0.215 ms) and 9% at 12,000 (0.266 → 0.243 ms), from items that are in the goal's "Not in this round". **The owner accepted the rise (2026-12-07).**
 
 **Peak memory** rose at P8 and fell at `jpeg24`. Not explained; a guess is that faster workers fill the hand-over (bound K = 512) further before the main thread drains it. Not measured.
 
@@ -283,10 +283,10 @@ Measured from the start times that the scripts print.
 
 ## The definition of done, item by item
 
-1. Steps 1–5 done; step 1 and step 2 each stopped at an owner decision (the size rule; the tolerance), and the owner decided.
+1. Steps 1–5 done; step 1 and step 2 each stopped at an owner decision (the size rule; the tolerance), and the owner decided. The owner also accepted the main thread's higher busy share at P8.
 2. `meson test`: 29 OK at the head.
 3. Every check passes; the differences are rule 2's 1 px sizes and pixels within 5 (the owner's decisions).
-4. P8 is faster at both sizes (p < 0.0001); `jpeg24` is not slower; rawjpeg600 is not lower at 8 runs; real3k is not lower at 16 runs (p = 0.63); raw600 and the lazy cases are not lower at 3. The main thread's ms per file is lower; its busy share is higher (the owner's decision, above).
+4. P8 is faster at both sizes (p < 0.0001); `jpeg24` is not slower; rawjpeg600 is not lower at 8 runs; real3k is not lower at 16 runs (p = 0.63); raw600 and the lazy cases are not lower at 3. The main thread's ms per file is lower; its busy share is higher, which the owner accepted (above).
 5. One function for the sizes; one function that makes the thumbnails, with one scaler for shrinking and one for enlarging; 6 paths → 1.
 6. The profile of P8 12,000 at the head is above, with the workers' samples per file before and after.
 7. This report.
