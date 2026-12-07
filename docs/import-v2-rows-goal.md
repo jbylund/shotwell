@@ -57,7 +57,7 @@ What the code says about a transaction around the rows (read at eb2ca6fb):
 - **A test** (`meson test` if it can be one, or a bench case): a constraint error in the middle of a tick fails that file only, and the tick's other rows are in the database after the commit.
 - No transaction is open when a tick returns to the main loop, on every way out of `deliver_some()` (the budget, no room, the end of the outcomes, a cancel). A `BENCHMARK` assertion says so.
 - Read whether any thread but the main one uses the connection during an import. If one does, stop and say so: its statements would join the main thread's transaction.
-- **Done when** commits per import fall from about one per file to about one per tick (P8: about 300 at 12,000 files), and the database's and journal's bytes fall with them (the write split); the checks of this step pass; and P8 at 12,000 files is faster in a first 3 runs against the base.
+- **Done when** commits per import fall from about one per file to about one per tick (P8: about 300 at 12,000 files), and the database's and journal's bytes fall with them (the write split); the checks of this step pass; and the main thread's time per file at P8 with 12,000 files is lower in a first 3 runs against the base. (Amended 2026-12-07 by the owner's decision: files/s at P8 12,000 is bound by the workers' CPU, see item 4.)
 - **Checks at this step:** the fast checks; the observers' record; the camera check (camera imports take the same delivery); the crash checks, and a crash series: kill the import at 10 times spread over a 12,000-file P8 import, start again each time, and check with `invariants.py` that every file in the library has a row and no copy is left without one; then import again into the same library and check that the new rows' thumbnails are their own (the lost rows' ids are given out again).
 
 ### 3. Statements prepared once
@@ -96,7 +96,7 @@ The report says which build each row is of.
 1. Steps 1 to 5 are done, or stopped at an owner decision and said so.
 2. `meson test` passes.
 3. Every check above passes where it runs, or its differences are the ones decided.
-4. Faster where the rows were the cost, and not slower anywhere. Every speed run goes back to back with no load gate, each run paired with the base (one base run, one head run, in turn), with the 1-minute load at its start recorded, and the two containers paused:
+4. Faster where the rows were the cost, and not slower anywhere. **Amended 2026-12-07 by the owner's decision:** at P8 with 12,000 files the import is bound by the workers' CPU (every CPU of the VM is busy at the base and the head; the main thread is under 5% of the samples, measured), so there "faster" means the main thread's time per file is lower at a rank test, not files/s; files/s must not be lower. P8 at 3,000 files keeps the files/s criterion. Every speed run goes back to back with no load gate, each run paired with the base (one base run, one head run, in turn), with the 1-minute load at its start recorded, and the two containers paused:
    - P8 at 3,000 files and at 12,000 files: 10 runs each against the base, medians and a rank test. Give files/s, the main thread's ms per file and its busy share.
    - `jpeg24`: 8 runs against the base, means and a rank test. It is bound by decoding, so it is not expected to be faster; it must not be slower.
    - `real3k`, `raw600`, `rawjpeg600` and the lazy cases: 3 runs each, 8 for any case that is lower in 3, and 16 for any still lower in 8, with means, and a rank test for any case run 8 times or more.
