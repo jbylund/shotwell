@@ -68,17 +68,9 @@ public class DecodedPictureReader : PhotoFileReader {
 // DCT scale of the first thumbnail and scaled by ThumbnailMaker; every other picture is decoded once, by the sniffer,
 // and made into thumbnails by ThumbnailCache.generate_for_photo().
 public class PhotoAnalyzer {
-    // The sizes of the thumbnails of a picture as shown (turned): the rule of generate_for_photo()
+    // The sizes of the thumbnails of a picture as shown (turned): ThumbnailCache.thumbnail_sizes()
     public static void thumbnail_sizes(int width, int height, out int[] widths, out int[] heights) {
-        split(ThumbnailCache.photo_thumbnail_sizes(Dimensions(width, height)), out widths, out heights);
-    }
-    
-    // The sizes of the thumbnails of a photo with no transformation: the rule of generate_for_untransformed_photo()
-    public static void thumbnail_sizes_of_image(int width, int height, out int[] widths, out int[] heights) {
-        split(ThumbnailCache.untransformed_thumbnail_sizes(Dimensions(width, height)), out widths, out heights);
-    }
-    
-    private static void split(Dimensions[] sizes, out int[] widths, out int[] heights) {
+        Dimensions[] sizes = ThumbnailCache.thumbnail_sizes(Dimensions(width, height));
         widths = new int[sizes.length];
         heights = new int[sizes.length];
         for (int ctr = 0; ctr < sizes.length; ctr++) {
@@ -315,7 +307,7 @@ public class PhotoAnalyzer {
     private static bool make_camera_jpeg_thumbnails(PhotoThumbnails target, string path, Bytes jpeg,
         BackingPhotoRow backing) {
         try {
-            target.encoded = JpegAnalyzer.analyze(jpeg, thumbnail_sizes_of_image,
+            target.encoded = JpegAnalyzer.analyze(jpeg, thumbnail_sizes,
                 (int) backing.original_orientation).thumbnails;
         } catch (Error err) {
             debug("Not making the thumbnails of the camera JPEG of %s from its bytes: %s", path, err.message);
