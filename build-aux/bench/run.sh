@@ -95,7 +95,9 @@ mkdir -p "$out_dir"
 # docker takes a relative path for a volume name
 out_dir="$(cd "$out_dir" >/dev/null && pwd)"
 for i in $(seq "$repeat"); do
-    stamp="$(date +%Y%m%d-%H%M%S)"
+    # the process id as well: two runs of one build started in the same second (two matrices at once) must not
+    # write the same files
+    stamp="$(date +%Y%m%d-%H%M%S)-$$"
     prefix="$stamp-$build-$mode${developer:+-$developer}"
     [ "$repeat" -gt 1 ] && prefix="$prefix-$i"
     echo "== run $i/$repeat: build $build, mode $mode ${rate:+($device at $rate/s)}, set $set_name" >&2
