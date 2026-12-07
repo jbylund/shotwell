@@ -20,8 +20,9 @@ public class FolderWalk {
             return;
         }
         
-        FileEnumerator enumerator = folder.enumerate_children("standard::*", FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
-            null);
+        FileEnumerator enumerator = folder.enumerate_children(
+            FileAttribute.STANDARD_NAME + "," + FileAttribute.STANDARD_TYPE + "," + FileAttribute.STANDARD_SIZE,
+            FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancellable);
         
         FileInfo? info = null;
         while ((info = enumerator.next_file(cancellable)) != null) {
