@@ -67,6 +67,7 @@ class Commit {
             error("%s", err.message);
         }
         committer = new ImportCommit(library, manifest, handover, cancellable, stop, true, true, report, progressed);
+        DatabaseTable.reset();
     }
 
     private bool report(BatchImportResult result, uint64 size) {
@@ -185,6 +186,44 @@ void add_tests() {
         assert(!file.made_is_there());
         assert(commit.handover.sources.size == 0 && commit.manifest.imported.size == 0);
         assert(!commit.stop.is_cancelled());
+    });
+
+    // The rows of a tick go in one transaction: the first outcome opens it and end_tick() commits it. A row that fails
+    // (a constraint of its table) fails its file only; the files before it and after it in the tick are imported.
+    Test.add_func("/import-commit/tick", () => {
+        Commit commit = new Commit();
+        Outcome a = new Outcome(commit.dir, "a.jpg", 0);
+        Outcome b = new Outcome(commit.dir, "b.jpg", 1);
+        Outcome c = new Outcome(commit.dir, "c.jpg", 2);
+        LibraryPhoto.create_results = new Gee.ArrayQueue<ImportResult>();
+        LibraryPhoto.create_results.offer(ImportResult.SUCCESS);
+        LibraryPhoto.create_results.offer(ImportResult.DATABASE_ERROR);
+        LibraryPhoto.create_results.offer(ImportResult.SUCCESS);
+
+        commit.committer.commit(a.item);
+        commit.committer.commit(b.item);
+        commit.committer.commit(c.item);
+        assert(LibraryPhoto.create_results.is_empty);
+        assert(DatabaseTable.begun == 1 && DatabaseTable.committed == 0 && DatabaseTable.depth == 1);
+
+        commit.committer.end_tick();
+        assert(DatabaseTable.begun == 1 && DatabaseTable.committed == 1 && DatabaseTable.depth == 0);
+        BatchImportResult result = commit.reported_once(ImportResult.DATABASE_ERROR);
+        assert(result.file.equal(b.copy));
+        assert(!b.made_is_there() && a.made_is_there() && c.made_is_there());
+        assert(commit.manifest.imported.size == 2 && commit.handover.sources.size == 2);
+        assert(((LibraryPhoto) commit.manifest.imported[0]).get_file().equal(a.copy));
+        assert(((LibraryPhoto) commit.manifest.imported[1]).get_file().equal(c.copy));
+        assert(!commit.stop.is_cancelled());
+
+        // a tick that gave nothing commits nothing; the next outcome opens the next tick's transaction
+        commit.committer.end_tick();
+        assert(DatabaseTable.committed == 1);
+        Outcome d = new Outcome(commit.dir, "d.jpg", 3);
+        commit.committer.commit(d.item);
+        assert(DatabaseTable.begun == 2 && DatabaseTable.depth == 1);
+        commit.committer.end_tick();
+        assert(DatabaseTable.committed == 2 && DatabaseTable.depth == 0);
     });
 
     Test.add_func("/import-commit/disk-full", () => {

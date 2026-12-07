@@ -261,6 +261,8 @@ public class BatchImport : Object {
         // at a low priority, so that the main loop draws the window between two ticks of the import
         pipeline.deliver((outcome) => {
             committer.commit(outcome);
-        }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000, handover.has_room);
+        }, null, Priority.LOW, MAIN_LOOP_TICK_BUDGET_MSEC * 1000, handover.has_room, () => {
+            committer.end_tick();
+        });
     }
 } /* class BatchImport */

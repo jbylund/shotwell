@@ -171,6 +171,11 @@ public abstract class DatabaseTable {
         sqlite3_trace_v2(db, SQLITE_TRACE_STMT, on_sql_trace, null);
     }
 
+    // The transactions open on the connection (begin_transaction() not yet committed)
+    public static int bench_transaction_depth() {
+        return in_transaction;
+    }
+    
     public static void bench_stop_sql_counts() {
         sqlite3_trace_v2(db, 0, null, null);
         db.commit_hook(null);

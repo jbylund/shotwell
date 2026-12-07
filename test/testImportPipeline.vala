@@ -495,6 +495,57 @@ void delivers_on_the_main_context_in_order() throws Error {
     }
 }
 
+// deliver() with `tick_end`: each tick that gave an outcome ends with one call, before any other callback of the
+// context runs, whatever ends the tick (its budget, `ready` saying no, or the last outcome)
+void each_tick_that_gives_an_outcome_ends_once() throws Error {
+    var items = make_files(300, 9, 0);
+    FakeStages stages = new FakeStages();
+    MainContext context = new MainContext();
+    MainLoop loop = new MainLoop(context);
+    ImportPipeline<TestUnit, string, Object?> pipeline = new ImportPipeline<TestUnit, string, Object?>(stages, 2, 3,
+        1 << 20);
+    pipeline.start(items);
+
+    var outcomes = new Gee.ArrayList<ImportItem<TestUnit, string, Object?>>();
+    int allowed = 10;
+    bool open = false;
+    int ticks = 0;
+    int others = 0;
+    pipeline.deliver((outcome) => {
+        open = true;
+        outcomes.add(outcome);
+        if (outcomes.size == items.size)
+            loop.quit();
+    }, context, Priority.DEFAULT, 2000, () => {
+        return outcomes.size < allowed;
+    }, () => {
+        assert(open);
+        open = false;
+        ticks++;
+    });
+    TimeoutSource more = new TimeoutSource(1);
+    more.set_callback(() => {
+        assert(!open);
+        others++;
+        allowed += 10;
+        pipeline.resume_delivery();
+
+        return Source.CONTINUE;
+    });
+    more.attach(context);
+    loop.run();
+    more.destroy();
+    while (context.pending())
+        context.iteration(false);
+    pipeline.join();
+
+    assert(outcomes.size == 300);
+    assert(!open);
+    // `ready` lets at most 10 more through for each run of `more`, so there are many ticks
+    assert(ticks > 1 && ticks <= 300);
+    assert(others > 0);
+}
+
 void a_slow_main_context_holds_at_most_the_window() throws Error {
     var items = make_files(400, 0, 0);
     int64 most_waiting, window;
@@ -622,6 +673,7 @@ void main(string[] args) {
     Test.add_func("/import-pipeline/deliver", () => { try { delivers_on_the_main_context_in_order(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/deliver-window", () => { try { a_slow_main_context_holds_at_most_the_window(); } catch (Error err) { error("%s", err.message); } });
     Test.add_func("/import-pipeline/deliver-held", () => { try { a_delivery_that_is_not_ready_holds_the_files_back(); } catch (Error err) { error("%s", err.message); } });
+    Test.add_func("/import-pipeline/deliver-ticks", () => { try { each_tick_that_gives_an_outcome_ends_once(); } catch (Error err) { error("%s", err.message); } });
     int result = Test.run();
 
     try {

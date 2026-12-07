@@ -219,12 +219,8 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         video = null;
 
         // add to the database
-        try {
-            if (VideoTable.get_instance().add(row, reserved).is_invalid())
-                return ImportResult.DATABASE_ERROR;
-        } catch (DatabaseError err) {
+        if (VideoTable.get_instance().add(row, reserved).is_invalid())
             return ImportResult.DATABASE_ERROR;
-        }
 
         // create local object but don't add to global until thumbnails generated
         video = new Video(row);

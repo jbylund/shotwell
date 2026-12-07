@@ -74,6 +74,10 @@ regexp_replace_test = executable('regexp-replace-test',
                                  ['RegexpReplace.vala', 'DatabaseTable.vala'],
                                  dependencies: [gee, gio, sqlite])
 
+database_transaction_test = executable('database-transaction-test',
+                                 ['testDatabaseTransaction.vala', 'DatabaseTable.vala'],
+                                 dependencies: [gee, gio, sqlite])
+
 asyncable_background_job_test = executable('asyncable-background-job-test',
   ['testAsyncableBackgroundJob.vala'],
   dependencies: [gee, gio, threads_lib_dep])
@@ -101,6 +105,7 @@ test('sorted-list', sorted_list_test)
 test('tiered-list', tiered_list_test)
 test('data-collection', data_collection_test)
 test('regexp-replace', regexp_replace_test)
+test('database-transaction', database_transaction_test)
 test('asyncable-background-job', asyncable_background_job_test)
 
 byte_budget_test = executable('byte-budget-test',

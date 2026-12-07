@@ -6,6 +6,12 @@
 // the library can decide (ImportDecision.decide(): duplicates, the trash, offline photos), and doing it: the row, the
 // tombstone, the developments the worker made, and the hand-over. A file that is not imported has what was made for it
 // undone, and is reported: failed(), exists() and stopped().
+//
+// The rows of one tick of the delivery go into the library in one transaction: the tick's first outcome opens it, and
+// end_tick() commits it, before the main loop runs anything else. A row that breaks a constraint of its table (a file
+// name that has a row) fails its file; SQLite undoes that statement only, and the tick's other rows stay. Any other
+// error of a row stops the program (DatabaseTable.fatal()), as a failed commit does. A crash loses the rows of the open
+// tick; their copies and thumbnails are deleted at the next start (ImportJournal.clean_up()).
 public class ImportCommit {
     // Reports a file that is not imported, or that brought a photo back (SUCCESS), and its bytes are done. False if the
     // import stops (BatchImport).
@@ -23,6 +29,8 @@ public class ImportCommit {
     private unowned ProgressFunc progress;
     // the failure that stopped the import (a full disk): every file after it fails with it
     private ImportResult abort_result = ImportResult.SUCCESS;
+    // the tick's transaction is open
+    private bool in_tick = false;
     
     // `cancellable` is the user's, and `stop` stops the pipeline
     public ImportCommit(LibraryImportView library, ImportManifest manifest, ImportHandOver handover,
@@ -43,6 +51,11 @@ public class ImportCommit {
 #if BENCHMARK
         var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_PROCESS_PREPARED_FILE); bench_scope.start();
 #endif
+        if (!in_tick) {
+            DatabaseTable.begin_transaction();
+            in_tick = true;
+        }
+        
         ImportCase case_ = case_of(outcome);
         ImportDecision decision = ImportDecision.decide(case_, library, abort_result, untrash_duplicates,
             mark_duplicates_online);
@@ -66,6 +79,24 @@ public class ImportCommit {
                 import_file(outcome, case_);
                 break;
         }
+    }
+    
+    // The end of a tick of the delivery: its rows are committed. On the main thread, at the end of each tick that gave an
+    // outcome (ImportPipeline.deliver()).
+    public void end_tick() {
+        if (!in_tick)
+            return;
+        
+        in_tick = false;
+        try {
+            DatabaseTable.commit_transaction();
+        } catch (DatabaseError err) {
+            error("Unable to commit the rows of the import: %s", err.message);
+        }
+#if BENCHMARK
+        // no transaction is open when the tick returns to the main loop
+        assert(DatabaseTable.bench_transaction_depth() == 0);
+#endif
     }
     
     // A failure that stops the import (a full disk) stops the pipeline too

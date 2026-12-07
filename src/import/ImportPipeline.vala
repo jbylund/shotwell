@@ -16,7 +16,8 @@
 //                           may use the library's collections or database, or wait for the main context.
 //   reorder buffer          Puts the outcomes back into the order of the files.
 //   main context            deliver(): gives the outcomes that are there to the committer (ImportCommit), for a
-//                           tick budget at a time, while the committer is ready for them (the hand-over has room).
+//                           tick budget at a time, while the committer is ready for them (the hand-over has room),
+//                           and tells it when each tick ends (the committer writes a tick's rows in one transaction).
 //
 // An item waits for a slot before each pool: at most 3N are in the read stage and 3M in the work stage, a read that
 // waits for a work slot included. A reader gives back its read slot in one place, whatever happens to the item.
@@ -89,6 +90,7 @@ public class ImportItem<S, A, W> {
 
 public delegate void ImportOutcomeFunc<S, A, W>(ImportItem<S, A, W> item);
 public delegate bool ImportReadyFunc();
+public delegate void ImportTickFunc();
 
 #if BENCHMARK || STAGE_COUNTS
 // For the benchmark: the most items at once in each stage of the import, and the most bytes held. An item is in a
@@ -181,6 +183,7 @@ public class ImportPipeline<S, A, W> : Object {
 
     private ImportOutcomeFunc<S, A, W>? deliver_func = null;
     private ImportReadyFunc? ready_func = null;
+    private ImportTickFunc? tick_end_func = null;
     private int deliver_held = 0;
     private MainContext? deliver_context = null;
     private int deliver_priority;
@@ -226,13 +229,16 @@ public class ImportPipeline<S, A, W> : Object {
     
     // Gives the outcomes, in order, to `func` on `context` (the default main context if null), at `priority`, for at
     // most `tick_us` at a time. Call it once, after start(), instead of take_outcome(). While `ready` says no, no
-    // outcome is given until resume_delivery(), and the window holds the files back.
+    // outcome is given until resume_delivery(), and the window holds the files back. `tick_end` is called at the end of
+    // each tick that gave an outcome, before the main loop runs anything else.
     public void deliver(owned ImportOutcomeFunc<S, A, W> func, MainContext? context = null,
-        int priority = Priority.DEFAULT, int64 tick_us = 10000, owned ImportReadyFunc? ready = null) {
+        int priority = Priority.DEFAULT, int64 tick_us = 10000, owned ImportReadyFunc? ready = null,
+        owned ImportTickFunc? tick_end = null) {
         assert(started && deliver_func == null);
 
         deliver_func = (owned) func;
         ready_func = (owned) ready;
+        tick_end_func = (owned) tick_end;
         deliver_context = context;
         deliver_priority = priority;
         deliver_tick_us = tick_us;
@@ -268,31 +274,45 @@ public class ImportPipeline<S, A, W> : Object {
         if (delivered_all)
             return Source.REMOVE;
 
+        bool delivered = false;
+        bool ended = false;
+        bool again = deliver_tick(ref delivered, ref ended);
+        // the tick ends here, whatever ended it
+        if (delivered && tick_end_func != null)
+            tick_end_func();
+        if (ended)
+            end_delivery();
+
+        return again;
+    }
+
+    // Gives outcomes until the tick's budget is spent, `ready` says no, no outcome is there yet, or the last one has been
+    // given (`ended`). True if the delivery goes on in the next tick.
+    private bool deliver_tick(ref bool delivered, ref bool ended) {
         int64 deadline = get_monotonic_time() + deliver_tick_us;
         for (;;) {
             if (ready_func != null && !ready_func()) {
                 AtomicInt.set(ref deliver_held, 1);
 
-                return Source.REMOVE;
+                return false;
             }
 
             bool timed_out;
             ImportItem<S, A, W>? outcome = results.take_until(0, out timed_out);
             if (timed_out)
-                return Source.REMOVE;
+                return false;
 
             if (outcome == null) {
-                end_delivery();
+                ended = true;
 
-                return Source.REMOVE;
+                return false;
             }
 
             deliver_func(outcome);
+            delivered = true;
 
-            if (get_monotonic_time() > deadline) {
-                return AtomicInt.compare_and_exchange(ref deliver_scheduled, 0, 1)
-                    ? Source.CONTINUE : Source.REMOVE;
-            }
+            if (get_monotonic_time() > deadline)
+                return AtomicInt.compare_and_exchange(ref deliver_scheduled, 0, 1);
         }
     }
 
@@ -302,6 +322,7 @@ public class ImportPipeline<S, A, W> : Object {
         join();
         deliver_func = null;
         ready_func = null;
+        tick_end_func = null;
     }
 
     public ImportItem<S, A, W>? take_outcome() {

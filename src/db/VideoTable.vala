@@ -134,7 +134,7 @@ public class VideoTable : DatabaseTable {
     // VideoRow.video_id, event_id, time_created are ignored on input. All fields are set on exit
     // with values stored in the database. The row gets the id `reserved` (from reserve_id()), or the next of the
     // counter.
-    public VideoID add(VideoRow video_row, VideoID reserved = VideoID()) throws DatabaseError {
+    public VideoID add(VideoRow video_row, VideoID reserved = VideoID()) {
         int64 id = reserved.is_invalid() ? ids.reserve() : reserved.id;
         Sqlite.Statement stmt;
         int res = db.prepare_v2(
@@ -185,8 +185,9 @@ public class VideoTable : DatabaseTable {
         
         res = stmt.step();
         if (res != Sqlite.DONE) {
+            // as PhotoTable.add(): a row that breaks a constraint fails its file, any other error stops the program
             if (res != Sqlite.CONSTRAINT)
-                throw_error("VideoTable.add", res);
+                fatal("VideoTable.add", res);
 
             return VideoID();
         }

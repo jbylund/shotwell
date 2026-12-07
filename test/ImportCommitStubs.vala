@@ -161,6 +161,34 @@ public abstract class Monitorable : MediaSource {
     }
 }
 
+// The transactions the committer opened and committed, and how many are open
+public class DatabaseTable {
+    public static int begun = 0;
+    public static int committed = 0;
+    public static int depth = 0;
+
+    public static void begin_transaction() {
+        begun++;
+        depth++;
+    }
+
+    public static void commit_transaction() throws DatabaseError {
+        assert(depth > 0);
+        committed++;
+        depth--;
+    }
+
+    public static void reset() {
+        begun = 0;
+        committed = 0;
+        depth = 0;
+    }
+}
+
+public errordomain DatabaseError {
+    ERROR
+}
+
 public class LibraryPhoto : Monitorable {
     // what import_create() gives
     public static ImportResult create_result = ImportResult.SUCCESS;
@@ -176,12 +204,17 @@ public class LibraryPhoto : Monitorable {
         this.master = master;
     }
 
+    // what the calls of import_create() give, in turn, before create_result (set by the test: the class is not
+    // initialised before its first instance)
+    public static Gee.Queue<ImportResult>? create_results = null;
+
     public static ImportResult import_create(PhotoRow row, Gee.Collection<string>? keywords,
         Gee.Set<string>? hierarchical_keywords, out LibraryPhoto photo, PhotoID reserved = PhotoID()) {
-        photo = (create_result == ImportResult.SUCCESS)
-            ? new LibraryPhoto(File.new_for_path(row.master.filepath)) : null;
+        ImportResult result = (create_results == null || create_results.is_empty) ? create_result
+            : create_results.poll();
+        photo = (result == ImportResult.SUCCESS) ? new LibraryPhoto(File.new_for_path(row.master.filepath)) : null;
 
-        return create_result;
+        return result;
     }
 
     public File get_file() {
