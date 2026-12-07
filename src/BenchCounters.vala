@@ -416,3 +416,76 @@ public class Snapshot {
 }
 
 }
+
+// The commits on the database connection and the statements it ran, from DatabaseTable.bench_start_sql_counts() to
+// bench_stop_sql_counts(): how many statements ran, how many of them were prepared for that run, how many ran on a
+// thread that is not the main one, and for each SQL text its runs and prepares. Any thread.
+public class SqlCounts {
+    public static int commits = 0;
+    
+    private class Text {
+        public int runs = 0;
+        public int prepared = 0;
+    }
+    
+    private static Mutex mutex = Mutex();
+    private static void* main_thread = null;
+    private static int runs = 0;
+    private static int prepared = 0;
+    private static int off_main_thread = 0;
+    private static Gee.HashMap<string, Text>? texts = null;
+    
+    // On the main thread
+    public static void start() {
+        mutex.lock();
+        main_thread = (void*) Thread.self<void*>();
+        commits = 0;
+        runs = 0;
+        prepared = 0;
+        off_main_thread = 0;
+        texts = new Gee.HashMap<string, Text>();
+        mutex.unlock();
+    }
+    
+    public static void ran(string sql, bool fresh) {
+        mutex.lock();
+        runs++;
+        if (fresh)
+            prepared++;
+        if ((void*) Thread.self<void*>() != main_thread)
+            off_main_thread++;
+        Text? text = texts.get(sql);
+        if (text == null) {
+            text = new Text();
+            texts.set(sql, text);
+        }
+        text.runs++;
+        if (fresh)
+            text.prepared++;
+        mutex.unlock();
+    }
+    
+    // The counts as a JSON object, with the `top` SQL texts that were prepared most
+    public static string to_json(int top) {
+        mutex.lock();
+        Gee.ArrayList<Gee.Map.Entry<string, Text>> entries = new Gee.ArrayList<Gee.Map.Entry<string, Text>>();
+        entries.add_all(texts.entries);
+        entries.sort((a, b) => (b.value.prepared != a.value.prepared) ? b.value.prepared - a.value.prepared
+            : b.value.runs - a.value.runs);
+        StringBuilder builder = new StringBuilder();
+        builder.append_printf("{ \"commits\": %d, \"runs\": %d, \"prepared\": %d, \"off_main_thread\": %d, \"texts\": %d, "
+            + "\"top\": [", AtomicInt.get(ref commits), runs, prepared, off_main_thread, texts.size);
+        for (int i = 0; i < entries.size && i < top; i++) {
+            string sql = entries[i].key.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+                .replace("\t", " ");
+            if (sql.length > 160)
+                sql = sql.substring(0, 160);
+            builder.append_printf("%s{ \"prepared\": %d, \"runs\": %d, \"sql\": \"%s\" }", (i > 0) ? ", " : "",
+                entries[i].value.prepared, entries[i].value.runs, sql);
+        }
+        builder.append("] }");
+        mutex.unlock();
+        
+        return builder.str;
+    }
+}

@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Shotwell contributors
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# The benchmark image plus strace, for docs/import-measurements/p8.sh with STRACE_TEST=1 and write-split.py.
+#
+#   docker build -t shotwell-bench:p8strace -f build-aux/bench/Dockerfile.strace build-aux/bench   (FROM shotwell-bench:p8)
+ARG BASE=shotwell-bench:p8
+FROM ${BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends strace && rm -rf /var/lib/apt/lists/*

@@ -14,7 +14,7 @@
 # Mounts: /builds (shotwell-bench-builds), /corpus (shotwell-bench-corpus, read only is fine),
 # /work (a scratch volume), /bench (build-aux/bench). Environment: PAD (1: give the staged files different sizes), TEST_N (3000), EVICT (1: evict the
 # staged source from the page cache before each import), TEST_SET (corpus set of the test imports, lib60k-shuf), SETTLE_MS (2000), MONITOR (0: no library monitor), KEEP_THUMBS (1: keep the thumbnails and the database of the test imports),
-# AGAIN (1: import the files a second time), DUPES (1: a third of the files again under other names), CANCEL_AFTER_MS (cancel the test import after that long), FIX_MTIME (1: give the staged files one modification time), PERF_TEST (1: profile the test imports), PERF_MODE (dwarf or fp), PERF_SCOPE (main thread, or all).
+# AGAIN (1: import the files a second time), DUPES (1: a third of the files again under other names), CANCEL_AFTER_MS (cancel the test import after that long), FIX_MTIME (1: give the staged files one modification time), PERF_TEST (1: profile the test imports), PERF_MODE (dwarf or fp), PERF_SCOPE (main thread, or all), STRACE_TEST (1: the test imports under strace, for build-aux/bench/write-split.py; image shotwell-bench:p8strace).
 set -euo pipefail
 build="$1"; out="$2"; sizes="${3:-0 10000 30000 60000 100000}"
 TEST_N="${TEST_N:-3000}"
@@ -119,6 +119,14 @@ EOF2
         cp "$run_dir/perf.data" "$out.$label.perf.data"
         perf report -i "$run_dir/perf.data" --children --stdio -g none --sort sym 2>/dev/null | grep -E '^ +[0-9]' | head -80 > "$out.$label.perf-main-children.txt"
         perf report -i "$run_dir/perf.data" --no-children --stdio -g none --sort dso,sym 2>/dev/null | grep -E '^ +[0-9]' | head -60 > "$out.$label.perf-main-self.txt"
+    elif [ "$kind" = test ] && [ "${STRACE_TEST:-0}" = 1 ]; then
+        # the writes, opens, unlinks and syncs of every thread, with the file of each descriptor, for
+        # build-aux/bench/write-split.py (image shotwell-bench:p8strace)
+        dbus-run-session -- strace -f -y -qq -s 0 -o "$out.$label.strace" \
+            -e trace=write,pwrite64,writev,pwritev,pwritev2,openat,unlinkat,ftruncate,renameat,renameat2,copy_file_range,sendfile,fsync,fdatasync \
+            "$shotwell" --datadir="$data_dir" --no-startup-progress "${mon[@]}" \
+            --benchmark-import="$stage" > "$out.$label.json" 2> "$out.$label.stderr.log"
+        status=$?
     else
         dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress "${mon[@]}" \
             --benchmark-import="$stage" > "$out.$label.json" 2> "$out.$label.stderr.log"

@@ -149,6 +149,45 @@ public abstract class DatabaseTable {
             warning("Unable to disable synchronous mode", res);
     }
     
+#if BENCHMARK
+    [CCode (has_target = false)]
+    private delegate int SqlTraceFunc(uint type, void* context, void* p, void* x);
+
+    [CCode (cname = "sqlite3_trace_v2")]
+    private static extern int sqlite3_trace_v2(Sqlite.Database db, uint mask, SqlTraceFunc? callback, void* context);
+
+    private const uint SQLITE_TRACE_STMT = 0x01;
+    private const int SQLITE_STMTSTATUS_RUN = 6;
+
+    // For the benchmark's result: from here to bench_stop_sql_counts(), the commits and the statements run on the
+    // connection (SqlCounts)
+    public static void bench_start_sql_counts() {
+        SqlCounts.start();
+        db.commit_hook(() => {
+            AtomicInt.inc(ref SqlCounts.commits);
+
+            return 0;
+        });
+        sqlite3_trace_v2(db, SQLITE_TRACE_STMT, on_sql_trace, null);
+    }
+
+    public static void bench_stop_sql_counts() {
+        sqlite3_trace_v2(db, 0, null, null);
+        db.commit_hook(null);
+    }
+
+    // A statement starts to run: `p` is the statement, `x` its SQL text. A statement that has not run before
+    // (SQLITE_STMTSTATUS_RUN counts the runs that ended in a reset) was prepared for this run.
+    private static int on_sql_trace(uint type, void* context, void* p, void* x) {
+        if (type == SQLITE_TRACE_STMT) {
+            unowned Sqlite.Statement stmt = (Sqlite.Statement) p;
+            SqlCounts.ran((string) x, stmt.status((Sqlite.StatementStatus) SQLITE_STMTSTATUS_RUN) == 0);
+        }
+
+        return 0;
+    }
+#endif
+
     public static void terminate() {
         // freeing the database closes it
         db = null;

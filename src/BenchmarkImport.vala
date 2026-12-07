@@ -651,6 +651,7 @@ private void start_import() {
         watch_observers(observers_path);
 
     proc_io_start = read_proc_io();
+    DatabaseTable.bench_start_sql_counts();
     get_cpu_times(out cpu_user_start, out cpu_sys_start);
     main_cpu_start = get_main_thread_cpu_time();
     BenchCounters.time_main_loop_polls();
@@ -812,6 +813,7 @@ private void on_import_complete(ImportManifest manifest, BatchImportRoll import_
     main_cpu_end = get_main_thread_cpu_time();
     lag_current = lag_settle;
     at_completion = new BenchCounters.Snapshot();
+    DatabaseTable.bench_stop_sql_counts();
     proc_io_end = read_proc_io();
     get_cpu_times(out cpu_user_end, out cpu_sys_end);
     rss_peak_kb = peak_rss_kb();
@@ -986,6 +988,7 @@ private bool finish() {
         + "\"attached_in_groups\": %d, \"checked\": %d, \"edits\": %d },\n", EventCounts.made,
         EventCounts.day_tests.to_string(), EventCounts.attached_singly, EventCounts.attached_in_groups,
         EventCounts.checked, EventCounts.edits);
+    json.append_printf("  \"sql\": %s,\n", SqlCounts.to_json(10));
     json.append_printf("  \"time_zone\": \"%s\",\n", Application.timezone.get_identifier());
     json.append_printf("  \"peak_rss_mb_before_import\": %.1f,\n", peak_rss_before_kb / 1024.0);
     json.append_printf("  \"progress_bytes\": { \"done\": %s, \"total\": %s },\n",
