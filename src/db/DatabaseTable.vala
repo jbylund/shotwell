@@ -162,8 +162,9 @@ public abstract class DatabaseTable {
     
 #if BENCHMARK
     // The settings that SHOTWELL_BENCHMARK_SQL_PRAGMAS names, such as "journal_mode=WAL;cache_size=-65536", each as
-    // the connection reads it back after init() set it; empty when the variable is not set. For measurements only.
-    public static string bench_pragmas = "";
+    // the connection reads it back after init() set it; null when the variable is not set. For measurements only. It
+    // has no initializer: a static field's initializer runs when the class is first used, which can be after init().
+    public static string? bench_pragmas;
 
     private static void bench_set_pragmas() {
         string? list = Environment.get_variable("SHOTWELL_BENCHMARK_SQL_PRAGMAS");
