@@ -136,13 +136,11 @@ public class VideoTable : DatabaseTable {
     // counter.
     public VideoID add(VideoRow video_row, VideoID reserved = VideoID()) {
         int64 id = reserved.is_invalid() ? ids.reserve() : reserved.id;
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2(
-            "INSERT INTO VideoTable (filename, width, height, clip_duration, is_interpretable, "
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of("INSERT INTO VideoTable (filename, width, height, clip_duration, is_interpretable, "
             + "filesize, timestamp, exposure_time, import_id, event_id, md5, time_created, title, comment, xxh3, id) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            -1, out stmt);
-        assert(res == Sqlite.OK);
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", out own);
+        int res;
         
         var time_created = now_sec();
         
@@ -484,9 +482,9 @@ public class VideoTable : DatabaseTable {
     }
     
     public Gee.ArrayList<string> get_event_source_ids(EventID event_id) {
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2("SELECT id FROM VideoTable WHERE event_id = ?", -1, out stmt);
-        assert(res == Sqlite.OK);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of("SELECT id FROM VideoTable WHERE event_id = ?", out own);
+        int res;
         
         res = stmt.bind_int64(1, event_id.id);
         assert(res == Sqlite.OK);

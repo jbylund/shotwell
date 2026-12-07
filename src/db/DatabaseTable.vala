@@ -24,6 +24,10 @@ public abstract class DatabaseTable {
     protected static Sqlite.Database db;
 
     private static int in_transaction = 0;
+    
+    // The statements prepared once and run again (statement_of()), by their SQL text, and the thread that may use them
+    private static HashTable<string, Sqlite.Statement>? kept = null;
+    private static void* main_thread = null;
 
     public string table_name = null;
 
@@ -75,6 +79,10 @@ public abstract class DatabaseTable {
     extern static int SQLITE_DETERMINISTIC;
 
     private static void prepare_db(string filename) {
+        // the statements of a connection go before it
+        kept = null;
+        main_thread = (void*) Thread.self<void*>();
+        
         // Open DB.
         int res = Sqlite.Database.open_v2(filename, out db, Sqlite.OPEN_READWRITE | Sqlite.OPEN_CREATE, 
             null);
@@ -194,7 +202,8 @@ public abstract class DatabaseTable {
 #endif
 
     public static void terminate() {
-        // freeing the database closes it
+        // freeing the database closes it; sqlite3_close() fails while a statement of it is left
+        kept = null;
         db = null;
     }
     
@@ -234,10 +243,10 @@ public abstract class DatabaseTable {
             values += md5;
         }
         
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2("SELECT id FROM %s WHERE %s".printf(table_name, string.joinv(" OR ", terms)), -1,
-            out stmt);
-        assert(res == Sqlite.OK);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of("SELECT id FROM %s WHERE %s".printf(table_name,
+            string.joinv(" OR ", terms)), out own);
+        int res;
         for (int i = 0; i < values.length; i++) {
             res = stmt.bind_text(i + 1, values[i]);
             assert(res == Sqlite.OK);
@@ -333,15 +342,48 @@ public abstract class DatabaseTable {
         return (res == Sqlite.ROW);
     }
     
+    // The statement of `sql`, reset and with no bindings. On the main thread (the one that opened the connection) it is
+    // prepared once and kept, and `own` is null; the import runs its statements once per file or per event, and a
+    // prepare costs more than the run. On any other thread it is a new statement, held by `own`. A kept statement that
+    // is not run to its end holds its read until the next statement_of() resets it. SQLite prepares a kept statement
+    // again by itself when the schema has changed (prepare_v2()).
+    protected static unowned Sqlite.Statement statement_of(string sql, out Sqlite.Statement? own) {
+        own = null;
+        if ((void*) Thread.self<void*>() != main_thread) {
+            int res = db.prepare_v2(sql, -1, out own);
+            assert(res == Sqlite.OK);
+            
+            return own;
+        }
+        
+        if (kept == null)
+            kept = new HashTable<string, Sqlite.Statement>(str_hash, str_equal);
+        unowned Sqlite.Statement? stmt = kept.lookup(sql);
+        if (stmt != null) {
+            stmt.reset();
+            stmt.clear_bindings();
+            
+            return stmt;
+        }
+        
+        Sqlite.Statement prepared;
+        int res = db.prepare_v2(sql, -1, out prepared);
+        assert(res == Sqlite.OK);
+        unowned Sqlite.Statement result = prepared;
+        kept.insert(sql, (owned) prepared);
+        
+        return result;
+    }
+    
     // Caller needs to bind value #1 before calling execute_update_by_id()
-    private void prepare_update_by_id(int64 id, string column, out Sqlite.Statement stmt) {
-        string sql = "UPDATE %s SET %s=? WHERE id=?".printf(table_name, column);
+    private unowned Sqlite.Statement prepare_update_by_id(int64 id, string column, out Sqlite.Statement? own) {
+        unowned Sqlite.Statement stmt = statement_of("UPDATE %s SET %s=? WHERE id=?".printf(table_name, column),
+            out own);
         
-        int res = db.prepare_v2(sql, -1, out stmt);
+        int res = stmt.bind_int64(2, id);
         assert(res == Sqlite.OK);
         
-        res = stmt.bind_int64(2, id);
-        assert(res == Sqlite.OK);
+        return stmt;
     }
     
     private bool execute_update_by_id(Sqlite.Statement stmt) {
@@ -356,8 +398,8 @@ public abstract class DatabaseTable {
     }
     
     protected bool update_text_by_id(int64 id, string column, string text) {
-        Sqlite.Statement stmt;
-        prepare_update_by_id(id, column, out stmt);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = prepare_update_by_id(id, column, out own);
         
         int res = stmt.bind_text(1, text);
         assert(res == Sqlite.OK);
@@ -366,8 +408,8 @@ public abstract class DatabaseTable {
     }
     
     protected void update_text_by_id_2(int64 id, string column, string text) throws DatabaseError {
-        Sqlite.Statement stmt;
-        prepare_update_by_id(id, column, out stmt);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = prepare_update_by_id(id, column, out own);
         
         int res = stmt.bind_text(1, text);
         assert(res == Sqlite.OK);
@@ -378,8 +420,8 @@ public abstract class DatabaseTable {
     }
     
     protected bool update_int_by_id(int64 id, string column, int value) {
-        Sqlite.Statement stmt;
-        prepare_update_by_id(id, column, out stmt);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = prepare_update_by_id(id, column, out own);
         
         int res = stmt.bind_int(1, value);
         assert(res == Sqlite.OK);
@@ -388,8 +430,8 @@ public abstract class DatabaseTable {
     }
 
     protected void update_int_by_id_2(int64 id, string column, int value) throws DatabaseError {
-        Sqlite.Statement stmt;
-        prepare_update_by_id(id, column, out stmt);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = prepare_update_by_id(id, column, out own);
         
         int res = stmt.bind_int(1, value);
         assert(res == Sqlite.OK);
@@ -400,8 +442,8 @@ public abstract class DatabaseTable {
     }
 
     protected bool update_int64_by_id(int64 id, string column, int64 value) {
-        Sqlite.Statement stmt;
-        prepare_update_by_id(id, column, out stmt);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = prepare_update_by_id(id, column, out own);
         
         int res = stmt.bind_int64(1, value);
         assert(res == Sqlite.OK);
@@ -410,8 +452,8 @@ public abstract class DatabaseTable {
     }
     
     protected void update_int64_by_id_2(int64 id, string column, int64 value) throws DatabaseError {
-        Sqlite.Statement stmt;
-        prepare_update_by_id(id, column, out stmt);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = prepare_update_by_id(id, column, out own);
         
         int res = stmt.bind_int64(1, value);
         assert(res == Sqlite.OK);
@@ -422,8 +464,8 @@ public abstract class DatabaseTable {
     }
 
     protected void update_double_by_id_2(int64 id, string column, double value) throws DatabaseError {
-        Sqlite.Statement stmt;
-        prepare_update_by_id(id, column, out stmt);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = prepare_update_by_id(id, column, out own);
 
         int res = stmt.bind_double(1, value);
         assert(res == Sqlite.OK);
@@ -572,8 +614,9 @@ public abstract class DatabaseTable {
         if (in_transaction++ != 0)
             return;
         
-        int res = db.exec("BEGIN TRANSACTION");
-        assert(res == Sqlite.OK);
+        Sqlite.Statement? own;
+        int res = statement_of("BEGIN TRANSACTION", out own).step();
+        assert(res == Sqlite.DONE);
     }
     
     // This is not thread-safe.
@@ -582,7 +625,8 @@ public abstract class DatabaseTable {
         if (--in_transaction != 0)
             return;
         
-        int res = db.exec("COMMIT TRANSACTION");
+        Sqlite.Statement? own;
+        int res = statement_of("COMMIT TRANSACTION", out own).step();
         if (res != Sqlite.DONE)
             throw_error("commit_transaction", res);
     }

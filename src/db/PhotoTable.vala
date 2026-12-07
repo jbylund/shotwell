@@ -240,15 +240,14 @@ public class PhotoTable : DatabaseTable {
     // The row gets the id `reserved` (from reserve_id()), or the next of the counter.
     public PhotoID add(PhotoRow photo_row, PhotoID reserved = PhotoID()) {
         int64 id = reserved.is_invalid() ? ids.reserve() : reserved.id;
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2(
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of(
             "INSERT INTO PhotoTable (filename, width, height, filesize, timestamp, exposure_time, "
             + "orientation, original_orientation, import_id, event_id, md5, thumbnail_md5, "
             + "exif_md5, time_created, file_format, title, rating, editable_id, developer, has_gps, gps_lat, gps_lon, comment, "
             + "xxh3, thumbnail_xxh3, id) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            -1, out stmt);
-        assert(res == Sqlite.OK);
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", out own);
+        int res;
         
         var time_created = now_sec();
         
@@ -868,9 +867,9 @@ public class PhotoTable : DatabaseTable {
     }
     
     public Gee.ArrayList<string> get_event_source_ids(EventID event_id) {
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2("SELECT id FROM PhotoTable WHERE event_id = ?", -1, out stmt);
-        assert(res == Sqlite.OK);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of("SELECT id FROM PhotoTable WHERE event_id = ?", out own);
+        int res;
         
         res = stmt.bind_int64(1, event_id.id);
         assert(res == Sqlite.OK);
