@@ -21,13 +21,7 @@ public class ContentHasher {
 }
 
 public string content_hash_file(File file) throws Error {
-#if BENCHMARK
-    var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
-#endif
-    ContentHasher hasher = new ContentHasher();
-    BlockReader.read_file(get_local_path(file), (buffer, length) => { hasher.update(buffer, length); });
-    
-    return hasher.get_string();
+    return content_hashes_file(file, false).xxh3;
 }
 
 private string get_local_path(File file) throws Error {
