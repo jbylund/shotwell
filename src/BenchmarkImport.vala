@@ -989,6 +989,7 @@ private bool finish() {
         EventCounts.day_tests.to_string(), EventCounts.attached_singly, EventCounts.attached_in_groups,
         EventCounts.checked, EventCounts.edits);
     json.append_printf("  \"sql\": %s,\n", SqlCounts.to_json(10));
+    json.append_printf("  \"sql_pragmas\": \"%s\",\n", DatabaseTable.bench_pragmas);
     json.append_printf("  \"time_zone\": \"%s\",\n", Application.timezone.get_identifier());
     json.append_printf("  \"peak_rss_mb_before_import\": %.1f,\n", peak_rss_before_kb / 1024.0);
     json.append_printf("  \"progress_bytes\": { \"done\": %s, \"total\": %s },\n",

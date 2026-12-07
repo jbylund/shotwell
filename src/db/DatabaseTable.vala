@@ -155,9 +155,38 @@ public abstract class DatabaseTable {
         res = db.exec("PRAGMA synchronous=OFF");
         if (res != Sqlite.OK)
             warning("Unable to disable synchronous mode", res);
+#if BENCHMARK
+        bench_set_pragmas();
+#endif
     }
     
 #if BENCHMARK
+    // The settings that SHOTWELL_BENCHMARK_SQL_PRAGMAS names, such as "journal_mode=WAL;cache_size=-65536", each as
+    // the connection reads it back after init() set it; empty when the variable is not set. For measurements only.
+    public static string bench_pragmas = "";
+
+    private static void bench_set_pragmas() {
+        string? list = Environment.get_variable("SHOTWELL_BENCHMARK_SQL_PRAGMAS");
+        if (list == null || list == "")
+            return;
+        string[] read_back = {};
+        foreach (string setting in list.split(";")) {
+            setting = setting.strip();
+            if (setting == "")
+                continue;
+            string name = setting.split("=")[0].strip();
+            int res = db.exec("PRAGMA " + setting);
+            if (res != Sqlite.OK)
+                error("PRAGMA %s: [%d] %s", setting, res, db.errmsg());
+            Sqlite.Statement stmt;
+            res = db.prepare_v2("PRAGMA " + name, -1, out stmt);
+            assert(res == Sqlite.OK);
+            read_back += "%s=%s".printf(name, stmt.step() == Sqlite.ROW ? stmt.column_text(0) : "");
+        }
+        bench_pragmas = string.joinv(";", read_back);
+        message("SHOTWELL_BENCHMARK_SQL_PRAGMAS: %s", bench_pragmas);
+    }
+
     [CCode (has_target = false)]
     private delegate int SqlTraceFunc(uint type, void* context, void* p, void* x);
 
