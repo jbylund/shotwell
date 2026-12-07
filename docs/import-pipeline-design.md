@@ -128,21 +128,36 @@ are for the machine above and are to be measured again on others.
 ### P5. One decode per photo, at the smallest scale that is enough
 
 - **What.** A thumbnail never needs the picture at full size. The decoder is asked for the pixels of the
-  largest thumbnail (512 px) at the smallest DCT scale that has them (1, 1/2, 1/4, 1/8); the 360 px and
-  128 px thumbnails are made from the one before; all three are encoded in the process. There is no
-  720 px intermediate.
-- **Why.** F3 (5x for JPEG, 20% more for the intermediate), F4 (RAW preview, 446 ms to 25 ms). The thumbnails
-  of one chain differ by 1 to 2 out of 255 per channel from those of the old way at the same sizes (Plan
-  13.1, 13.6).
-- **Design.** [proposed] A `Decoder` interface (`decode_scaled(bytes, min_width, min_height)`) with the
-  libjpeg-turbo implementation of PR 54 and PR 58, and a fallback for what it cannot decode (CMYK, other
-  formats: the glycin path of today). The filter of the small steps is HYPER; BILINEAR saved 4% and changed
-  pixels (Plan 13.1).
-- **Security.** [proposed, open] The libjpeg decode runs outside glycin's sandbox (PRs 54 and 58 say so). It
-  is an explicit choice behind the interface, not an accident, and a build can use only the fallback.
-- **Test.** The sizes of the three thumbnails are those of the old chain to the pixel; the pixels differ from
-  a reference decode by no more than a stated tolerance; no decode at more than 1/1 scale happens for a
-  thumbnail.
+  largest thumbnail (512 px) at the smallest DCT scale that has them (1, 1/2, 1/4, 1/8). One function makes
+  the three thumbnails of a decoded picture, and one function gives their sizes. There is no 720 px
+  intermediate.
+- **Why.** F3 (5x for JPEG, 20% more for the intermediate), F4 (RAW preview, 446 ms to 25 ms).
+- **Design.** As built (the thumbnail round, 2026-12-07):
+  - **The sizes.** `ThumbnailCache.thumbnail_sizes()`: each of 512, 360 and 128 is a best fit of the picture
+    as shown, and a picture smaller than a size is enlarged to it. A second rule (each size fitted to a 720 px
+    fit of the picture) gave a size 1 px different on one side for 2,459 of 13,775 photos of the check sets;
+    the owner chose the direct fit, which keeps the picture's aspect closer.
+  - **The thumbnails.** `ThumbnailMaker.make()`: each size from the smallest picture at hand that has at
+    least its pixels (the picture, or a thumbnail made smaller from it); a size larger than the picture from
+    the picture. One scaler, `ThumbnailMaker.scale()`: made smaller, an area average
+    (`JpegScaled.scale_area()` for 8 bit RGB, `HYPER` for a picture with alpha or more bits); made larger,
+    `BILINEAR`. For P8's photo (357x233 to 512 and 360, one thread) `BILINEAR` takes 0.46 to 0.51 ms and
+    `HYPER` 2.24 to 2.54 ms, and they differ by 0.93 of 255 on average.
+  - **The decodes.** Only how the picture is decoded differs: a JPEG, and the camera JPEG or the developed
+    JPEG of a RAW file, by libjpeg at the DCT scale (`ThumbnailMaker.decode_jpeg()`); a RAW file's preview
+    or development that is not a JPEG, and any other format, by glycin; a video's frame by the video reader.
+    Each gives its picture to `ThumbnailCache.make_thumbnails()`, which is `make()` with the sizes.
+  - **Pixels.** Against the paths it replaced, by set (mean of 255 / the worst thumbnail's mean): JPEG,
+    RAW previews, the camera JPEG of a pair, `jpeg24` 0 / 0; P8's enlarged photos 1.60 / 2.72; other formats
+    0.76 / 3.84; videos 0.80 / 0.95; damaged JPEGs (decoded by glycin) 0.13 / 0.46; a RAW file developed by
+    Shotwell with its JPEG 2.27 / 4.21 (its development was decoded whole and shrunk with `BILINEAR`; it is
+    a JPEG like any other now). The checks compare thumbnails at `THUMBNAIL_TOLERANCE=5`, the worst
+    thumbnail's mean rounded up (`import-v2-thumbs-report.md`).
+- **Security.** [open] The libjpeg decode runs outside glycin's sandbox (PRs 54 and 58 say so). It is an
+  explicit choice, not an accident: what libjpeg cannot turn into RGB goes to glycin.
+- **Test.** `thumbnail-maker-test`: the thumbnails of a picture smaller than a size, and the scaler
+  against gdk-pixbuf's area average. The checks: every thumbnail has the size of the base's, and its pixels are
+  within the tolerance.
 
 ### P6. A duplicate is found before anything is written
 
