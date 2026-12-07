@@ -41,7 +41,7 @@ public class Naming {
     
     // The date folder of `time` in the library
     public File folder_of(DateTime time) {
-        return File.new_for_path(library.get_path() + Path.DIR_SEPARATOR_S + time.to_local().format(pattern));
+        return File.new_for_path(Path.build_filename(library.get_path(), time.to_local().format(pattern)));
     }
     
     // The name in the library of a file named `basename`
