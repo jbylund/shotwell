@@ -459,6 +459,13 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
             written.made.undo();
             
             throw err;
+        } finally {
+            // the writer is the metadata's last reader: it is freed here, on the worker that read it, and not on the
+            // main thread when the item is dropped
+            if (analysis.photo != null)
+                analysis.photo.metadata = null;
+            if (analysis.video != null)
+                analysis.video.metadata = null;
         }
         
         return written;

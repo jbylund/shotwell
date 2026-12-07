@@ -11,7 +11,8 @@ public class PhotoAnalysis {
     public PhotoRow row = new PhotoRow();
     public Gee.Collection<string>? keywords = null;
     public Gee.Set<string>? hierarchical_keywords = null;
-    // The metadata the row was made from; the writer picks the folder of the copy by its creation time
+    // The metadata the row was made from; the writer picks the folder of the copy by its creation time, and then drops
+    // it (LibraryImportStages.write())
     public PhotoMetadata? metadata = null;
     public PhotoThumbnails thumbnails = new PhotoThumbnails();
     // For a RAW+JPEG pair: the row of the JPEG's development, which the writer completes with the file it made of it
