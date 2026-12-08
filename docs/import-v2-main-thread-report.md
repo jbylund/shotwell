@@ -18,8 +18,8 @@ Builds named below:
 ## In short
 
 - **Step 1.** A new photo joins its event before the flush announces it. No photo passes through "No Event" (99 of 99 did at the base in `s1-n99`, 0 now, measured), and no per-photo `metadata:event` alteration is sent. The main thread's time per file fell 10.3% (p = 0.0006), and 4.3% more with the shared `Alteration` (p = 0.0012), 7 pairs each on rhonas (measured).
-- **Step 2.** The global tag index is made once a batch, and again only when the batch's photos added tags; photos without keywords make none. Same tags in every case; P8 has no tags, so no change in P8's time (−0.2%, p = 0.90, measured).
-- **Step 3.** The library monitor drops the events of the files the import writes, before it asks for their info, and reads each such file once when it leaves the blacklist. The main thread's time per file fell 11.4% (p = 0.0006); an edit by another program after the import is seen as before (measured).
+- **Step 2.** The global tag index is made once a batch, and again only when the batch's photos added tags; photos without keywords make none. Same tags in every case. P8 has no tags: no change (−0.2%, p = 0.90). In a set with tags: main ms/file −11.1% and files/s +10.3% (p < 0.0001, 10 pairs on rhonas, measured).
+- **Step 3.** The library monitor drops the events of the files the import writes, before it asks for their info, and reads each such file once when it leaves the blacklist. The main thread's time per file fell 11.4% (p = 0.0006); over the whole run, the monitor's work for the import's files is 26% lower than the base's; an edit by another program after the import is seen as before (measured).
 - **At the head against the base** (10 pairs on rhonas, measured): the main thread's time per file −22.6% (0.202 → 0.156 ms, p < 0.0001), its busy share 76% → 59%, files/s +0.8% (3,773 → 3,805, p = 0.005), peak memory +2.7% (p = 0.0001), the workers' load the same. The main thread's CPU did not fall with its callbacks' time: the time freed goes to the monitor's deferred work and to more wakes of the main loop (measured; why the wakes, a guess).
 - **Checks**: every check of the full set passes at the head; the only differences are two timing ones in the observers' record (measured).
 - **Files/s at P8 on rhonas is limited by something else**: with the monitor off, step 1 was +0.6% files/s (p = 0.03) for −13.4% main-thread time (measured). What the limit is, is not known (a guess: the claim lock).
@@ -88,7 +88,19 @@ Builds named below:
 
 **Checks (measured, Mac, `main-s2` against `main-s1b`).** No set of the matrix had hierarchical tags (read), so `tags-mixed` was made (`build-aux/bench/make-tags-set.sh`): 400 photos with IPTC keywords and `Xmp.lr.hierarchicalSubject`, in runs of 10 that share paths. The compare (`equiv.py`) compares the tags and their photos (read). Results: the default matrix, 23 SAME; `tags-mixed`, SAME, plain and with `SHOTWELL_BENCHMARK_LAZY_JOBS=1`; the crash checks, 5 of 5 pass, invariants 0 problems. `meson test` at the step: 29 OK.
 
-**Speed (measured).** P8 (no tags): main ms/file −0.2% (p = 0.90). Profile: `import_many` 8.5% → 7.3%, the index's share gone.
+**Speed (measured, rhonas).** P8 (no tags), 7 pairs: main ms/file −0.2% (p = 0.90). Profile: `import_many` 8.5% → 7.3%, the index's share gone.
+
+In a set with tags: `tags-mixed` (made on rhonas with the same script) imported into the library of 100,000, 10 pairs of `v2-s1b` and `v2-s2`, load 0.2 at the start, 1.6 at the end:
+
+| | `v2-s1b` | `v2-s2` | change | p |
+|---|---|---|---|---|
+| files/s | 2,561 | 2,825 | +10.3% | < 0.0001 |
+| main ms/file | 0.2777 | 0.2468 | −11.1% | < 0.0001 |
+| main busy | 71% | 70% | −2.0% | 0.036 |
+| CPU of all threads, ms/file | 4.600 | 4.562 | −0.8% | 0.18 |
+| peak MB | 807 | 804 | −0.4% | 0.11 |
+
+The import of 400 files is short (about 0.15 s), so files/s here is mostly the main thread's; the library has about 20 tags after it (read from the set's design), so in a library with many tags the index that the base made for each photo would cost more (a guess).
 
 ### Step 3: the library monitor and the import's own files
 
@@ -107,7 +119,20 @@ Builds named below:
 
 **Events held (measured, Mac, P8 3,000).** 592 of the 618 events in the import's window were dropped. At the end of the lib12k run the base's monitor had handled about 34,000 events and was still behind; `main-s3` had handled its about 88,000 (most of them dropped) and was not.
 
-**Speed (measured, rhonas, 7 pairs, `v2-s2` → `v2-s3`).** Files/s 3,789 → 3,811 (+0.6%, p = 0.016); main ms/file 0.1781 → 0.1578 (−11.4%, p = 0.0006); main busy 67% → 60% (p = 0.0023); peak 1,338 → 1,341 MB (p = 0.90). Profile (measured): the monitor's info completions 15.9% → 3.9% of the main thread's samples, its three rows together 24.2% → 13.7% (see "The profiles").
+**Speed (measured, rhonas, 7 pairs, `v2-s2` → `v2-s3`).** Files/s 3,789 → 3,811 (+0.6%, p = 0.016); main ms/file 0.1781 → 0.1578 (−11.4%, p = 0.0006); main busy 67% → 60% (p = 0.0023); peak 1,338 → 1,341 MB (p = 0.90). Profile (measured): in the import's window, the monitor's info completions 15.9% → 3.9% of the main thread's samples, its three rows together 24.2% → 13.7% (see "The profiles").
+
+**The monitor's work over the whole run (measured, rhonas, 4 runs each of `v2-main-base` and `v2-s3`, P8 12,000, 40 s of settling after the import, each run cut to 60 s from the import's start, so that what the base defers is counted too).** Samples of the four runs (499 a second of the main thread's CPU):
+
+| The monitor's work | base | head |
+|---|---|---|
+| For the files: info completions (`query_info_queue_element_on_completed`) | 359 | 102 |
+| For the files: the file monitors' events (`g_file_monitor_source_dispatch`) | 114 | 198 |
+| For the files: the blacklist's timer (`HashTimedQueue`, with the head's `reread()`) | 29 | 71 |
+| **For the files, together** | **502** | **371 (−26%)** |
+| For the library: the start-up walk, its completions, the verify jobs, the discovery's end, the close | 3,774 | 3,737 |
+| **All of the monitor** | **4,276** | **4,108 (−4%)** |
+
+So the monitor's work for the import's files is 26% lower over the whole run, and its total 4% lower; most of the monitor's time is its work on the whole library, the same in both. The events' dispatch is higher in the head (114 → 198); why, is not known (a guess: in the base more of the events are dispatched after the 60 s cut).
 
 **Checks (measured, Mac, `main-s3` against `main-s2`).** `meson test` 29 OK; the default matrix 23 SAME; the crash checks 5 of 5 pass, invariants 0 problems; the bug runs (disk full at the 10th write; the two large videos, plain and lazy) give the same results as `main-s2`'s (9 imported and 90 "Disk full"; 2 of 2 imported, in the same folders); the camera check 8 of 8 runs with 0 differences.
 
@@ -196,7 +221,7 @@ Not slower; the workers' JPEG decoding sets its speed, as before.
 | Everything else | 5.8% | 75 | 6.2% | 78 |
 | **All** | 100% | 1,282 | 100% | 1,255 |
 
-The monitor's three rows: 14.0% at the base, 24.2% at `v2-s2` (after steps 1 and 2: more of its deferred work in the window), 13.7% at the head (measured). Step 3 is lower against its own before (`v2-s2`), and about equal to the base's, which deferred the most.
+The monitor's three rows: 14.0% at the base, 24.2% at `v2-s2` (after steps 1 and 2: more of its deferred work in the window), 13.7% at the head (measured). In the window, step 3 is lower against its own before (`v2-s2`), and about equal to the base's, which deferred the most; over the whole run, the monitor's work for the import's files is 26% lower than the base's (step 3, above).
 
 **Inclusive, by function.**
 
@@ -252,6 +277,7 @@ Measured from the logs' times.
 | The head's full set (`ckhead.sh`) | Mac | 23:05:24 to 23:35:43, 30 min |
 | `jpeg24`, 8 pairs | Mac | 23:35:43 to 23:41:31, 6 min |
 | The builds, the speed pairs (7 at each step, 10 at the head, 5 with the monitor off, 5 × 3 for memory) and the 6 profiles | rhonas | 21:53 to 22:52, about 1 h |
+| The set with tags (10 pairs) and the whole-run monitor profiles (4 × 2 runs, 60 s each, and their merges) | rhonas | 23:46 to 00:05, 19 min |
 
 The Mac builds (`main-base` to `main-s3`, the camera builds) are not counted; each took 1 to 2 min.
 
@@ -265,6 +291,7 @@ The Mac builds (`main-base` to `main-s3`, the camera builds) are not counted; ea
 - **What limits P8 on rhonas at about 3,800 files/s**: not found.
 - **`metadata:time` on every attach**: not looked at; step 1 did not show it mattering (measured: the shared `Alteration` cut 4.3% of the main thread's time; what an event reports is unchanged).
 - **The lone "No Event" entry in the lib12k runs**: not looked into (a guess: a photo of the seeded library).
-- **Not checked**: step 2 at a set with tags on rhonas (no tagged P8 set; measured only on the Mac, for equality); the monitor's behaviour on a library on another file system (the tests use the container's overlay); a desktop session (GTK's painting).
+- **The idle main loop**: over a 60 s cut of each run (the import, then 40 s of settling), 72% to 74% of the main thread's samples are in the main loop with nothing named below it, in the base and the head alike, about 16 s of the main thread's CPU a run (measured). It runs while nothing is imported; what wakes it was not looked for. A target for a later round.
+- **Not checked**: a library with many tags (the set with tags makes about 20); the monitor's behaviour on a library on another file system (the tests use the container's overlay); a desktop session (GTK's painting).
 - **Harness**: the scratchpad's `rstep.sh` piped the build through `grep … || true`, so a failed build would not have stopped a job; every build's log shows 29 OK, 0 failed, and the script now stops on a failure. `pairs.sh` in the repository ends with `|| echo` on its summary; left as it is.
 - **The host was not quiet** for two counter-only runs (22:03:16 and 22:03:21) and for the first 8 s of step 1's checks.
