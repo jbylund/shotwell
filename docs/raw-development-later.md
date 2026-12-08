@@ -15,8 +15,7 @@ of `raw600` would take about 2 s instead of 4.4 s (arithmetic from the CPU secon
 
 **The photo can be a preview instead of the RAW file.** With the default developer, a RAW file whose preview is
 1,024 px or more gets the preview as its development (EMBEDDED), and the photo page shows it (read). The ARW files of
-the corpus have a 1616×1080 preview of a much larger sensor image (measured), so those photos are shown at 1.7
-megapixels. Whether editing and export also start from the development is likely but not yet traced in the code (a
+the corpus have a 1616×1080 preview of a 6024×4024 image (measured), so those photos are shown at 1.7 megapixels. Whether editing and export also start from the development is likely but not yet traced in the code (a
 guess).
 
 How it is made (read, `src/photos/RawSupport.vala`, `RawDeveloper.develop()`): the default developer is CAMERA
@@ -29,6 +28,29 @@ writes it into that file. The user interface names both CAMERA and EMBEDDED "Cam
 
 **Lowering `MIN_EMBEDDED_SIZE` is not the answer.** It would make the 672×504 preview the photo itself, as the
 larger previews already are.
+
+**The corpus's previews, against the full development.** The largest embedded preview (`exiv2 -pp`) and libraw's
+output size (`raw-identify -v`) of each RAW file in `raw600` (measured, 2026-12-08; `rawjpeg600` has the same RAW
+files):
+
+| Camera | Files | Largest preview | Full development | Preview's long edge |
+|---|---:|---|---|---:|
+| Canon EOS 200D (CR2) | 55 | 6000×4000 | 6024×4020 | 1.00 |
+| Canon EOS 100D (CR2) | 55 | 5184×3456 | 5208×3476 | 1.00 |
+| Nikon D600 (NEF) | 54 | 6016×4016 | 6034×4028 | 1.00 |
+| Apple iPhone 12 Pro (DNG) | 55 | 4032×3024 | 3024×4032 | 1.00 |
+| Fujifilm X-T3 (RAF) | 55 | 4416×2944 | 6246×4170 | 0.71 |
+| Olympus E-M1 Mark III (ORF) | 54 | 3200×2400 | 5240×3912 | 0.61 |
+| Panasonic DC-G9 (RW2) | 54 | 1920×1440 | 5220×3912 | 0.37 |
+| Google Pixel 7 Pro (DNG) | 54 | 1280×964 | 3882×2924 | 0.33 |
+| Sony ILCE-7M3 (ARW) | 54 | 1616×1080 | 6024×4024 | 0.27 |
+| Google Pixel 4a (DNG) | 55 | 672×504 | 4032×3024 | 0.17 |
+| Canon (CR3) | 55 | not readable | not readable | |
+
+So 219 of the 545 files that import have a preview at full size, less a border of up to 24 px that libraw keeps and
+the camera crops. 271 have a preview of 1,024 px or more but smaller than the image, and those are the photo today.
+55 are developed at the import. The CR3 files are read by neither `exiv2` nor the container's libraw, which is why
+545 of 600 import.
 
 ## What a full development costs, one file at a time
 
@@ -48,17 +70,32 @@ show it.
 
 ## The proposal
 
+**The rule (the owner, 2026-12-08): a preview at the image's full size is a development; a smaller preview is only a
+placeholder.** A full-size preview is the camera's own rendering at full size, the same as a camera JPEG beside the
+RAW file (CAMERA), so it is the photo and needs nothing more. A smaller preview is shown until a full development is
+made, and a full development is made for every such photo in the end; the steps below say when. In the corpus that is
+326 of the 545 photos (the last six rows above), against the 55 developed today.
+
 1. **The import develops nothing.** It makes the thumbnails from the best embedded preview (a 672 px preview covers
-   the 512 px thumbnail) and records that the photo is not developed yet. A camera JPEG beside the RAW file (CAMERA)
-   is used as now: it is the camera's own rendering, at full size, and the user's choice.
+   the 512 px thumbnail). A camera JPEG beside the RAW file (CAMERA) or a full-size preview is the development, as
+   now. Any other photo is recorded as not developed yet.
 2. **The photo page shows the preview at once** (blurred while it is smaller than the screen, so that it reads as
    loading), develops the RAW file at full resolution, about 0.25 to 0.5 s, and replaces it. It also develops the
    photos before and after it, so that moving through photos finds them done.
-3. **Editing and export always start from a full development**, never from a preview.
+3. **Editing and export always start from a full-size development**: the camera JPEG, a full-size preview or a full
+   development, never from a smaller preview. If the full development is not made yet, they wait for it.
 4. **A background developer** develops the photos that are not developed yet, at a low priority, while the machine is
    idle, so that most photos are done before they are opened.
 
-The development is kept as it is now: a file in the library and its backing row, made once.
+So a photo with a smaller preview gets its full development at the first of: it is opened (or is next to the one
+opened), it is edited or exported, or the background developer reaches it. The development made to show a photo is
+the one kept, so no photo is developed twice. The development is kept as it is now: a file in the library and its
+backing row, made once.
+
+The cost, for the corpus's 326 photos (a guess from the latency table and the encode at import): about 1 CPU second
+each to develop and encode, so about 5 minutes of one core, or under 20 s of all 18; and a JPEG file at full size for
+each instead of the preview's (a guess: about 1 to 2 GB more in the library than the 0.8 GB of development files
+today).
 
 ## Also: the second metadata read
 
@@ -67,6 +104,15 @@ The development is kept as it is now: a file in the library and its backing row,
 bytes in memory (read). With step 1, the import would make no development and use the metadata it already has.
 
 ## Open questions
+
+- How close to the image's size a preview must be to count as full size. The corpus has a clear gap (1.00 against 0.71
+  and lower) and a margin of 24 px at most, so a long edge of at least 95% of libraw's output size separates it; other
+  cameras may not.
+- Whether the import can know libraw's output size without a cost: it needs libraw to open the file (no unpack), and
+  whether the import already does that for every RAW file is not traced.
+- Whether a full-size preview is good enough to edit from: it has 8 bits and the camera's rendering, so it has less
+  room in the highlights and shadows than the RAW file. That is already true of a camera JPEG beside the RAW file
+  (CAMERA), and a user can choose the Shotwell developer for a photo.
 
 - How editing, export and the other uses of a photo's pixels reach the development today (trace before designing).
 - What the EMBEDDED developer means after this: only the placeholder for display, or a choice a user may still make.
