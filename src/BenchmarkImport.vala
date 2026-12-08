@@ -44,6 +44,9 @@ private int64 poll_end_us = 0;
 private double main_cpu_start = 0;
 private double main_cpu_end = 0;
 private string? outside_probes_json = null;
+// the photos that SHOTWELL_BENCHMARK_EDIT_AFTER_MS edits, and what was done to each
+private Gee.ArrayList<LibraryPhoto>? edited = null;
+private const string[] EDITS = { "deleted", "appended", "touched" };
 
 // Main-loop lag: a timer at Priority.HIGH fires every LAG_TICK_MSEC. Whenever the main thread is
 // busy in one callback, the next tick is late by about as long as that callback ran. This counts
@@ -821,6 +824,25 @@ private void on_import_complete(ImportManifest manifest, BatchImportRoll import_
     if (set_developer != null && set_developer != "")
         set_developer_of_imported(manifest, RawDeveloper.from_string(set_developer));
 
+    // SHOTWELL_BENCHMARK_EDIT_AFTER_MS=MS: MS after the import is complete, as another program would, the master
+    // file of the last imported photo is deleted, the one's before it has bytes appended, and the one's before that
+    // has its time changed (the last photos are written while the library monitor runs); the result's external_edits
+    // says what the library knows of each at the end
+    string? edit_after = Environment.get_variable("SHOTWELL_BENCHMARK_EDIT_AFTER_MS");
+    if (edit_after != null && edit_after != "") {
+        edited = new Gee.ArrayList<LibraryPhoto>();
+        for (int i = manifest.imported.size - 1; i >= 0 && edited.size < EDITS.length; i--) {
+            LibraryPhoto? photo = manifest.imported[i] as LibraryPhoto;
+            if (photo != null)
+                edited.add(photo);
+        }
+        Timeout.add((uint) int.parse(edit_after), () => {
+            edit_as_another_program();
+
+            return false;
+        });
+    }
+
     uint settle = DEFAULT_SETTLE_MSEC;
     string? env = Environment.get_variable("SHOTWELL_BENCHMARK_SETTLE_MS");
     if (env != null && env != "")
@@ -833,6 +855,54 @@ private void on_import_complete(ImportManifest manifest, BatchImportRoll import_
 
         return false;
     });
+}
+
+private void edit_as_another_program() {
+    for (int i = 0; i < edited.size; i++) {
+        File master = edited[i].get_master_file();
+        try {
+            if (EDITS[i] == "deleted") {
+                master.delete(null);
+            } else if (EDITS[i] == "appended") {
+                FileOutputStream stream = master.append_to(FileCreateFlags.NONE, null);
+                stream.write(new uint8[1000]);
+                stream.close(null);
+            } else {
+                master.set_attribute_uint64(FileAttribute.TIME_MODIFIED, 1600000000, FileQueryInfoFlags.NONE, null);
+            }
+        } catch (Error err) {
+            printerr("benchmark: could not edit %s: %s\n", master.get_path(), err.message);
+        }
+    }
+    printerr("benchmark: edited %d imported files as another program\n", edited.size);
+}
+
+// What the library knows of each photo that edit_as_another_program() edited, against its file on the disk
+private string external_edits_json() {
+    if (edited == null)
+        return "[]";
+    
+    StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < edited.size; i++) {
+        LibraryPhoto photo = edited[i];
+        File master = photo.get_master_file();
+        int64 disk_size = -1, disk_time = -1;
+        try {
+            FileInfo info = master.query_info("standard::size,time::modified", FileQueryInfoFlags.NONE, null);
+            disk_size = info.get_size();
+            disk_time = info.get_modification_date_time().to_unix();
+        } catch (Error err) {
+            // a deleted file has no size and no time: -1
+        }
+        DateTime? library_time = photo.get_timestamp();
+        json.append_printf("%s{ \"edit\": \"%s\", \"offline\": %s, \"library_size\": %s, \"disk_size\": %s, "
+            + "\"library_time\": %s, \"disk_time\": %s }", i > 0 ? ", " : "", EDITS[i],
+            photo.is_offline() ? "true" : "false", photo.get_master_filesize().to_string(), disk_size.to_string(),
+            (library_time != null ? library_time.to_unix() : -1).to_string(), disk_time.to_string());
+    }
+    json.append("]");
+
+    return json.str;
 }
 
 // SetRawDeveloperCommand, on each RAW photo that was imported
@@ -1000,6 +1070,7 @@ private bool finish() {
     json.append_printf("  \"per_file\": %s,\n", per_file_json(manifest));
     if (Environment.get_variable("SHOTWELL_BENCHMARK_REIMPORT") == "1")
         json.append_printf("  \"library_state\": %s,\n", library_state_json());
+        json.append_printf("  \"external_edits\": %s,\n", external_edits_json());
     json.append_printf("  \"ok\": %s,\n", exit_status == 0 ? "true" : "false");
     json.append_printf("  \"throughput_mb_s\": %.3f,\n", wall > 0 ? corpus_bytes / wall / 1e6 : 0.0);
     json.append_printf("  \"main_thread_callbacks_s\": %.6f,\n", main_thread_us / 1e6);
