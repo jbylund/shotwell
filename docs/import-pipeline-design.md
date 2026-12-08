@@ -371,7 +371,8 @@ are for the machine above and are to be measured again on others.
   it in its map, so that an edit by another program after that is seen as before (measured: three files edited
   after an import into a library of 12,000 give the same result as without the hold). At P8 (3,000 files, the Mac)
   592 of the 618 events in the import's window are dropped (measured). Other blacklisted files (an edit of the
-  program's own, a rename) are not held, and a RAW development is not blacklisted: their events are read as before.
+  program's own, a rename) are not held: their events are read as before. A RAW file's development is held too (`5e8aa1b7`): its name is
+  blacklisted as a new file and held in the unit's record when the worker names it (`RawDevelopment.make()`).
 
 ### P17. One failure does not stop the others
 

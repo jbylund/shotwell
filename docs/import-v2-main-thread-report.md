@@ -13,7 +13,8 @@ Builds named below:
 | `main-s2`, `v2-s2` | `02d41817` | step 2: the tag index |
 | `main-mcnt`, `main-ext` | `0eb6dcc9`, `e82dbecd` | step 2 with the monitor's event counter; with the outside edit after the import |
 | `main-s3`, `v2-s3` | `6d0de9d2` | step 3: the monitor and the import's own files |
-| head | `b4c1359f` | `AUTO_IMPORT=1` for the bench (no product change after `6d0de9d2`) |
+| `main-head` | `b4c1359f` | `AUTO_IMPORT=1` for the bench (no product change after `6d0de9d2`) |
+| `main-s4` | `5e8aa1b7` | a RAW development held from the monitor (the owner's decision, 2026-12-08) |
 
 ## In short
 
@@ -23,10 +24,11 @@ Builds named below:
 - **At the head against the base** (10 pairs on rhonas, measured): the main thread's time per file −22.6% (0.202 → 0.156 ms, p < 0.0001), its busy share 76% → 59%, files/s +0.8% (3,773 → 3,805, p = 0.005), peak memory +2.7% (p = 0.0001), the workers' load the same. The main thread's CPU did not fall with its callbacks' time: the time freed goes to the monitor's deferred work and to more wakes of the main loop (measured; why the wakes, a guess).
 - **Checks**: every check of the full set passes at the head; the only differences are two timing ones in the observers' record (measured).
 - **Files/s at P8 on rhonas is limited by something else**: with the monitor off, step 1 was +0.6% files/s (p = 0.03) for −13.4% main-thread time (measured). What the limit is, is not known (a guess: the claim lock).
-- **For the owner: peak memory.** Step 1 raised P8's peak memory 2.6% (1,303 → 1,336 MB, p = 0.0006); the rise comes from the new order of the flush, not from the alterations it no longer sends (measured, below). Why, is not known.
+- **Peak memory: accepted by the owner (2026-12-08).** Step 1 raised P8's peak memory 2.6% (1,303 → 1,336 MB, p = 0.0006); the rise comes from the new order of the flush, not from the alterations it no longer sends (measured, below). Why, is not known.
+- **A bug that was there before, fixed (the owner's decision, 2026-12-08)**: with the SHOTWELL developer and auto-import on, about 40 of 99 RAW developments were imported as photos of their own. A development is now held from the monitor as the copy is (`5e8aa1b7`): 0 in 4 runs, against 40 to 49 (measured).
 - **Not done in the goal's form**: the event id is not written in the row's `INSERT`; the flush still writes it with one `UPDATE` a photo (why, below).
 - **`jpeg24` on the Mac is not slower**: +1.8% files/s (p = 0.88), main thread −29% (p = 0.010), 8 pairs (measured).
-- Product code: +72 code lines, +17 comment, +8 blank against `main-base` (measured).
+- Product code: +76 code lines, +19 comment, +8 blank against `main-base` (measured).
 
 ## The steps
 
@@ -41,6 +43,7 @@ Builds named below:
 | 3 | `e82dbecd` | bench: edit imported files as another program, after the import |
 | 3 | `6d0de9d2` | A file that an import writes is read once, when it is let go |
 | bench | `b4c1359f` | `AUTO_IMPORT=1`: the library monitor imports new files of the library (for the RAW development check) |
+| 3 | `5e8aa1b7` | A RAW development is held from the monitor, as the copy is |
 | 4 | this commit | The design notes (P10, P16) and this report |
 
 ### Step 1: a new photo has its event when it is announced
@@ -71,7 +74,7 @@ Builds named below:
 
 **Profile (measured).** The event attach (`event_set_many_to`) was 12.7% of the import's main-thread samples at the base; after the step, the join is 4.4% and the event's primary source and the rest about 1.6%. The join's remainder is the `UPDATE` (0.8%) and the event's view collection adding the photos.
 
-**The memory rise (measured, 5 runs each, P8 12,000, rhonas).** To find whether the rise comes from the new order or from the alterations no longer sent, an experiment (`a188c388`, on top of `b2bff222`, not on the branch) kept step 1's new order and sent the per-photo `metadata:event` alteration again after the join. Against the base: `s1a` main −9.7%, peak +1.8% (p = 0.008); the experiment main −9.3%, peak +2.1% (p = 0.016); the experiment against `s1a`: no difference. So both the saving and the rise come with the new order (the photos no longer entering and leaving "No Event"), not with the alterations no longer sent. Why the peak rises when less is done is not known (a guess: the order in which memory is allocated and freed). The owner decides whether +2.6% peak is acceptable for −14% main-thread time.
+**The memory rise (measured, 5 runs each, P8 12,000, rhonas).** To find whether the rise comes from the new order or from the alterations no longer sent, an experiment (`a188c388`, on top of `b2bff222`, not on the branch) kept step 1's new order and sent the per-photo `metadata:event` alteration again after the join. Against the base: `s1a` main −9.7%, peak +1.8% (p = 0.008); the experiment main −9.3%, peak +2.1% (p = 0.016); the experiment against `s1a`: no difference. So both the saving and the rise come with the new order (the photos no longer entering and leaving "No Event"), not with the alterations no longer sent. Why the peak rises when less is done is not known (a guess: the order in which memory is allocated and freed). **The owner accepted the rise (2026-12-08)** for −14% main-thread time.
 
 **Checks (measured, Mac, `main-s1b` against `main-base`, `THUMBNAIL_TOLERANCE=5`).**
 
@@ -146,7 +149,11 @@ Step 3 against its own before (`v2-s2` → `v2-s3`): the monitor's share of the 
 | EMBEDDED | | 0, 0, 0, 0 | 0 in each of 8 runs |
 | SHOTWELL | 40, 40, 46 | 47, 30, 39 | 39, 41, 48, 46, 49 |
 
-**A bug that was there before the round: with the SHOTWELL developer and auto-import on, about 40 of the 99 photos' developments are imported as photos of their own.** It is in the base as much as in the head (measured, above; 3 to 5 runs each, so the builds' counts are not told apart). The reading: the v2 import names a development through the unit's record (`ImportMadeFiles.add()`), not the blacklist, so the monitor reads the development's events as those of an unknown file and, with auto-import on, imports it if it gets there before the photo is in the collections (`LibraryMonitor.notify_file_created()`). The fork's fix for the old import (#72) blacklisted the developments; the v2 import never had it (read: `git log -S hide_from_monitor` finds nothing on this branch). EMBEDDED gives 0 because its development is written sooner after the analysis (a guess). Auto-import is off by default (read). **Not fixed in this round**, because it changes what an import gives: the owner decides. The fix that step 3 makes small (a guess at its size, a few lines): name the development with `LibraryMonitor.blacklist_new_file()` and hold it in the unit's record (`ImportMadeFiles.claim()`), so it is let go and read once at the flush, like the copy.
+**A bug that was there before the round: with the SHOTWELL developer and auto-import on, about 40 of the 99 photos' developments are imported as photos of their own.** It is in the base as much as in the head (measured, above; 3 to 5 runs each, so the builds' counts are not told apart). The reading: the v2 import names a development through the unit's record (`ImportMadeFiles.add()`), not the blacklist, so the monitor reads the development's events as those of an unknown file and, with auto-import on, imports it if it gets there before the photo is in the collections (`LibraryMonitor.notify_file_created()`). The fork's fix for the old import (#72) blacklisted the developments; the v2 import never had it (read: `git log -S hide_from_monitor` finds nothing on this branch). EMBEDDED gives 0 because its development is written sooner after the analysis (a guess). Auto-import is off by default (read). It changes what an import gives, so it was the owner's decision; **the owner chose to fix it on this branch (2026-12-08)**.
+
+**The fix (`5e8aa1b7`, read).** The worker's name for a development (`RawDevelopment.make()`'s `named`) is told to the journal, blacklisted as a new file (`LibraryMonitor.blacklist_new_file()`) and held in the unit's record (`ImportMadeFiles.claim()`), as `LibraryFiles.claim_unit()` and its caller do for the copy. The monitor drops its events while it is held, and reads it once when the record is released at the flush or undone (an undo deletes the file first, so the read finds it gone). +4 code lines, +2 comment.
+
+**Its checks (measured, Mac, `main-s4` against `main-head`, the host quiet, 2026-12-08 07:02:45 to 07:25:21).** `build.sh --test` 29 OK; the RAW development check: SHOTWELL 0 of 99 in each of 4 runs, EMBEDDED 0 in each of 4 runs; the default matrix 23 SAME; the RAW cases (`raw600`, `rawjpeg600` and `s1-n99-pairs` with SHOTWELL, lazy, with failures, streamed): 9 SAME; the 20 invariant cases HOLD; the crash checks 5 of 5, 0 problems; the crash series at 500, 2,000 and 4,000 ms, 0 problems; the camera check 8 of 8 runs with 0 differences; the hide check SAME at its three points on the thumbs, mixed and pairs cards. P8 and `jpeg24` have no RAW files, so the speed runs of the head are unchanged by it (read: the call is made only for a RAW file).
 
 ## At the head
 
@@ -190,7 +197,7 @@ So the import asks 22.6% less of the main thread, and files/s rose 0.8%. The res
 - `events-span`, `events-day`, `events-edges`, `events-edges` in Berlin: 4 SAME; the events oracle: 4 SAME.
 - The crash checks: 5 of 5 pass, 0 problems. The crash series (killed at 500 to 5,000 ms, then started and imported again): 0 problems; each start removes the files of the rows not committed, and the next import has 3,000 rows with no thumbnail missing.
 - The bug runs: the same as the base's earlier results (disk full: 9 imported, 90 "Disk full"; the two large videos imported, plain and lazy).
-- The RAW development check: EMBEDDED 0 of 4 runs with a development imported; SHOTWELL 42 and 45 (the bug of step 3, as at the base).
+- The RAW development check: EMBEDDED 0 of 4 runs with a development imported; SHOTWELL 42 and 45 (the bug of step 3, as at the base; fixed after these checks by `5e8aa1b7`, whose checks are in step 3).
 - Observers: 7 of 8 SAME, 0 rule problems. The first `pairsfail` run is DIFFERENT by one `progress` line (base 0, head 1). The import reports progress only when 250 ms have passed since the last report (`BatchImport.report_progress()`, read), so a short run has one or none by its timing; the base's own runs differ the same way (`n99fail`), and the second `pairsfail` run is SAME.
 - The camera check: 8 of 8 runs with 0 differences. The hide check: SAME before the duplicates, after the answers and after the duplicates, on the thumbs, mixed and pairs cards.
 
@@ -259,13 +266,14 @@ Over `src/`, without the benchmark-only source (`BenchmarkImport.vala`) and the 
 | 1 | +20 | +7 | +1 | `Event.vala` +11, `MediaDataRepresentation.vala` +9, `ImportHandOver.vala` 0 |
 | 2 | +5 | +1 | −1 | `Photo.vala` |
 | 3 | +47 | +9 | +8 | `DirectoryMonitor.vala` +27, `LibraryMonitor.vala` +20, `LibraryFiles.vala` 0 |
-| In all, against `46450609` | +72 | +17 | +8 | |
+| 3, the RAW development (`5e8aa1b7`) | +4 | +2 | 0 | `LibraryImportStages.vala` |
+| In all, against `46450609` | +76 | +19 | +8 | |
 
 `BenchmarkImport.vala` (not counted): +59.
 
 ## The quiet host
 
-The Mac's host was quiet (`quiet.sh on`: `hindsight`, `magictcg_api` and `magictcg_postgres` paused, Ollama's `hindsight-qwen` unloaded) from 21:05:16 to 21:07:44, from 21:53:10 to 21:53:59, from 22:06:45 to 23:41:31, and for the builds and `meson test` of the docs commits at the head (29 OK, 0 failed each): 23:42:46 to 23:43:38 (`8e071461`), 2026-12-08 00:04:25 to 00:05:13 (`e1dd5487`), and 00:13:11 to 00:13:58 (`a6527960`, amended to `69473557` with that span), and 00:30:02 to 00:30:50 for this text's commit (`41916c96`, amended with this span) (measured, the script's own times; each amended commit differs from the one built only by its span, which `comments-only.py` shows). Every check and the `jpeg24` pairs ran in the last span, except the first 8 s of step 1's checks (started 22:06:37) and two counter-only runs at 22:03:16 and 22:03:21 (the No Event count of `main-cnt` and `main-s1a`). rhonas is not a host that `quiet.sh` touches; its load is written at the start and end of each batch.
+The Mac's host was quiet (`quiet.sh on`: `hindsight`, `magictcg_api` and `magictcg_postgres` paused, Ollama's `hindsight-qwen` unloaded) from 21:05:16 to 21:07:44, from 21:53:10 to 21:53:59, from 22:06:45 to 23:41:31, and for the builds and `meson test` of the docs commits at the head (29 OK, 0 failed each): 23:42:46 to 23:43:38 (`8e071461`), 2026-12-08 00:04:25 to 00:05:13 (`e1dd5487`), and 00:13:11 to 00:13:58 (`a6527960`, amended to `69473557` with that span), 00:30:02 to 00:30:50 (`41916c96`, amended to `adcbb95a` with that span), 07:02:35 to 07:25:22 for the RAW development fix and its checks, and 07:25:46 to 07:26:34 (`d13b9f96`) for this text's commit (amended with this span) (measured, the script's own times; each amended commit differs from the one built only by its span, which `comments-only.py` shows). Every check and the `jpeg24` pairs ran in the last span, except the first 8 s of step 1's checks (started 22:06:37) and two counter-only runs at 22:03:16 and 22:03:21 (the No Event count of `main-cnt` and `main-s1a`). rhonas is not a host that `quiet.sh` touches; its load is written at the start and end of each batch.
 
 ## Cost of the checks
 
@@ -279,6 +287,7 @@ Measured from the logs' times.
 | The SHOTWELL development runs (base, s2, s3, 3 each) | Mac | 23:03 to 23:09, between the runs of the other checks under the bench lock |
 | The head's full set (`ckhead.sh`) | Mac | 23:05:24 to 23:35:43, 30 min |
 | `jpeg24`, 8 pairs | Mac | 23:35:43 to 23:41:31, 6 min |
+| The RAW development fix's checks (`ck4.sh`) | Mac | 2026-12-08 07:02:45 to 07:25:21, 23 min |
 | The builds, the speed pairs (7 at each step, 10 at the head, 5 with the monitor off, 5 × 3 for memory) and the 6 profiles | rhonas | 21:53 to 22:52, about 1 h |
 | The set with tags (10 pairs) and the whole-run monitor profiles (4 × 3 runs of 60 s, 4 of 120 s, and their merges) | rhonas | 23:46 to 00:05, 00:06 to 00:12 and 00:15 to 00:29, 39 min |
 
@@ -288,8 +297,7 @@ The Mac builds (`main-base` to `main-s3`, the camera builds) are not counted; ea
 
 - **The event id in the row's `INSERT`** (step 1): not done; the event is decided at the flush (above).
 - **A batched `UPDATE` of `event_id`**: not tried; 0.8% of the main thread at the base (measured), the saving a guess.
-- **The memory rise of step 1** (+2.6% peak at P8, p = 0.0006): not explained; the owner's decision.
-- **The SHOTWELL development bug** (step 3): there before the round, not fixed; the owner's decision.
+- **The memory rise of step 1** (+2.6% peak at P8, p = 0.0006): not explained; accepted by the owner (2026-12-08).
 - **The main loop's wakes** (17.1% of the head's main thread): found, not changed; the cause is a reading and a guess, and the number of wakes was not counted.
 - **What limits P8 on rhonas at about 3,800 files/s**: not found.
 - **`metadata:time` on every attach**: not looked at; step 1 did not show it mattering (measured: the shared `Alteration` cut 4.3% of the main thread's time; what an event reports is unchanged).
