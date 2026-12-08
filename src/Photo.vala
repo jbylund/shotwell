@@ -36,6 +36,9 @@ public class PhotoImportParams {
     // OUT:
     public PhotoRow row = new PhotoRow();
     public Gee.Collection<string>? keywords = null;
+    // The hierarchical keywords of the file, null if it has none: LibraryPhotoSourceCollection.
+    // postprocess_imported_media() needs them, and the worker has the metadata at hand.
+    public Gee.Set<string>? hierarchical_keywords = null;
     
     public PhotoImportParams(File file, File? final_associated_file, ImportID import_id, 
         PhotoFileSniffer.Options sniffer_options, string? exif_md5, string? thumbnail_md5, string? full_md5, 
@@ -1256,6 +1259,8 @@ public abstract class Photo : PhotoSource, Dateable, Positionable {
             gps_coords = detected.metadata.get_gps_coords();
             comment = detected.metadata.get_comment();
             params.keywords = detected.metadata.get_keywords();
+            if (detected.metadata.has_hierarchical_keywords())
+                params.hierarchical_keywords = detected.metadata.get_hierarchical_keywords();
             rating = detected.metadata.get_rating();
         }
         
@@ -4925,7 +4930,7 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
         Gee.HashMultiMap<Tag, LibraryPhoto> map = new Gee.HashMultiMap<Tag, LibraryPhoto>();
         foreach (MediaSource media in media_sources) {
             LibraryPhoto photo = (LibraryPhoto) media;
-            PhotoMetadata? metadata = photo.get_metadata();
+            Gee.Set<string>? hierarchical_keywords = photo.get_import_hierarchical_keywords();
             
             // get an index of all the htags in the application
             HierarchicalTagIndex global_index = HierarchicalTagIndex.get_global_index();
@@ -4936,9 +4941,9 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
             // hierarchical tag information as plain old tags. If a tag name appears as part of
             // a hierarchical path, it needs to be excluded from being processed as a flat tag
             HierarchicalTagIndex? htag_index = null;
-            if (metadata != null && metadata.has_hierarchical_keywords()) {
+            if (hierarchical_keywords != null) {
                 htag_index = HierarchicalTagUtilities.process_hierarchical_import_keywords(
-                    metadata.get_hierarchical_keywords());
+                    hierarchical_keywords);
             }
             
             if (photo.get_import_keywords() != null) {
@@ -4959,7 +4964,7 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
                 }
             }
             
-            if (metadata != null && metadata.has_hierarchical_keywords()) {
+            if (hierarchical_keywords != null) {
                 foreach (string path in htag_index.get_all_paths()) {
                     string? name = Tag.prep_tag_name(path);
                     if (name != null)
@@ -5203,11 +5208,13 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     private bool block_thumbnail_generation = false;
     private OneShotScheduler thumbnail_scheduler = null;
     private Gee.Collection<string>? import_keywords;
+    private Gee.Set<string>? import_hierarchical_keywords;
 
     private LibraryPhoto(PhotoRow row) {
         base (row);
         
         this.import_keywords = null;
+        this.import_hierarchical_keywords = null;
         
         thumbnail_scheduler = new OneShotScheduler("LibraryPhoto", generate_thumbnails);
         // import gps coords of photos imported with prior versions of shotwell
@@ -5227,7 +5234,8 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
     private LibraryPhoto.from_import_params(PhotoImportParams import_params) {
         base (import_params.row);
         
-        this.import_keywords = import_params.keywords;       
+        this.import_keywords = import_params.keywords;
+        this.import_hierarchical_keywords = import_params.hierarchical_keywords;
         thumbnail_scheduler = new OneShotScheduler("LibraryPhoto", generate_thumbnails);
         
         // if marked in a state where they're held in an orphanage, rehydrate their backlinks
@@ -5347,8 +5355,13 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         return import_keywords;
     }
     
+    public Gee.Set<string>? get_import_hierarchical_keywords() {
+        return import_hierarchical_keywords;
+    }
+    
     public void clear_import_keywords() {
         import_keywords = null;
+        import_hierarchical_keywords = null;
     }
     
     public override void notify_altered(Alteration alteration) {
