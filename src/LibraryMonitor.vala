@@ -217,6 +217,8 @@ public class LibraryMonitor : DirectoryMonitor {
     }
     
     private static Gee.HashSet<File> blacklist = new Gee.HashSet<File>(file_hash, file_equal);
+    // the blacklisted files that an import is writing (blacklist_new_file())
+    private static Gee.HashSet<File> held_new = new Gee.HashSet<File>(file_hash, file_equal);
     private static HashTimedQueue<File> to_unblacklist = new HashTimedQueue<File>(
         MIN_BLACKLIST_DURATION_MSEC, on_unblacklist_file, file_hash, file_equal, Priority.LOW);
     
@@ -774,6 +776,16 @@ public class LibraryMonitor : DirectoryMonitor {
         }
     }
     
+    // A file that an import makes and writes: the monitor does not read its events while it is blacklisted, and reads
+    // the file once when it leaves the blacklist (DirectoryMonitor.reread())
+    public static void blacklist_new_file(File file, string reason) {
+        mdbg("[%s] Blacklisting new %s".printf(reason, file.get_path()));
+        lock (blacklist) {
+            blacklist.add(file);
+            held_new.add(file);
+        }
+    }
+    
     public static void unblacklist_file(File file) {
         // don't want to immediately remove the blacklisted file because the monitoring events
         // can come in much later
@@ -785,14 +797,28 @@ public class LibraryMonitor : DirectoryMonitor {
     
     private static void on_unblacklist_file(File file) {
         bool removed;
+        bool was_new;
         lock (blacklist) {
             removed = blacklist.remove(file);
+            was_new = held_new.remove(file);
+        }
+        
+        if (was_new) {
+            LibraryMonitor? monitor = LibraryMonitorPool.get_instance().get_monitor();
+            if (monitor != null)
+                monitor.reread(file);
         }
         
         if (removed)
             mdbg("Blacklist for %s removed".printf(file.get_path()));
         else
             warning("File %s was not blacklisted but unblacklisted", file.get_path());
+    }
+    
+    protected override bool is_held(File file) {
+        lock (blacklist) {
+            return held_new.contains(file);
+        }
     }
     
     public static bool is_blacklisted(File file) {

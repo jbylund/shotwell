@@ -203,7 +203,7 @@ public File[] claim_unit(Naming naming, string[] basenames, MediaMetadata? metad
         throw new FileError.FAILED("Unable to generate a unique name for %s".printf(basenames[0]));
     
     foreach (File dest in dests)
-        LibraryMonitor.blacklist_file(dest, "LibraryFiles.write_unit");
+        LibraryMonitor.blacklist_new_file(dest, "LibraryFiles.write_unit");
     
     return dests;
 }

@@ -90,6 +90,8 @@ public class DirectoryMonitor : Object {
         public FileInfo? info = null;
         public Error? err = null;
         public bool completed = false;
+        // a read of a file that was held (reread()), not an event
+        public bool reread = false;
         
         public QueryInfoQueueElement(DirectoryMonitor owner, File file, File? other_file, 
             FileMonitorEvent event) {
@@ -1122,6 +1124,13 @@ public class DirectoryMonitor : Object {
 #if BENCHMARK
         MonitorCounts.count(event);
 #endif
+        // a held file's changes are not read while it is held: it is read once when it is let go (reread())
+        if (event != FileMonitorEvent.MOVED && is_held(file)) {
+#if BENCHMARK
+            MonitorCounts.held++;
+#endif
+            return;
+        }
         
         // The problem: Having basic file information about each file is valuable (and necessary
         // in certain situations), but it is a blocking operation, no matter how "quick" it
@@ -1216,6 +1225,12 @@ public class DirectoryMonitor : Object {
             mdbg("Completed info query %u for %s on %s".printf(next.position, next.event.to_string(),
                 next.file.get_path()));
             
+            if (next.reread) {
+                reread_ready(next);
+                
+                continue;
+            }
+            
             if (next.err != null) {
                 mdbg("Unable to retrieve file information for %s, dropping %s: %s".printf(
                     next.file.get_path(), next.event.to_string(), next.err.message));
@@ -1240,6 +1255,32 @@ public class DirectoryMonitor : Object {
             }
             
             on_monitor_notification_ready(next.file, next.other_file, next.info, next.event);
+        }
+    }
+    
+    // A file that a subclass holds (LibraryMonitor.blacklist_new_file()): the monitor does not read its events, and
+    // reads the file once when it is let go
+    protected virtual bool is_held(File file) {
+        return false;
+    }
+    
+    // Reads a file that was held, in the order of the events, so that what the monitor knows of it is what is on the
+    // disk: its info, or nothing if it is gone. No change is reported.
+    protected void reread(File file) {
+        QueryInfoQueueElement query_info = new QueryInfoQueueElement(this, file, null,
+            FileMonitorEvent.CHANGES_DONE_HINT);
+        query_info.reread = true;
+        query_info_queue.offer(query_info);
+        file.query_info_async.begin(SUPPLIED_ATTRIBUTES, UNKNOWN_INFO_FLAGS, DEFAULT_PRIORITY, cancellable,
+            query_info.on_completed);
+    }
+    
+    private void reread_ready(QueryInfoQueueElement reread) {
+        if (reread.info != null && get_file_info_id(reread.info) != null && is_file_symlink_supported(reread.info)
+            && get_ftype(reread.info) == FType.FILE) {
+            files.update(reread.file, reread.info);
+        } else {
+            files.remove(reread.file, null);
         }
     }
     
@@ -1522,6 +1563,8 @@ public class MonitorCounts {
     public static int deleted = 0;
     public static int moved = 0;
     public static int other = 0;
+    // the events of held files, which are not read
+    public static int held = 0;
     
     public static void count(FileMonitorEvent event) {
         switch (event) {
@@ -1537,8 +1580,8 @@ public class MonitorCounts {
     
     public static string to_json() {
         return ("{ \"created\": %d, \"changed\": %d, \"changes_done\": %d, \"attribute_changed\": %d, "
-            + "\"deleted\": %d, \"moved\": %d, \"other\": %d }").printf(created, changed, changes_done,
-            attribute_changed, deleted, moved, other);
+            + "\"deleted\": %d, \"moved\": %d, \"other\": %d, \"held\": %d }").printf(created, changed,
+            changes_done, attribute_changed, deleted, moved, other, held);
     }
 }
 #endif
