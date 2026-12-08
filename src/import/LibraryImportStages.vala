@@ -565,9 +565,15 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
                 reader.use_contents(facts.contents);
             // the photo has the camera JPEG unless the library cannot have it (Photo.add_development())
             bool has_camera = written.camera_development != null && written.camera_development.read_error == null;
-            // in the record from its name on, so that an undo deletes it even when no image was written into it
+            // in the record from its name on, so that an undo deletes it even when no image was written into it, and
+            // held from the LibraryMonitor as the copy is (LibraryFiles.claim_unit()), so that the monitor does not
+            // take it for a new photo before the photo is in the collections
             RawDevelopment development = RawDevelopment.make(reader, default_raw_developer, has_camera, naming,
-                written.made.add);
+                (name) => {
+                    written.made.tell(name);
+                    LibraryMonitor.blacklist_new_file(name, "RawDevelopment.make");
+                    written.made.claim(name);
+                });
             written.raw_development = development;
             
             // a pair has the thumbnails of the image that its photo shows; one that has none is refused
