@@ -40,6 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgstreamer1.0-dev \
         libgtk-4-dev \
         libgudev-1.0-dev \
+        libjpeg-dev \
         libjson-glib-dev \
         libpango1.0-dev \
         libportal-dev \
