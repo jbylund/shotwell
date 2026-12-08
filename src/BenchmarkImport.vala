@@ -980,9 +980,9 @@ private bool finish() {
         AtomicInt.get(ref ImportStageCounts.most_unread), AtomicInt.get(ref ImportStageCounts.most_kb) / 1024.0,
         ImportStageCounts.most_handed, ImportStageCounts.most_unreported, ImportStageCounts.most_preview_kb / 1024.0);
     json.append_printf("  \"events\": { \"made\": %d, \"day_tests\": %s, \"attached_singly\": %d, "
-        + "\"attached_in_groups\": %d, \"checked\": %d, \"edits\": %d },\n", EventCounts.made,
-        EventCounts.day_tests.to_string(), EventCounts.attached_singly, EventCounts.attached_in_groups,
-        EventCounts.checked, EventCounts.edits);
+        + "\"attached_in_groups\": %d, \"no_event_entered\": %d, \"checked\": %d, \"edits\": %d },\n",
+        EventCounts.made, EventCounts.day_tests.to_string(), EventCounts.attached_singly,
+        EventCounts.attached_in_groups, EventCounts.no_event_entered, EventCounts.checked, EventCounts.edits);
     json.append_printf("  \"sql\": %s,\n", SqlCounts.to_json(10));
     json.append_printf("  \"sql_pragmas\": \"%s\",\n", DatabaseTable.bench_pragmas ?? "");
     json.append_printf("  \"time_zone\": \"%s\",\n", Application.timezone.get_identifier());

@@ -85,6 +85,12 @@ public class EventSourceCollection : ContainerSourceCollection {
     
     private void on_no_event_collection_altered(Gee.Iterable<DataObject>? added,
         Gee.Iterable<DataObject>? removed) {
+#if BENCHMARK
+        if (added != null) {
+            foreach (DataObject object in added)
+                EventCounts.no_event_entered++;
+        }
+#endif
         no_event_collection_altered();
     }
 }
@@ -97,6 +103,8 @@ public class EventCounts {
     public static int64 day_tests = 0;
     public static int attached_singly = 0;
     public static int attached_in_groups = 0;
+    // the photos and videos that went into the "No Event" collection
+    public static int no_event_entered = 0;
     // the lookups that ImportEvents checked against the walk, and its edits as a user
     public static int checked = 0;
     public static int edits = 0;
