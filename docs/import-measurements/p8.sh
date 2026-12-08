@@ -14,7 +14,7 @@
 # Mounts: /builds (shotwell-bench-builds), /corpus (shotwell-bench-corpus, read only is fine),
 # /work (a scratch volume), /bench (build-aux/bench). Environment: PAD (1: give the staged files different sizes), TEST_N (3000), EVICT (1: evict the
 # staged source from the page cache before each import), TEST_SET (corpus set of the test imports, lib60k-shuf), SETTLE_MS (2000), MONITOR (0: no library monitor), KEEP_THUMBS (1: keep the thumbnails and the database of the test imports),
-# AGAIN (1: import the files a second time), DUPES (1: a third of the files again under other names), CANCEL_AFTER_MS (cancel the test import after that long), FIX_MTIME (1: give the staged files one modification time), PERF_TEST (1: profile the test imports), PERF_MODE (dwarf or fp), PERF_SCOPE (main thread, or all), STRACE_TEST (1: the test imports under strace, for build-aux/bench/write-split.py; image shotwell-bench:p8strace).
+# AGAIN (1: import the files a second time), DUPES (1: a third of the files again under other names), CANCEL_AFTER_MS (cancel the test import after that long), FIX_MTIME (1: give the staged files one modification time), PERF_TEST (1: profile the test imports), PERF_MODE (dwarf or fp), PERF_STACK (bytes of stack a dwarf sample copies, 16384), PERF_SCOPE (main thread, or all), THREADS (1: sample each thread, with PERF_TEST or PROBE_TEST), STACKS (1: snapshots of every thread's stack, eu-stack), STRACE_TEST (1: the test imports under strace, for build-aux/bench/write-split.py; image shotwell-bench:p8strace).
 set -euo pipefail
 build="$1"; out="$2"; sizes="${3:-0 10000 30000 60000 100000}"
 TEST_N="${TEST_N:-3000}"
@@ -105,9 +105,14 @@ EOF2
             --benchmark-import="$stage" > "$out.$label.json" 2> "$out.$label.stderr.log" &
         local app=$! pid=
         for _ in $(seq 400); do pid=$(pgrep -x shotwell | head -1); [ -n "$pid" ] && break; sleep 0.02; done
+        # THREADS=1: each thread's CPU, state and wait channel every THREADS_EVERY_S (0.05 s; threads.py)
+        [ "${THREADS:-0}" = 1 ] && python3 -I /scenario/threads.py "$pid" "$out.$label.threads.jsonl" "${THREADS_EVERY_S:-0.05}" &
+        # STACKS=1: STACKS_N snapshots of every thread's stack (eu-stack), the first after STACKS_DELAY_S, then every STACKS_EVERY_S
+        [ "${STACKS:-0}" = 1 ] && ( sleep "${STACKS_DELAY_S:-1.5}"; i=0; while [ -d "/proc/$pid" ] && [ $i -lt "${STACKS_N:-8}" ]; do
+            eu-stack -p "$pid" > "$out.$label.stacks.$i.txt" 2>&1; i=$((i + 1)); sleep "${STACKS_EVERY_S:-0.4}"; done ) &
         # PERF_MODE fp: frame pointer call chains (the kernel strips the pointer authentication bits of
         # arm64 return addresses; dwarf does not); PERF_SCOPE all: every process of the machine, so the worker threads and the glycin loaders are in it (-p did not follow the threads of one run)
-        local graph=(--call-graph dwarf,16384) target=(-t "$pid")
+        local graph=(--call-graph "dwarf,${PERF_STACK:-16384}") target=(-t "$pid")
         [ "${PERF_MODE:-dwarf}" = fp ] && graph=(-g)
         [ "${PERF_SCOPE:-main}" = all ] && target=(-a)
         perf record -e cpu-clock -F 499 "${graph[@]}" "${target[@]}" -o "$run_dir/perf.data" > "$out.$label.perf.log" 2>&1 &
@@ -119,6 +124,31 @@ EOF2
         cp "$run_dir/perf.data" "$out.$label.perf.data"
         perf report -i "$run_dir/perf.data" --children --stdio -g none --sort sym 2>/dev/null | grep -E '^ +[0-9]' | head -80 > "$out.$label.perf-main-children.txt"
         perf report -i "$run_dir/perf.data" --no-children --stdio -g none --sort dso,sym 2>/dev/null | grep -E '^ +[0-9]' | head -60 > "$out.$label.perf-main-self.txt"
+    elif [ "$kind" = test ] && [ "${PROBE_TEST:-0}" = 1 ]; then
+        # the memory of the test import: the machine's vmstat and stat before and after, the transparent huge page
+        # settings, and the process's smaps_rollup every PROBE_EVERY_S (1 s; reading it holds the process's memory map lock)
+        cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag > "$out.$label.thp.txt"
+        cat /proc/vmstat > "$out.$label.vmstat0"; cat /proc/stat > "$out.$label.stat0"
+        dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress "${mon[@]}" \
+            --benchmark-import="$stage" > "$out.$label.json" 2> "$out.$label.stderr.log" &
+        local app=$! pid=
+        for _ in $(seq 400); do pid=$(pgrep -x shotwell | head -1); [ -n "$pid" ] && break; sleep 0.02; done
+        # THREADS=1: each thread's CPU, state and wait channel every THREADS_EVERY_S (0.05 s; threads.py)
+        [ "${THREADS:-0}" = 1 ] && python3 -I /scenario/threads.py "$pid" "$out.$label.threads.jsonl" "${THREADS_EVERY_S:-0.05}" &
+        # STACKS=1: STACKS_N snapshots of every thread's stack (eu-stack), the first after STACKS_DELAY_S, then every STACKS_EVERY_S
+        [ "${STACKS:-0}" = 1 ] && ( sleep "${STACKS_DELAY_S:-1.5}"; i=0; while [ -d "/proc/$pid" ] && [ $i -lt "${STACKS_N:-8}" ]; do
+            eu-stack -p "$pid" > "$out.$label.stacks.$i.txt" 2>&1; i=$((i + 1)); sleep "${STACKS_EVERY_S:-0.4}"; done ) &
+        (
+            while [ -r "/proc/$pid/smaps_rollup" ]; do
+                printf '%s ' "$(date +%s.%N)"; awk '/^(Rss|Anonymous|AnonHugePages):/ {printf "%s %s ", $1, $2}' "/proc/$pid/smaps_rollup"
+                awk '/^Threads:/ {printf "%s %s", $1, $2}' "/proc/$pid/status"; echo
+                sleep "${PROBE_EVERY_S:-1}"
+            done
+        ) > "$out.$label.probe.txt" &
+        local probe=$!
+        wait $app; status=$?
+        wait $probe
+        cat /proc/vmstat > "$out.$label.vmstat1"; cat /proc/stat > "$out.$label.stat1"
     elif [ "$kind" = test ] && [ "${STRACE_TEST:-0}" = 1 ]; then
         # the writes, opens, unlinks and syncs of every thread, with the file of each descriptor, for
         # build-aux/bench/write-split.py (image shotwell-bench:p8strace)
