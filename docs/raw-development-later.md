@@ -19,7 +19,16 @@ the corpus have a 1616×1080 preview of a much larger sensor image (measured), s
 megapixels. Whether editing and export also start from the development is likely but not yet traced in the code (a
 guess).
 
-**Lowering `MIN_EMBEDDED_SIZE` is not the answer.** It would make the 672×504 preview the photo itself.
+How it is made (read, `src/photos/RawSupport.vala`, `RawDeveloper.develop()`): the default developer is CAMERA
+(`get_default_raw_developer()`); without a camera JPEG it becomes EMBEDDED, which writes the largest preview into the
+library as a JPEG file beside the RAW file (the preview's own bytes when it is a JPEG; flattened and encoded when it is
+not, as the TIFF previews of the DNG files), reads the RAW file's metadata again (`master_reader.read_metadata()`) and
+writes it into that file. The user interface names both CAMERA and EMBEDDED "Camera". In `raw600` that is 436
+`exiv2_write_file` and 448 `exiv2_read_file` calls, and the reason the import writes 15.0 GB for 14.2 GB read
+(measured): the extra is the development files.
+
+**Lowering `MIN_EMBEDDED_SIZE` is not the answer.** It would make the 672×504 preview the photo itself, as the
+larger previews already are.
 
 ## What a full development costs, one file at a time
 
@@ -53,10 +62,9 @@ The development is kept as it is now: a file in the library and its backing row,
 
 ## Also: the second metadata read
 
-`RawDevelopment.is_embedded_available()` calls `master_reader.read_metadata()`, which reads the file's metadata from
-the disk, though the import parsed it from the bytes in memory (read). That is a likely source of the 448
-`exiv2_read_file` calls in `raw600` (measured count; the link to this call is a guess). With step 1, the choice would
-use the metadata the import already has.
+`RawDevelopment.is_embedded_available()` and the EMBEDDED and SHOTWELL developments each call
+`master_reader.read_metadata()`, which reads the file's metadata from the disk, though the import parsed it from the
+bytes in memory (read). With step 1, the import would make no development and use the metadata it already has.
 
 ## Open questions
 
