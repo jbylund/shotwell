@@ -8,7 +8,7 @@ This goal is for the engineer (or agent) who does the next round of work on the 
 
 ## The goal, in one paragraph
 
-At P8 with 12,000 files, both test machines stop at about 3,500 files/s, with the main thread about 80% busy and a third or more of the CPUs idle (measured). The main thread needs about 0.22 ms for each file, and the workers about 3.4 ms (this Mac's VM) to 4.7 ms (rhonas) of CPU, so one main thread can keep about 15 to 20 cores busy at most (arithmetic). This round cuts the main thread's work for each file where a main-thread profile shows that the work is redundant: the event attach that tells each new photo's views of an event they could not have seen yet, the event id written by an `UPDATE` right after the row's `INSERT`, the global tag index built again for each photo, and the library monitor's work on the files that the import itself writes. The aim is a lower main thread time per file at each step, and more files/s at the end.
+At P8 with 12,000 files, both test machines stop at about 3,500 files/s, with the main thread about 80% busy and a third or more of the CPUs idle (measured). The main thread needs about 0.22 ms for each file, and the workers about 3.4 ms (this Mac's VM) to 4.7 ms (rhonas) of CPU, so one main thread can keep about 15 to 20 cores busy at most (arithmetic). This round cuts the main thread's work for each file where a main-thread profile shows that the work is redundant: the event attach, which announces each new photo without its event and then tells each of the photo's views of its event one photo at a time, with the event id written by an `UPDATE` right after the row's `INSERT`; the global tag index built again for each photo, and the library monitor's work on the files that the import itself writes. The aim is a lower main thread time per file at each step, and more files/s at the end.
 
 **What an import gives does not change**: the same rows, files, events, thumbnails, reports, signals and progress, after a cancel and a crash too. What an observer is *told on the way* may change only where the owner agrees (see "Decisions").
 
@@ -52,33 +52,34 @@ Before the sidebar commit, the events branch moving each changed event took 11.1
 
 ## The steps
 
-### 1. The event attach tells only what can have been seen
+### 1. A new photo has its event when it is announced
 
-- Read, and write in the report, who listens for a photo's `metadata:event` alteration (its views, its collections, pages, the sidebar) and what each does with it, for a photo that was made in the same flush.
-- Give a photo made by the import its event without the per-photo alteration where no observer can have seen the photo without it: either give the photos their events before they are announced to the collections, or attach them with one alteration for the group, or another way that the reading shows is equal. Say which, and why.
+Now (read, `ImportHandOver.flush`, `src/import/ImportHandOver.vala:145-173`): the flush announces the photos to the global collections (`import_many`), then runs each job's `complete()`, then gives the photos their events (`Event.generate_many_events`). Between the two, a photo has no event, so the "No Event" view collection (`Event.vala:29-38`) and the No Event page (`events/EventPage.vala:147-155`) take it in; the per-photo `metadata:event` alteration of `MediaSource.set_many_to_event` (`MediaDataRepresentation.vala:300-302`) is what makes them drop it again. The owner decided (2026-12-07) that a new photo does not pass through "No Event" on its way in.
+
+- Give each new photo its event before the flush announces it: the events of the batch (the existing ones, and the new ones that `generate_many_events` makes now) are found or made before `import_many`, and the photos join them then. Read first what a job's `complete()` may do to a photo's event (a job that sets an event itself must still win), and keep that.
+- Then a new photo's `metadata:event` alteration tells no observer anything it does not know: it is not sent for a photo joining its first event in the import. A photo that moves from one event to another (not in the import) still sends it.
+- The event id is written in the row's `INSERT` where the event is known at the commit, and the flush's `UPDATE` of `event_id` is not made for those photos. Where it is not known at the commit (an event the flush makes), say how the round handles it: an `UPDATE` only for those photos, or the event made earlier. Read first whether `ImportEvents` can give the event at the commit (it is kept on the main thread).
 - `Event.on_media_added` uses one `Alteration` made once, not one parsed from a string list on each call.
-- **Done when** the observers' record is the same as the base's (or the difference is the owner's decision, see "Decisions"), the checks pass, and the main thread's ms per file is lower at a rank test (7 pairs on rhonas), with `event_set_many_to`'s share lower in a profile.
-- **Checks at this step:** the fast checks; the `events-*` sets and the events oracle; the observers' record; the camera check and the hide check.
+- **Done when:**
+  - the rows, the events, and what each view and the sidebar show at the end of every case are the same as the base's;
+  - the observers' record differs from the base's only by the photos that no longer enter and leave "No Event", and by the per-photo `metadata:event` alterations that are no longer sent; the report lists the differences;
+  - the number of `UPDATE`s of `event_id` in an import is counted before and after (a benchmark counter);
+  - the checks pass, and the main thread's ms per file is lower at a rank test (7 pairs on rhonas), with `event_set_many_to`'s share lower in a profile.
+- **Checks at this step:** the fast checks; the `events-*` sets and the events oracle; the observers' record; the crash checks and the crash series (a crash between the row and the event); the camera check and the hide check.
 
-### 2. The event id in the row's `INSERT`
-
-- When the event of a new photo is known before its row is written, the `INSERT` writes it, and the flush's `UPDATE` is not made. When it is not known (a new event, made in the flush), say how the round handles it: an `UPDATE` only for those, or the event made before the row. Read first whether `ImportEvents` can give the event at the commit (it is kept on the main thread).
-- **Done when** the rows are the same as the base's (the checks compare them), the number of `UPDATE`s of `event_id` in an import is counted before and after (a benchmark counter), and the checks pass.
-- **Checks at this step:** the fast checks; the `events-*` sets and the events oracle; the crash checks and the crash series (a crash between the row and the event).
-
-### 3. The global tag index once a batch
+### 2. The global tag index once a batch
 
 - `postprocess_imported_media()` takes the global index once for the batch, not once a photo, if the index does not change inside the loop (read, and say so); otherwise keep it as it is and say why.
 - **Done when** the tags of every case are the same as the base's (the default matrix and the cases with tags: read which sets have hierarchical tags, and make a small one if none has), and the checks pass. Measure it at P8 and in a set with tags; P8's photos have no tags, so P8 alone shows little.
 
-### 4. The library monitor and the import's own files
+### 3. The library monitor and the import's own files
 
 - Measure the monitor's whole share of the main thread at the baseline (every callback of `DirectoryMonitor` and `LibraryMonitor` in the import's window).
 - A file that the import has blacklisted is let go before the monitor's `query_info` and its map updates, if the reading shows that nothing else needs them for such a file (the monitor's view of the folder after the import, a later edit of the file by another program, the RAW developments of `shotwell-raw-dev-monitor-race`: fork issue and fix #72). Say what the reading found.
 - **Done when** the monitor's share is lower in a profile, the checks pass, and the monitor still sees a file that another program changes after the import (a test: change an imported file after the import, and the monitor reports it as before).
 - **Checks at this step:** the fast checks; the bug runs (the RAW development race); the camera check.
 
-### 5. The design notes, the comments and the report
+### 4. The design notes, the comments and the report
 
 - P10 says what the main thread does for each file now, with the profile's table.
 - Comments say what the code does now. The report, `docs/import-v2-main-thread-report.md` (see "Definition of done").
@@ -101,11 +102,11 @@ The check rules of the thumbnails round (`import-v2-thumbs-goal.md`, "Checks"), 
 
 ## Definition of done for the whole round
 
-1. Steps 1 to 5 are done, or stopped at an owner decision and said so.
+1. Steps 1 to 4 are done, or stopped at an owner decision and said so.
 2. `meson test` passes.
 3. Every check above passes where it runs, or its differences are the ones the owner decided.
 4. Faster where the work was cut, and not slower anywhere:
-   - at each of steps 1 to 4: the main thread's ms per file lower at a rank test (7 pairs on rhonas), or the step says why not;
+   - at each of steps 1 to 3: the main thread's ms per file lower at a rank test (7 pairs on rhonas), or the step says why not;
    - at the head: P8 12,000 files/s higher than `v2-main-base` (10 pairs on rhonas, rank test), the main thread's busy share, and the peak memory, with the workers' load (`threads-import.py`);
    - `jpeg24` on this Mac not slower (8 pairs).
 5. The baseline's and the head's main-thread profiles, side by side, with what the next round could target.
@@ -113,7 +114,7 @@ The check rules of the thumbnails round (`import-v2-thumbs-goal.md`, "Checks"), 
 
 ## Order
 
-Step 1 first: it is the largest share that looks redundant, and step 2 touches the same code. Then step 2, then step 3 (small, and separate). Step 4 last: it is in other code (the monitor), and it needs its own test of the monitor after an import.
+Step 1 first: it is the largest share that is redundant. Then step 2 (small, and separate). Step 3 last: it is in other code (the monitor), and it needs its own test of the monitor after an import.
 
 ## Decisions that are the owner's, not yours
 
@@ -126,9 +127,10 @@ Decided already (the earlier rounds and 2026-12-07):
 - Speed is measured at P8 12,000 with 7 pairs; P8 3,000 is not run. Speed runs go back to back with no load gate.
 - During tests on this Mac the host is quiet (`quiet.sh`). Other machines only through `lanrun`.
 - The day of an event stays as it is (fork issue jbylund/shotwell#77).
+- A new photo does not pass through "No Event" on its way in (2026-12-07): it has its event when the flush announces it, and the per-photo `metadata:event` alteration for it is not sent. The observers' record changes by that, and only by that (step 1).
 
 Still the owner's during the round:
-- **Any change in what an observer is told on the way**: fewer or other alterations, signals in another order, or a different observers' record, even when the end state is the same (steps 1 and 2).
+- **Any change in what an observer is told on the way**: fewer or other alterations, signals in another order, or a different observers' record, even when the end state is the same, beyond what step 1 is allowed (see "Decided already").
 - **Whether an event reports `metadata:time` only when its start time changes** (it reports it on every attach now). Read and measure it if step 1 shows it matters; do not change it without asking.
 - **The window's formula**: whether it stays proportional to the threads or becomes a fixed size (about 256 was enough on both machines; a guess from three settings), with the memory it holds.
 - **A rise in peak memory that the runs show to be real** (the sidebar commit showed +3% on rhonas, p=0.004, not explained).
