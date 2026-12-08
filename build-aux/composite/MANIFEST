@@ -1,0 +1,9 @@
+# The branches merged into the fork composite (joe/fork-composite) by update.sh, in this order, after upstream
+# master. A branch that upstream has all of can come out (update.sh lists them).
+
+# the import pipeline (v2), which already has the camera, sorting, view-filter, start-up, monitor, XXH3 and
+# benchmark branches
+origin/joe/import-v2-main
+
+# Thumbnail: the list of tags made when the thumbnail is exposed (fork PR #71)
+origin/joe/gitlab/thumbnail-tags-on-expose
