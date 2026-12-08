@@ -907,6 +907,49 @@ private void test_reparent_without_selection() {
     h.check(!h.failed, "reparent_without_selection");
 }
 
+// A reparent to the parent the entry has: the entry keeps its row, and moves among its siblings only when
+// its order says so (entry_moved), never through a removal and an insertion (entry_reparented)
+private void test_reparent_to_same_parent() {
+    Harness h = new_harness();
+    MBranch a = h.add_branch(0);
+    MNode g = h.add(a, a.root, new TestGroup(1));
+    h.add(a, g, new TestLeaf(10));
+    MNode x2 = h.add(a, g, new TestLeaf(20));
+    h.add(a, g, new TestLeaf(30));
+    h.verify_structure();
+    h.select(x2);
+    int reparented = 0;
+    int moved = 0;
+    a.branch.entry_reparented.connect(() => reparented++);
+    a.branch.entry_moved.connect(() => moved++);
+
+    // still in order: nothing changes
+    h.selected_log.clear();
+    a.branch.reparent(g.entry, x2.entry);
+    h.verify_structure();
+    h.check(reparented == 0 && moved == 0, "in order: %d reparented, %d moved".printf(reparented, moved));
+    h.check(h.selected_log.size == 0, "in order: the selection was set again");
+    h.resync_selection(true);
+
+    // its order changed: it moves to the end, and stays selected
+    x2.entry.order = 35;
+    a.branch.reparent(g.entry, x2.entry);
+    h.verify_structure();
+    h.check(reparented == 0 && moved == 1, "moved: %d reparented, %d moved".printf(reparented, moved));
+    h.check(h.path_of.get(x2.entry.name) == "0:0:2", "x2 is last below g: %s".printf(h.path_of.get(x2.entry.name)));
+    h.resync_selection(true);
+
+    // to the first place
+    x2.entry.order = 5;
+    a.branch.reparent(g.entry, x2.entry);
+    h.verify_structure();
+    h.check(reparented == 0 && moved == 2, "first: %d reparented, %d moved".printf(reparented, moved));
+    h.check(h.path_of.get(x2.entry.name) == "0:0:0", "x2 is first below g: %s".printf(h.path_of.get(x2.entry.name)));
+    h.resync_selection(true);
+    h.verify_lookups(h.pool);
+    h.check(!h.failed, "reparent_to_same_parent");
+}
+
 private void test_move_and_reorder() {
     Harness h = new_harness();
     MBranch a = h.add_branch(0);
@@ -1270,6 +1313,7 @@ private int main(string[] args) {
     Test.add_func("/sidebar/tree/remove", test_remove);
     Test.add_func("/sidebar/tree/reparent", test_reparent);
     Test.add_func("/sidebar/tree/reparent_without_selection", test_reparent_without_selection);
+    Test.add_func("/sidebar/tree/reparent_to_same_parent", test_reparent_to_same_parent);
     Test.add_func("/sidebar/tree/move_and_reorder", test_move_and_reorder);
     Test.add_func("/sidebar/tree/show_and_hide_branches", test_show_and_hide_branches);
     Test.add_func("/sidebar/tree/prune_branch", test_prune_branch);

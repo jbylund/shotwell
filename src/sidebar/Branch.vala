@@ -132,6 +132,26 @@ public class Sidebar.Branch : Object {
         public bool reorder_child(Node child) {
             assert(children != null);
             
+            // A child still in order against its two neighbours leaves the set sorted, so the set stays as it is
+            Node? before = null;
+            Node? after = null;
+            bool found = false;
+            foreach (Node c in children) {
+                if (found) {
+                    after = c;
+                    
+                    break;
+                }
+                if (c == child)
+                    found = true;
+                else
+                    before = c;
+            }
+            assert(found);
+            if ((before == null || comparator_wrapper(before, child) < 0)
+                && (after == null || comparator_wrapper(child, after) < 0))
+                return false;
+            
             int old_index = index_of_by_reference(child);
             assert(old_index >= 0);
             
@@ -291,6 +311,15 @@ public class Sidebar.Branch : Object {
         Node new_parent_node = map.get(new_parent);
         
         assert(entry_node.parent != null);
+        
+        // the same parent: the entry only takes its place among its siblings
+        if (entry_node.parent == new_parent_node) {
+            if (new_parent_node.reorder_child(entry_node))
+                entry_moved(entry);
+            
+            return;
+        }
+        
         Sidebar.Entry old_parent = entry_node.parent.entry;
         
         entry_node.parent.remove_child(entry_node);
