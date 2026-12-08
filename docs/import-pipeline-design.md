@@ -267,6 +267,26 @@ are for the machine above and are to be measured again on others.
   file is the one its worker chose and developed (`RawDevelopment.make()`): the committer gives that development
   to the photo as it is (`Photo.set_import_development()`), so no photo is developed on the main thread at
   import.
+- **As built (2026-12-07), the flush and the main thread's share.** The flush gives the batch's photos their events
+  before it announces them (`Event.generate_many_events()`, then `import_many()`): each photo joins its event
+  unannounced (`MediaSource.join_many_unannounced()`), so no photo passes through "No Event" and no per-photo
+  `metadata:event` alteration is sent. The event id is still written by one `UPDATE` a photo at the flush, not in the
+  row's `INSERT`: the event is decided at the flush, after the user may have edited the events. The tag index is
+  made once for the photos with keywords of a batch, and again only if they added tags. At P8 (12,000 files into
+  100,000, rhonas) the main thread's callbacks take 0.156 ms a file, 59% of the import (0.202 ms and 76% before,
+  measured), and the main thread's samples in the import are:
+
+  | What | Share |
+  |---|---|
+  | The flush (events 4.3, `import_many` 7.4, the events branch 2.5, the rest) | 24.9% |
+  | The delivery tick (`INSERT` 9.7, duplicate query 4.8, the tick's commit 3.6, items freed 2.7) | 24.2% |
+  | The main loop with nothing named below (wakes for the delivery, a guess) | 17.1% |
+  | GTK's frame clock (the benchmark's software renderer) | 13.9% |
+  | The library monitor (start-up walk 5.4, events 4.4, info completions 3.9) | 13.7% |
+  | The rest | 6.2% |
+
+  The main thread uses about as much CPU as before (0.78 CPUs): what the callbacks free goes to the monitor's
+  deferred work and to the main loop's wakes (`import-v2-main-thread-report.md`).
 
 ### P11. The result does not depend on the timing
 
@@ -343,6 +363,15 @@ are for the machine above and are to be measured again on others.
   in place, under its claimed name, so no temporary file is left next to it: the copy with
   `FileUtils.set_contents_full()` and `NONE`, a thumbnail with its own `open()` and `write()`
   (`set_contents_full()` made P8 7% slower for the thumbnails, `import-v2-safe-report.md`, step 3).
+- **As built (2026-12-07), the monitor.** A file that the import writes as a new file of the library (the copy,
+  and a pair's camera JPEG, named by `LibraryFiles.claim_unit()`) is held: `LibraryMonitor.blacklist_new_file()` puts it on
+  the blacklist and in a set of held files. The monitor drops a held file's events (all but a move) before it asks
+  for the file's info or looks at its map (`DirectoryMonitor.is_held()`). When the file leaves the blacklist (5 s
+  after the photo is in the collections), the monitor asks for its info once (`DirectoryMonitor.reread()`) and puts
+  it in its map, so that an edit by another program after that is seen as before (measured: three files edited
+  after an import into a library of 12,000 give the same result as without the hold). At P8 (3,000 files, the Mac)
+  592 of the 618 events in the import's window are dropped (measured). Other blacklisted files (an edit of the
+  program's own, a rename) are not held, and a RAW development is not blacklisted: their events are read as before.
 
 ### P17. One failure does not stop the others
 
