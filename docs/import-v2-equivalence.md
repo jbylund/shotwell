@@ -10,7 +10,7 @@ The commit stage and the writer of the v2 import (`joe/import-v2`) were checked 
 | `corrupt-jpeg` | a good JPEG, a JPEG cut in half, one cut after its header, one with garbage in the scan, a file that is not a JPEG |
 | `synth-video` | videos, and a duplicate of one |
 | `real3k` | 3,000 real photos |
-| `raw600`, `rawjpeg600` | 600 RAW files of 11 cameras (545 are imported; 55 of one model are not, in both imports), 300 RAW+JPEG pairs |
+| `raw600`, `rawjpeg600` | 600 RAW files of 18 cameras, 600 RAW+JPEG pairs (until 2026-12-08, 11 cameras and 545 imported: the 55 CR3 files could not be read; see `build-aux/bench/README.md`) |
 | `SHOTWELL_FAIL_EVERY=7`, `SHOTWELL_SKIP_EVERY=11`, `SHOTWELL_FAIL_EVERY=5` on pairs | failures of some of the files |
 | 1 hash thread and 1 worker, 8 and 32 | the number of threads does not change what is made |
 | each of the above with `SHOTWELL_BENCHMARK_LAZY_JOBS=1` (5 cases) | files that a job makes when its turn comes, one at a time, with the associated JPEG of a pair, as the import from a camera does: the files are copied into the library by the job, as the camera downloads them. There is no camera here; this is the stand-in for the code that is used for one |

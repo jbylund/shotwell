@@ -13,6 +13,12 @@
 #   corpus.py make SEED N --pairs-only
 #                                    use only the samples marked make_jpeg_pair, so that every
 #                                    shot is a RAW+JPEG pair; the set is sSEED-nN-pairs
+#   corpus.py raw-sets N             make /corpus/sets/rawN (N RAW files) and rawjpegN (the same
+#                                    RAW files, hard links, each with a developed JPEG beside it)
+#
+# make leaves out the samples marked "shot_sets": false. raw-sets takes the other samples in
+# turn by file name, and in the turn of the CR3 sample it takes all the CR3 samples in turn, so
+# adding a CR3 sample changes only the CR3 files of rawN.
 #
 # A "shot" is one copy of a sample. Samples marked make_jpeg_pair in the manifest also get a
 # JPEG sibling with the same basename (made from the largest embedded preview), so N shots can
@@ -197,6 +203,7 @@ def make(seed, n, only=None, pairs_only=False):
     samples = load_manifest(os.path.join(SAMPLES, "manifest.json"))
     if only:
         samples = [s for s in samples if only in s["file"]]
+    samples = [s for s in samples if s.get("shot_sets", True)]
     if pairs_only:
         samples = [s for s in samples if s.get("make_jpeg_pair")]
     os.makedirs(DERIVED, exist_ok=True)
@@ -284,6 +291,92 @@ def make(seed, n, only=None, pairs_only=False):
     print(name)
 
 
+# dcraw_emu with the settings of GRaw.Processor.configure_for_rgb_display(false): camera and auto white balance, no
+# auto brightness, sRGB, quality 2, gamma 1/2.4 and 12.92, 8 bits.
+DEVELOP = ("dcraw_emu", "-w", "-a", "-W", "-o", "1", "-q", "2", "-g", "2.4", "12.92", "-Z", "-")
+
+
+def developed_jpeg(sample_file):
+    """The developed JPEG of a sample: the scenes set's dev_STEM.JPG, or one made once into DERIVED."""
+    stem = os.path.splitext(sample_file)[0]
+    scene = os.path.join(SETS, "scenes", "photos", "dev_%s.JPG" % stem)
+    if os.path.exists(scene):
+        return scene
+    dest = os.path.join(DERIVED, "dev_%s.JPG" % stem)
+    if os.path.exists(dest):
+        return dest
+    os.makedirs(DERIVED, exist_ok=True)
+    tool = os.path.join(DERIVED, "ppm2jpg")
+    if not os.path.exists(tool):
+        run("gcc", "-O2", "-o", tool, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ppm2jpg.c"), "-ljpeg")
+    tmp = dest + ".part"
+    develop = subprocess.Popen(DEVELOP + (os.path.join(SAMPLES, sample_file),), stdout=subprocess.PIPE)
+    encode = subprocess.run((tool, "90", tmp), stdin=develop.stdout)
+    develop.stdout.close()
+    if develop.wait() != 0 or encode.returncode != 0:
+        raise RuntimeError("developing %s failed (dcraw_emu %d, ppm2jpg %d)" % (sample_file, develop.returncode,
+                                                                                encode.returncode))
+    os.replace(tmp, dest)
+    print("made    %s" % dest, file=sys.stderr)
+    return dest
+
+
+def raw_sets(n):
+    """rawN and rawjpegN. Each copy gets 16 to 4,095 random bytes after the end of its file, so every file has its own
+    hash and size: after the end of the TIFF structure, which readers never look at, or in a top-level ISO-BMFF "free"
+    box for a CR3 file. The files of the other formats are the same as those of the first rawN (2026-11-30)."""
+    samples = load_manifest(os.path.join(SAMPLES, "manifest.json"))
+    turns = sorted(s["file"] for s in samples if s.get("shot_sets", True))
+    cr3 = sorted(s["file"] for s in samples if s["file"].lower().endswith(".cr3"))
+    for f in cr3 + turns:
+        if not libraw_identify(os.path.join(SAMPLES, f))["ok"]:
+            raise RuntimeError("libraw cannot open the sample %s" % f)
+    raw_name, pair_name = "raw%d" % n, "rawjpeg%d" % n
+    raw_tmp, pair_tmp = os.path.join(SETS, raw_name + ".tmp"), os.path.join(SETS, pair_name + ".tmp")
+    for d in (raw_tmp, pair_tmp):
+        if os.path.exists(d):
+            raise RuntimeError("%s is left from an earlier run; remove it first" % d)
+    raw_dir, pair_dir = os.path.join(raw_tmp, "photos", "DCIM"), os.path.join(pair_tmp, "photos", "DCIM")
+    os.makedirs(raw_dir)
+    os.makedirs(pair_dir)
+    rnd = random.Random(11)
+    t0 = datetime(2013, 1, 1, 9, 0, 0)
+    data = {}
+    index = []
+    for i in range(n):
+        sample = turns[i % len(turns)]
+        if sample.lower().endswith(".cr3"):
+            sample = cr3[(i // len(turns)) % len(cr3)]
+        ext = os.path.splitext(sample)[1]
+        if sample not in data:
+            data[sample] = open(os.path.join(SAMPLES, sample), "rb").read()
+            data["jpeg " + sample] = open(developed_jpeg(sample), "rb").read()
+        tail = rnd.randbytes(rnd.randrange(16, 4096))
+        if ext.lower() == ".cr3":
+            tail = (8 + len(tail)).to_bytes(4, "big") + b"free" + tail
+        name = "IMG_%06d" % i
+        ts = (t0 + timedelta(seconds=i * 211)).timestamp()
+        raw = os.path.join(raw_dir, name + ext)
+        with open(raw, "wb") as f:
+            f.write(data[sample] + tail)
+        os.utime(raw, (ts, ts))
+        os.link(raw, os.path.join(pair_dir, name + ext))
+        jpeg = os.path.join(pair_dir, name + ".JPG")
+        with open(jpeg, "wb") as f:
+            f.write(data["jpeg " + sample] + rnd.randbytes(rnd.randrange(16, 4096)))
+        os.utime(jpeg, (ts, ts))
+        index.append((name + ext, sample))
+        if not libraw_identify(raw)["ok"]:
+            raise RuntimeError("libraw cannot open %s (from %s)" % (raw, sample))
+    for d in (raw_tmp, pair_tmp):
+        with open(os.path.join(d, "index.tsv"), "w") as f:
+            for row in index:
+                f.write("\t".join(row) + "\n")
+        shutil.copy(os.path.join(SAMPLES, "manifest.json"), os.path.join(d, "manifest.json"))
+    print("made %s and %s: %d RAW files of %d samples; move them over %s and %s" % (
+        raw_tmp, pair_tmp, n, len(set(s for _, s in index)), raw_name, pair_name), file=sys.stderr)
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__ or "see the header of this file", file=sys.stderr)
@@ -293,6 +386,8 @@ def main():
         fetch(sys.argv[2])
     elif cmd == "inspect":
         inspect(sys.argv[2] if len(sys.argv) > 2 else None)
+    elif cmd == "raw-sets":
+        raw_sets(int(sys.argv[2]))
     elif cmd == "make":
         rest = sys.argv[4:]
         pairs_only = "--pairs-only" in rest

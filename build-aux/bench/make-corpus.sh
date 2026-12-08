@@ -11,6 +11,8 @@
 #                                                 only the samples that get a JPEG sibling, so
 #                                                 every shot is a RAW+JPEG pair: set sSEED-nN-pairs
 #   build-aux/bench/make-corpus.sh --inspect      preview sizes, libraw support, exiv2 writability
+#   build-aux/bench/make-corpus.sh --raw-sets N   the sets rawN and rawjpegN, made as rawN.tmp and
+#                                                 rawjpegN.tmp, to be moved over the old ones by hand
 #
 # The set is /corpus/sets/sSEED-nN inside the volume; run.sh takes its name with --set.
 # Keep the corpus on a volume: on macOS a bind mount goes through virtiofs, which makes IO
@@ -36,6 +38,11 @@ docker_run python3 -I /bench/corpus.py fetch /bench/corpus-manifest.json
 
 if [ "${1:-}" = "--inspect" ]; then
     docker_run python3 -I /bench/corpus.py inspect
+    exit 0
+fi
+
+if [ "${1:-}" = "--raw-sets" ]; then
+    docker_run python3 -I /bench/corpus.py raw-sets "${2:?--raw-sets needs the number of RAW files}"
     exit 0
 fi
 
