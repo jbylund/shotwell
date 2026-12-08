@@ -310,24 +310,32 @@ public class ThumbnailCache : Object {
     // supplied image file.
     public static void generate_for_photo(Thumbnails thumbnails, PhotoFileReader reader,
         Orientation orientation, Dimensions original_dim) throws Error {
-        // Taking advantage of Size's values matching their pixel size
+        // The largest thumbnail is made straight from the image and each of the smaller ones from
+        // the one before it, so that the scaling reads as few pixels as possible. The sizes are
+        // those of the thumbnails that used to be scaled from an image of twice the size of BIG
+        // (which is no longer made), so that they stay the same to the pixel.
         Size max_size = Size.BIG * 2;
-        Dimensions dim = max_size.get_scaling().get_scaled_dimensions(original_dim);
-        Gdk.Pixbuf? largest_thumbnail = null;
+        Dimensions rotated_dim = orientation.rotate_dimensions(
+            max_size.get_scaling().get_scaled_dimensions(original_dim));
+        
+        Dimensions dim = ALL_SIZES[0].get_scaling().get_scaled_dimensions(original_dim);
+        Gdk.Pixbuf? current = null;
         try {
-            largest_thumbnail = reader.scaled_read(original_dim, dim);
+            current = reader.scaled_read(original_dim, dim);
         } catch (Error err) {
             // if the scaled read generated an error, catch it and try to do an unscaled read
             // followed by a downsample. If the call to unscaled_read() below throws an error,
             // just propagate it up to the caller
-            largest_thumbnail = reader.unscaled_read();
+            current = reader.unscaled_read();
         }
-        largest_thumbnail = orientation.rotate_pixbuf(largest_thumbnail);
-        Dimensions largest_thumb_dimensions = Dimensions.for_pixbuf(largest_thumbnail);
-
+        current = orientation.rotate_pixbuf(current);
+        
         foreach (Size size in ALL_SIZES) {
-            dim = size.get_scaling().get_scaled_dimensions(largest_thumb_dimensions);
-            thumbnails.set(size, largest_thumbnail.scale_simple(dim.width, dim.height, Gdk.InterpType.HYPER));
+            dim = size.get_scaling().get_scaled_dimensions(rotated_dim);
+            if (!dim.equals(Dimensions.for_pixbuf(current)))
+                current = current.scale_simple(dim.width, dim.height, DEFAULT_INTERP);
+            
+            thumbnails.set(size, current);
         }
     }
     
