@@ -192,11 +192,11 @@ public class ImportWritten {
 // The work of the pipeline's workers (ImportStages): the analysis of a file from its bytes, and its copy into the
 // library.
 public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, ImportWritten> {
-    // Measured: a cold NVMe disk gives 6 GB/s to 4 read threads and 3.5 to one (commit 059fd057). The workers wait for
-    // the disk when they copy, so there are 1.5 for each processor: 36 against 17 gave 575 to 615 JPEG files/s and 5%
-    // more for RAW files (commit e4ad3e9c). The budget of 2 GB (about 80 RAW files of 25 MB) was not measured against
-    // other values.
-    private const int READ_THREADS = 4;
+    // The values of the fork composite, from a sweep of readers 4, 8, 16 against workers 9 to 54 on an 18-CPU machine
+    // (docs/import-pipeline-design.md, P14): 4 readers were the slowest or tied for RAW files and 8 as fast as 16;
+    // JPEG files are fastest with workers = CPUs, RAW files need at least that, so there are 2 more than the CPUs.
+    // The budget of 2 GB (about 80 RAW files of 25 MB) was not measured against other values.
+    private const int READ_THREADS = 8;
     private const int64 BUDGET_MB = 2048;
     // a file above this is streamed and not held (FileFacts); the GFX100's RAW files (about 256 MB) are held
     private const int64 LARGE_FILE_MB = 512;
@@ -230,7 +230,7 @@ public class LibraryImportStages : ImportStages<ImportRequest, ImportAnalysis, I
     }
     
     private static int get_work_threads() {
-        return int.max(1, (int) get_num_processors() * 3 / 2);
+        return (int) get_num_processors() + 2;
     }
     
     // A value of the pipeline, or in a benchmark build the one that `variable` gives
