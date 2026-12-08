@@ -187,6 +187,9 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     // The media of all the events, while Event.init() makes the events; null otherwise.
     private static Gee.ArrayList<EventMediaIndex>? startup_media = null;
+    // what an event tells when media join it or leave it
+    private static Alteration media_added = new Alteration.from_list("contents:added, metadata:time");
+    private static Alteration media_removed = new Alteration.from_list("contents:removed, metadata:time");
     
     private EventID event_id;
     private string? raw_name;
@@ -411,7 +414,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         global.notify_container_contents_added(this, media, relinking);
         global.notify_container_contents_altered(this, media, relinking, null, false);
         
-        notify_altered(new Alteration.from_list("contents:added, metadata:time"));
+        notify_altered(media_added);
     }
     
     // Event needs to know whenever a media source is removed from the system to update the event
@@ -442,7 +445,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             return;
         }
         
-        notify_altered(new Alteration.from_list("contents:removed, metadata:time"));
+        notify_altered(media_removed);
     }
     
     private void on_media_destroyed(DataSource source) {
