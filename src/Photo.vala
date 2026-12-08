@@ -4635,12 +4635,13 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
     // This method adds the photos to the Tags (keywords) that were discovered during import.
     public override void postprocess_imported_media(Gee.Collection<MediaSource> media_sources) {
         Gee.HashMultiMap<Tag, LibraryPhoto> map = new Gee.HashMultiMap<Tag, LibraryPhoto>();
+        // an index of all the htags in the application: made for the first photo with keywords, and again for a later
+        // one when the photos before it added tags (Tag.for_path())
+        HierarchicalTagIndex? global_index = null;
+        int indexed_tags = 0;
         foreach (MediaSource media in media_sources) {
             LibraryPhoto photo = (LibraryPhoto) media;
             Gee.Set<string>? hierarchical_keywords = photo.get_import_hierarchical_keywords();
-            
-            // get an index of all the htags in the application
-            HierarchicalTagIndex global_index = HierarchicalTagIndex.get_global_index();
             
             // if any hierarchical tag information is available, process it first. hierarchical tag
             // information must be processed first to avoid tag duplication, since most photo
@@ -4654,6 +4655,10 @@ public class LibraryPhotoSourceCollection : MediaSourceCollection {
             }
             
             if (photo.get_import_keywords() != null) {
+                if (global_index == null || Tag.global.get_count() != indexed_tags) {
+                    global_index = HierarchicalTagIndex.get_global_index();
+                    indexed_tags = Tag.global.get_count();
+                }
                 foreach (string keyword in photo.get_import_keywords()) {
                     if (htag_index != null && htag_index.is_tag_in_index(keyword))
                         continue;
