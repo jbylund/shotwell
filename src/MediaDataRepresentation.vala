@@ -304,6 +304,21 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
         controller.commit();
     }
     
+    // `media_sources` join `event` before they are announced to their collections (Event.generate_many_events()): no
+    // observer has seen them without it, so none is told of it
+    public static void join_many_unannounced(Gee.Collection<MediaSource> media_sources, Event event) {
+        EventID event_id = event.get_event_id();
+        foreach (MediaSource media in media_sources) {
+            assert(media.event == null);
+            media.set_event_id(event_id);
+            media.event = event;
+        }
+        event.attach_many(media_sources);
+#if BENCHMARK
+        EventCounts.attached_in_groups += media_sources.size;
+#endif
+    }
+    
     public abstract DateTime? get_exposure_time();
 
     // The exposure time as seconds since the epoch, or int64.MIN if there is none. The exposure

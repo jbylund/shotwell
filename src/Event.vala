@@ -693,7 +693,8 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     }
     
     // Each of `sources` without an event joins the event of `events` whose day holds its time, or a new one; the
-    // photos of each event join it in one call, the events in the order of their first photo
+    // photos of each event join it in one call, the events in the order of their first photo. The sources are new ones
+    // that are not announced yet (ImportHandOver.flush()): each has its event when it is, and none is told of it.
     public static void generate_many_events(Gee.Collection<MediaSource> sources, ImportEvents events) {
         Gee.Collection<Event> to_add = new Gee.ArrayList<Event>();
         Gee.List<Event> joined = new Gee.ArrayList<Event>();
@@ -739,8 +740,13 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             events.join(event, exposure_time);
         }
         
-        foreach (Event event in joined)
-            set_many_to(joining.get(event), event);
+        foreach (Event event in joined) {
+            Gee.List<MediaSource> group = joining.get(event);
+            MediaSource.join_many_unannounced(group, event);
+            // a new event's first photo is its primary source, as its row says (EventTable.create())
+            if (to_add.contains(event))
+                event.take_primary_source(group[0]);
+        }
 #if BENCHMARK
         events.check_all();
 #endif
@@ -917,6 +923,14 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
 
     public MediaSource get_primary_source() {
         return primary_source;
+    }
+    
+    // An event made for a source that is not in its collection yet finds no primary source when it is made: it takes
+    // the source when the source has joined it (generate_many_events())
+    private void take_primary_source(MediaSource source) {
+        assert(view.has_view_for_source(source));
+        primary_source = source;
+        primary_source.thumbnail_altered.connect(on_primary_thumbnail_altered);
     }
     
     public bool set_primary_source(MediaSource source) {

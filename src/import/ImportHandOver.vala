@@ -139,7 +139,13 @@ public class ImportHandOver {
         Event.global.freeze_notifications();
         Tag.global.freeze_notifications();
 
+        // the sources join their events before they are announced, so that none is seen without its event
 #if BENCHMARK
+        var events_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_EVENTS); events_scope.start();
+#endif
+        Event.generate_many_events(all, import_roll.events);
+#if BENCHMARK
+        events_scope = null;
         var import_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_IMPORT_MANY); import_scope.start();
 #endif
         LibraryPhoto.global.import_many(photos);
@@ -164,15 +170,6 @@ public class ImportHandOver {
         }
 #if BENCHMARK
         complete_scope = null;
-#endif
-        
-        // generate events for MediaSources not yet assigned
-#if BENCHMARK
-        var events_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_FLUSH_EVENTS); events_scope.start();
-#endif
-        Event.generate_many_events(all, import_roll.events);
-#if BENCHMARK
-        events_scope = null;
 #endif
 
 #if BENCHMARK
