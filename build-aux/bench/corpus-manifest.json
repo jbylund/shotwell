@@ -1,5 +1,5 @@
 {
-  "comment": "Benchmark corpus samples. make-corpus.sh downloads them into a docker volume, never into the source tree. All files come from https://raw.pixls.us/ and their uploaders dedicated them to the public domain under CC0-1.0 (licence column of https://raw.pixls.us/json/getrepository.php?set=all).",
+  "comment": "Benchmark corpus samples. make-corpus.sh downloads them into a docker volume, never into the source tree. All files come from https://raw.pixls.us/ and their uploaders dedicated them to the public domain under CC0-1.0 (licence column of https://raw.pixls.us/json/getrepository.php?set=all). Samples with shot_sets false are left out of the sSEED-nN sets (corpus.py make) and used only by corpus.py raw-sets.",
   "samples": [
     {
       "file": "Olympus_E-M1MarkIII.ORF",
@@ -154,6 +154,111 @@
       "sha256": "6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6",
       "make_jpeg_pair": false,
       "why": "phone DNG"
+    },
+    {
+      "file": "Canon_EOS_M50_CRAW.CR3",
+      "make": "Canon",
+      "model": "EOS M50",
+      "mode": "CRAW (3:2)",
+      "megapixels": 24,
+      "licence": "CC0-1.0",
+      "uploaded": "2018-07-01",
+      "source": "raw.pixls.us id 2663",
+      "url": "https://raw.pixls.us/getfile.php/2663/nice/Canon%20-%20EOS%20M50%20-%20CRAW%20%283%3A2%29.CR3",
+      "sha256": "15384b775867ec4c42b11882837f1e368cedc0561832ffab271221e6bb80be4c",
+      "make_jpeg_pair": false,
+      "shot_sets": false,
+      "why": "CR3 C-RAW (lossy), the first CR3 body (2018), APS-C"
+    },
+    {
+      "file": "Canon_EOS_90D.CR3",
+      "make": "Canon",
+      "model": "EOS 90D",
+      "mode": "3:2",
+      "megapixels": 32.29,
+      "licence": "CC0-1.0",
+      "uploaded": "2021-05-12",
+      "source": "raw.pixls.us id 4649",
+      "url": "https://raw.pixls.us/getfile.php/4649/nice/Canon%20-%20EOS%2090D%20-%203%3A2.CR3",
+      "sha256": "e47981d90142291a2bd7ba5a3dea51a25fff72ad3dad83dd2d2698f3ef5f59a8",
+      "make_jpeg_pair": false,
+      "shot_sets": false,
+      "why": "CR3 from a DSLR, 32 MP APS-C"
+    },
+    {
+      "file": "Canon_EOS_R5.CR3",
+      "make": "Canon",
+      "model": "EOS R5",
+      "mode": "3:2",
+      "megapixels": 44.76,
+      "licence": "CC0-1.0",
+      "uploaded": "2021-05-19",
+      "source": "raw.pixls.us id 4694",
+      "url": "https://raw.pixls.us/getfile.php/4694/nice/Canon%20-%20EOS%20R5%20-%203%3A2.CR3",
+      "sha256": "21430c36387efe65bd09ac0fcd724bfd959d93dd391ec811a1b741c8663becb5",
+      "make_jpeg_pair": false,
+      "shot_sets": false,
+      "why": "CR3, 45 MP full frame, the largest CR3 of the set"
+    },
+    {
+      "file": "Canon_EOS_R7.CR3",
+      "make": "Canon",
+      "model": "EOS R7",
+      "mode": "3:2",
+      "megapixels": 32.29,
+      "licence": "CC0-1.0",
+      "uploaded": "2022-06-26",
+      "source": "raw.pixls.us id 5633",
+      "url": "https://raw.pixls.us/getfile.php/5633/nice/Canon%20-%20EOS%20R7%20-%203%3A2.CR3",
+      "sha256": "887439cb1a45becd6a5c85fe75ae10e6c520a9f13a8b9ed077c6cf5d7c37700c",
+      "make_jpeg_pair": false,
+      "shot_sets": false,
+      "why": "CR3, 32 MP APS-C mirrorless"
+    },
+    {
+      "file": "Canon_PowerShot_G7_X_Mark_III.CR3",
+      "make": "Canon",
+      "model": "PowerShot G7 X Mark III",
+      "mode": "3:2",
+      "megapixels": 19.96,
+      "licence": "CC0-1.0",
+      "uploaded": "2022-10-21",
+      "source": "raw.pixls.us id 6053",
+      "url": "https://raw.pixls.us/getfile.php/6053/nice/Canon%20-%20PowerShot%20G7%20X%20Mark%20III%20-%203%3A2.CR3",
+      "sha256": "63ce623055dd2ac7374e0b1c645a4eabc7e181cd12c2039625f64b4e63a5ee86",
+      "make_jpeg_pair": false,
+      "shot_sets": false,
+      "why": "CR3 from a compact, 20 MP 1-inch"
+    },
+    {
+      "file": "Canon_EOS_R8.CR3",
+      "make": "Canon",
+      "model": "EOS R8",
+      "mode": "3:2",
+      "megapixels": 24,
+      "licence": "CC0-1.0",
+      "uploaded": "2023-05-20",
+      "source": "raw.pixls.us id 6585",
+      "url": "https://raw.pixls.us/getfile.php/6585/nice/Canon%20-%20EOS%20R8%20-%203%3A2.CR3",
+      "sha256": "7d5c6dbb11ff7e6ee58715d90a20f5d801e8b103f4711ff6ea329ceafcef254c",
+      "make_jpeg_pair": false,
+      "shot_sets": false,
+      "why": "CR3 whose full-size preview libraw 0.21 does not find (thumb 0 x 0) and whose largest exiv2 preview is application/octet-stream"
+    },
+    {
+      "file": "Canon_EOS_R50.CR3",
+      "make": "Canon",
+      "model": "EOS R50",
+      "mode": "RAW (3:2)",
+      "megapixels": 24,
+      "licence": "CC0-1.0",
+      "uploaded": "2023-06-22",
+      "source": "raw.pixls.us id 6647",
+      "url": "https://raw.pixls.us/getfile.php/6647/nice/Canon%20-%20EOS%20R50%20-%20RAW%20%283%3A2%29.CR3",
+      "sha256": "979d27717906ce0d7b66132a68eb01cf63d22388de1808239ee65991184540c5",
+      "make_jpeg_pair": false,
+      "shot_sets": false,
+      "why": "CR3, 24 MP APS-C, 2023"
     }
   ]
 }

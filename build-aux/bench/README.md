@@ -190,6 +190,17 @@ four paired samples only, so that every shot is a RAW+JPEG pair (N shots, 2N fil
 writability of the samples. The downloaded files stay in the volume and are only read by
 exiv2 and libraw.
 
+`make-corpus.sh --raw-sets N` makes `rawN` (N RAW files) and `rawjpegN` (the same RAW files,
+hard links, each with a developed JPEG of the same name beside it), as `rawN.tmp` and
+`rawjpegN.tmp`, to be moved over the old sets by hand. It takes the samples in turn, and in the
+CR3 sample's turn all the CR3 samples in turn; those other than the EOS R6 are marked
+`"shot_sets": false` and are left out of the `sSEED-nN` sets, which stay as they were. Each copy
+gets random bytes after its end (in a `free` box for CR3). The developed JPEG is the `scenes`
+set's `dev_STEM.JPG`, or one made once into `/corpus/derived` with `dcraw_emu` and
+`ppm2jpg.c`. `raw600` and `rawjpeg600` were made again this way on 2026-12-08: before, their 55
+CR3 files had the random bytes without a box and could not be read, so 545 of 600 imported;
+all their other files are the same bytes.
+
 The default N is 99 (9 cycles of 11 samples). It was chosen once so that the baseline
 `sd-slow` import takes about 60 s on the reference machine. Do not change it, so that results
 stay comparable.
@@ -202,6 +213,7 @@ stay comparable.
 | `build.sh` | host | builds a ref or a worktree with `-Dbenchmark=true`, optionally merged with the benchmark branch |
 | `build-in-container.sh` | container | meson setup, ninja, optionally meson test |
 | `make-corpus.sh`, `corpus.py` | host, container | downloads the samples and makes a corpus set |
+| `ppm2jpg.c` | container | a PPM as a JPEG file, for `corpus.py raw-sets` |
 | `run.sh` | host | one run in a mode, with throttle and sandbox options |
 | `run-in-container.sh` | container | lower bound, weston, D-Bus, the import, merge |
 | `evict.py` | container | drops files from the page cache |

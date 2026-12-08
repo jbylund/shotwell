@@ -5,7 +5,7 @@ code) or a guess.
 
 ## Why
 
-**The import spends most of a RAW set's CPU on a few files.** In `raw600` (600 RAW files, 545 imported), 55 files
+**The import spends most of a RAW set's CPU on a few files.** In `raw600` as it was before 2026-12-08 (600 RAW files, 545 imported), 55 files
 are developed during the import: `libraw_unpack` 12.1 s, `libraw_process` 10.0 s and `glycin_encode_jpeg` 16.1 s of
 CPU, about 40 of the run's 58 CPU seconds (measured, the fork composite on the Mac's bench container, 18 CPUs). The
 other 490 files cost about 18 CPU seconds. Those 55 are one camera's DNG files whose largest embedded preview is a
@@ -30,8 +30,8 @@ writes it into that file. The user interface names both CAMERA and EMBEDDED "Cam
 larger previews already are.
 
 **The corpus's previews, against the full development.** The largest embedded preview (`exiv2 -pp`) and libraw's
-output size (`raw-identify -v`) of each RAW file in `raw600` (measured, 2026-12-08; `rawjpeg600` has the same RAW
-files):
+output size (`raw-identify -v`) of each RAW file in `raw600` as it was made again on 2026-12-08 (measured; `rawjpeg600`
+has the same RAW files):
 
 | Camera | Files | Largest preview | Full development | Preview's long edge |
 |---|---:|---|---|---:|
@@ -45,12 +45,18 @@ files):
 | Google Pixel 7 Pro (DNG) | 54 | 1280×964 | 3882×2924 | 0.33 |
 | Sony ILCE-7M3 (ARW) | 54 | 1616×1080 | 6024×4024 | 0.27 |
 | Google Pixel 4a (DNG) | 55 | 672×504 | 4032×3024 | 0.17 |
-| Canon (CR3) | 55 | not readable | not readable | |
+| Canon EOS R6, M50 (C-RAW), R50, R7, 90D, R5, PowerShot G7 X III (CR3) | 48 | 1620×1080 | 5496×3670 to 8191×5463 | 0.20 to 0.30 |
+| Canon EOS R8 (CR3) | 7 | 1620×1080, type `application/octet-stream` | 5999×3999 | 0.27 |
 
-So 219 of the 545 files that import have a preview at full size, less a border of up to 24 px that libraw keeps and
-the camera crops. 271 have a preview of 1,024 px or more but smaller than the image, and those are the photo today.
-55 are developed at the import. The CR3 files are read by neither `exiv2` nor the container's libraw, which is why
-545 of 600 import.
+So 219 of the 600 files have a preview at full size, less a border of up to 24 px that libraw keeps and the camera
+crops. 319 have a preview of 1,024 px or more but smaller than the image, and those are the photo today. 62 are
+developed at the import: the 55 Pixel 4a files, and (probably, from the count of libraw developments) the 7 EOS R8
+files, whose preview exiv2 cannot give a type.
+
+**exiv2 does not see the full-size preview of a CR3 file.** libraw finds a full-size JPEG in every CR3 file above
+but the EOS R8's (for example 5472×3648 in the EOS R6, 8192×5464 in the EOS R5), and exiv2 lists only 160×120 and
+1620×1080 (measured, `raw-identify -v` against `exiv2 -pp`). Shotwell takes its previews from gexiv2
+(`PhotoMetadata.vala`, read), so it uses the 1620×1080 one.
 
 ## What a full development costs, one file at a time
 
@@ -74,7 +80,8 @@ show it.
 placeholder.** A full-size preview is the camera's own rendering at full size, the same as a camera JPEG beside the
 RAW file (CAMERA), so it is the photo and needs nothing more. A smaller preview is shown until a full development is
 made, and a full development is made for every such photo in the end; the steps below say when. In the corpus that is
-326 of the 545 photos (the last six rows above), against the 55 developed today.
+381 of the 600 photos, against the 62 developed today; for the CR3 files, a preview from libraw would make most of
+them full size.
 
 1. **The import develops nothing.** It makes the thumbnails from the best embedded preview (a 672 px preview covers
    the 512 px thumbnail). A camera JPEG beside the RAW file (CAMERA) or a full-size preview is the development, as
@@ -92,8 +99,8 @@ opened), it is edited or exported, or the background developer reaches it. The d
 the one kept, so no photo is developed twice. The development is kept as it is now: a file in the library and its
 backing row, made once.
 
-The cost, for the corpus's 326 photos (a guess from the latency table and the encode at import): about 1 CPU second
-each to develop and encode, so about 5 minutes of one core, or under 20 s of all 18; and a JPEG file at full size for
+The cost, for the corpus's 381 photos (a guess from the latency table and the encode at import): about 1 CPU second
+each to develop and encode, so about 6 minutes of one core, or about 20 s of all 18; and a JPEG file at full size for
 each instead of the preview's (a guess: about 1 to 2 GB more in the library than the 0.8 GB of development files
 today).
 
