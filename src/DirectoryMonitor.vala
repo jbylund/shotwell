@@ -1119,6 +1119,9 @@ public class DirectoryMonitor : Object {
 #endif
         mdbg("NOTIFY %s: file=%s other_file=%s".printf(event.to_string(), file.get_path(),
             other_file != null ? other_file.get_path() : "(none)"));
+#if BENCHMARK
+        MonitorCounts.count(event);
+#endif
         
         // The problem: Having basic file information about each file is valuable (and necessary
         // in certain situations), but it is a blocking operation, no matter how "quick" it
@@ -1509,3 +1512,33 @@ public class DirectoryMonitor : Object {
     }
 }
 
+#if BENCHMARK
+// For the benchmark's result: the events that the file monitors reported, by kind
+public class MonitorCounts {
+    public static int created = 0;
+    public static int changed = 0;
+    public static int changes_done = 0;
+    public static int attribute_changed = 0;
+    public static int deleted = 0;
+    public static int moved = 0;
+    public static int other = 0;
+    
+    public static void count(FileMonitorEvent event) {
+        switch (event) {
+            case FileMonitorEvent.CREATED: created++; break;
+            case FileMonitorEvent.CHANGED: changed++; break;
+            case FileMonitorEvent.CHANGES_DONE_HINT: changes_done++; break;
+            case FileMonitorEvent.ATTRIBUTE_CHANGED: attribute_changed++; break;
+            case FileMonitorEvent.DELETED: deleted++; break;
+            case FileMonitorEvent.MOVED: moved++; break;
+            default: other++; break;
+        }
+    }
+    
+    public static string to_json() {
+        return ("{ \"created\": %d, \"changed\": %d, \"changes_done\": %d, \"attribute_changed\": %d, "
+            + "\"deleted\": %d, \"moved\": %d, \"other\": %d }").printf(created, changed, changes_done,
+            attribute_changed, deleted, moved, other);
+    }
+}
+#endif

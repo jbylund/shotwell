@@ -983,6 +983,7 @@ private bool finish() {
         + "\"attached_in_groups\": %d, \"no_event_entered\": %d, \"checked\": %d, \"edits\": %d },\n",
         EventCounts.made, EventCounts.day_tests.to_string(), EventCounts.attached_singly,
         EventCounts.attached_in_groups, EventCounts.no_event_entered, EventCounts.checked, EventCounts.edits);
+    json.append_printf("  \"monitor_events\": %s,\n", MonitorCounts.to_json());
     json.append_printf("  \"sql\": %s,\n", SqlCounts.to_json(10));
     json.append_printf("  \"sql_pragmas\": \"%s\",\n", DatabaseTable.bench_pragmas ?? "");
     json.append_printf("  \"time_zone\": \"%s\",\n", Application.timezone.get_identifier());
