@@ -238,6 +238,12 @@ are for the machine above and are to be measured again on others.
   1,349); the encode is in the process (no loader process and no shared-memory copy); the writes are
   batched; the kernel's cost of reading is reduced where it can be (P13).
 - **Test.** `floorbench` and the import run on the same corpus, cold and warm; the ratio is in the report.
+- **Measured (2026-12-08, the Mac's bench container, 18 CPUs, `real3k` cold).** `floorbench` with every step
+  (read, hash, scaled decode, the three thumbnails encoded and written, the copy) uses 77 to 82 CPU seconds and
+  takes 4.74 to 5.71 s; the import (`joe/fork-composite` at `e3ea8ac4`, 18 workers) uses 79.4 CPU seconds and
+  takes 4.74 s. The import does no CPU work there that the floor does not, as far as this measures, and is at
+  about 91% of 77 CPU seconds over 18 CPUs (4.3 s). The decode is 64 of the 77. The RAW sets are not measured
+  against their floor yet: the Mac's disk varies too much from run to run.
 
 ### P10. The main thread only commits
 
@@ -330,6 +336,22 @@ are for the machine above and are to be measured again on others.
   the CPUs and a fast one does not need 31 threads that wait.
 - **Design.** [proposed] The device of a source is found (or set by the source); `SHOTWELL_HASH_THREADS` of
   today becomes a default per device kind. [open] How to tell a card from a disk reliably.
+- **As built (2026-12-08).** Two pools: the readers (`READ_THREADS` = 4, `SHOTWELL_HASH_THREADS` in a benchmark
+  build) read each file and hash it, and the workers (`get_work_threads()` = 1.5 x CPUs, `SHOTWELL_IMPORT_WORKERS`)
+  analyse it **and write the copy and the thumbnails**. So the workers are not sized by the CPU alone: a worker
+  that waits in `write()` does not use its CPU, which is why there are 1.5 for each CPU. A sweep of readers 4, 8,
+  16 against workers 9 to 54 on the Mac (18 CPUs, measured): `real3k` is fastest at workers = CPUs (9: 8.3 s,
+  18: 4.7 s, 36: 5.0 s) and does not depend on the readers; for `raw600` and `rawjpeg600` 9 workers are too few,
+  and 18 to 54 workers and 4 to 16 readers differ by less than the disk's noise (up to 2x from run to run). The
+  values of the build the owner runs come from the same sweep on rhonas: the most workers that any set uses
+  productively, plus 1 or 2.
+- **Idea [proposed, not measured]: a writer pool.** Take the library's writes (the copy, the thumbnails) out of
+  the workers into a pool of their own, so that each pool follows one resource: readers the source's read
+  throughput, workers the CPUs (exactly, since they would no longer wait on the disk), writers the library
+  disk's write throughput. The tuning would then not depend on the mix of files: JPEG wants workers = CPUs,
+  while RAW, with large copies, may want more. The cost is one more hand-over, and the bytes of a file held
+  until its writer is done. [open] Whether rhonas's sweep shows a knee for RAW above that of JPEG; if both are
+  near CPUs + 2, the two pools are enough.
 
 ### P15. A known file is not read again
 
