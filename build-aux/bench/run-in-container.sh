@@ -48,9 +48,10 @@ chmod 0700 "$XDG_RUNTIME_DIR"
 data_dir="$run_dir/data"
 
 # Settings live in memory, unless a setting of the files is asked for: a default RAW developer (RAW_DEVELOPER:
-# CAMERA, EMBEDDED or SHOTWELL), lower-case names (LOWERCASE_NAMES=1) or a pattern of the date folders
-# (DIRECTORY_PATTERN, as strftime() takes it); then they are in a key file in the run directory.
-if [ -n "${RAW_DEVELOPER:-}${LOWERCASE_NAMES:-}${DIRECTORY_PATTERN:-}" ]; then
+# CAMERA, EMBEDDED or SHOTWELL), lower-case names (LOWERCASE_NAMES=1), a pattern of the date folders
+# (DIRECTORY_PATTERN, as strftime() takes it) or the import of new files in the library's folder by the library
+# monitor (AUTO_IMPORT=1); then they are in a key file in the run directory.
+if [ -n "${RAW_DEVELOPER:-}${LOWERCASE_NAMES:-}${DIRECTORY_PATTERN:-}${AUTO_IMPORT:-}" ]; then
     export GSETTINGS_BACKEND=keyfile
     mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
     {
@@ -58,6 +59,7 @@ if [ -n "${RAW_DEVELOPER:-}${LOWERCASE_NAMES:-}${DIRECTORY_PATTERN:-}" ]; then
         [ -n "${RAW_DEVELOPER:-}" ] && printf "raw-developer-default='%s'\n" "$RAW_DEVELOPER"
         [ "${LOWERCASE_NAMES:-}" = 1 ] && printf "use-lowercase-filenames=true\n"
         [ -n "${DIRECTORY_PATTERN:-}" ] && printf "directory-pattern='%s'\n" "$DIRECTORY_PATTERN"
+        [ "${AUTO_IMPORT:-}" = 1 ] && printf "auto-import=true\n"
         true
     } > "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
 else
