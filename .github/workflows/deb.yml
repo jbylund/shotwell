@@ -3,8 +3,8 @@
 #
 # Fork only. It runs on pull_request, for pull requests against mainline from this repository
 # only, which get a token with the permissions below. The build scripts in .github/deb are
-# checked out from the base branch, so they are the same for every pull request, whatever its
-# branch contains. The pull request's code is built in a container and never gets the token.
+# checked out from the head of the base branch when the run starts, so they are the same for
+# every pull request, whatever its branch contains. The pull request's code is built in a container and never gets the token.
 name: deb
 
 on:
@@ -29,7 +29,7 @@ jobs:
       - name: Check out the build scripts (base branch)
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.ref }}
           path: tools
           persist-credentials: false
 
