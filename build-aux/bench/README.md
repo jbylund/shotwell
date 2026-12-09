@@ -155,14 +155,18 @@ Things to know:
 glycin runs its image loaders in a bubblewrap sandbox. In a default container `bwrap` fails:
 Docker's seccomp profile blocks the namespace system calls, and with
 `seccomp=unconfined` alone it still fails with "Can't mount proc on /newroot/proc", because
-Docker masks paths under `/proc`. `run.sh` therefore passes
+Docker masks paths under `/proc`. On a Linux host with AppArmor (rhonas), Docker's default
+AppArmor profile then denies bwrap's mounts ("Failed to make / slave: Permission denied"), and
+Shotwell stops at its first image ("VideoReader can't load noninterpretable badge image").
+`run.sh` therefore passes
 
 ```
---security-opt seccomp=unconfined --security-opt systempaths=unconfined
+--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined
 ```
 
-and nothing else: no `--privileged` and no added capabilities. With these two options the
-sandbox works for root and for an unprivileged user in the container.
+and nothing else: no `--privileged` and no added capabilities. On a host without AppArmor (the
+Docker VM on macOS) the third option changes nothing. With these options the sandbox works for
+root and for an unprivileged user in the container.
 
 ## Corpus
 
