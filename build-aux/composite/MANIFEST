@@ -26,3 +26,13 @@ origin/joe/layout/virtual
 # LibraryWindow: the first photo for the Fullscreen action without listing every photo; one arrow key at 300,000 photos
 # 155 -> 0.5 ms (fork PR #86)
 origin/joe/gitlab/fullscreen-start-first
+
+# TieredList.add_all inserts a run at once (stacked on #81); for the one-pass refilter
+origin/joe/tiered-list/add-all
+
+# ViewCollection: filter every view in one pass instead of a pass for the shown and one for the hidden (fork PR #83)
+origin/joe/gitlab/refilter-one-pass
+
+# Properties: summarize many photos without a DateTime for each, and from the ends of a view sorted by exposure time
+# (fork PR #84, on the exposure-time integer key branch the composite has)
+origin/joe/gitlab/properties-multi-faster
