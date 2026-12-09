@@ -43,6 +43,7 @@ public class Thumbnail : MediaSourceItem {
     // this is cached locally because there are situations where the constant calls to is_exposed()
     // was showing up in sysprof
     private bool exposure = false;
+    private bool tag_handlers_connected = false;
     
     public Thumbnail(MediaSource media, int scale = DEFAULT_SCALE) {
         base (media, media.get_dimensions().get_scaled(scale, true), media.get_name(),
@@ -50,9 +51,6 @@ public class Thumbnail : MediaSourceItem {
 
         this.media = media;
         this.scale = scale;
-        
-        Tag.global.container_contents_altered.connect(on_tag_contents_altered);
-        Tag.global.items_altered.connect(on_tags_altered);
         
         assert((media is LibraryPhoto) || (media is Video));
 
@@ -70,6 +68,27 @@ public class Thumbnail : MediaSourceItem {
         if (cancellable != null)
             cancellable.cancel();
 
+        disconnect_tag_handlers();
+    }
+    
+    // Only a thumbnail that is exposed reacts to a change of tags (it reads all of them when it is
+    // exposed), so it is connected to Tag.global only while it is.  Every handler that is connected
+    // to Tag.global is looked at when any handler is disconnected from it, and a library has a
+    // thumbnail for each of its photos.
+    private void connect_tag_handlers() {
+        if (tag_handlers_connected)
+            return;
+        
+        tag_handlers_connected = true;
+        Tag.global.container_contents_altered.connect(on_tag_contents_altered);
+        Tag.global.items_altered.connect(on_tags_altered);
+    }
+    
+    private void disconnect_tag_handlers() {
+        if (!tag_handlers_connected)
+            return;
+        
+        tag_handlers_connected = false;
         Tag.global.container_contents_altered.disconnect(on_tag_contents_altered);
         Tag.global.items_altered.disconnect(on_tags_altered);
     }
@@ -341,6 +360,8 @@ public class Thumbnail : MediaSourceItem {
         if (!has_image())
             schedule_low_quality_fetch();
         
+        connect_tag_handlers();
+        
         update_title();
         update_comment();
         update_tags();
@@ -350,6 +371,8 @@ public class Thumbnail : MediaSourceItem {
     
     public override void unexposed() {
         exposure = false;
+        
+        disconnect_tag_handlers();
         
         paint_empty();
         
