@@ -479,7 +479,8 @@ private void fingerprint_tags(out uint64 tag_sum, out int tag_memberships, out u
     foreach (DataObject object in Video.global.get_all())
         media_list.add((MediaSource) object);
     foreach (MediaSource media in media_list) {
-        Gee.List<Tag>? tags = Tag.global.fetch_for_source(media);
+        // the tags in the order of their names, as a thumbnail has them
+        Gee.SortedSet<Tag>? tags = Tag.global.fetch_sorted_for_source(media);
         if (tags == null || tags.size == 0)
             continue;
 
