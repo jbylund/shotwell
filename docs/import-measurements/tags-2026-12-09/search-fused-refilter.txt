@@ -1,0 +1,17 @@
+# Fused one-pass refilter prototype (SHOTWELL_BENCH_FUSED=1) against the same build without it, 300,000 photos, upstream + PR 82; searches zzz,'',zzz,'',05-03,'',s
+## fused off
+BENCH_SEARCH text="zzz" filter_ms=776.7 idle_ms=791.2 shown=0 page=Library
+BENCH_SEARCH text="" filter_ms=503.0 idle_ms=734.4 shown=300000 page=Library
+BENCH_SEARCH text="zzz" filter_ms=716.6 idle_ms=730.0 shown=0 page=Library
+BENCH_SEARCH text="" filter_ms=504.6 idle_ms=746.5 shown=300000 page=Library
+BENCH_SEARCH text="05-03" filter_ms=714.8 idle_ms=743.3 shown=8787 page=Library
+BENCH_SEARCH text="" filter_ms=794.1 idle_ms=1038.0 shown=300000 page=Library
+BENCH_SEARCH text="s" filter_ms=254.8 idle_ms=257.9 shown=300000 page=Library
+## fused on
+BENCH_SEARCH text="zzz" filter_ms=428.6 idle_ms=443.2 shown=0 page=Library
+BENCH_SEARCH text="" filter_ms=238.7 idle_ms=495.0 shown=300000 page=Library
+BENCH_SEARCH text="zzz" filter_ms=389.2 idle_ms=404.1 shown=0 page=Library
+BENCH_SEARCH text="" filter_ms=231.3 idle_ms=473.1 shown=300000 page=Library
+BENCH_SEARCH text="05-03" filter_ms=421.5 idle_ms=451.2 shown=8787 page=Library
+BENCH_SEARCH text="" filter_ms=238.5 idle_ms=496.4 shown=300000 page=Library
+BENCH_SEARCH text="s" filter_ms=301.5 idle_ms=555.4 shown=300000 page=Library

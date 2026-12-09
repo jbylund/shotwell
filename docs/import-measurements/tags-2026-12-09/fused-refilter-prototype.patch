@@ -1,0 +1,324 @@
+diff --git a/src/CheckerboardPage.vala b/src/CheckerboardPage.vala
+index 60245c61..dd8ac3b5 100644
+--- a/src/CheckerboardPage.vala
++++ b/src/CheckerboardPage.vala
+@@ -254,6 +254,7 @@ public abstract class CheckerboardPage : Page {
+     }
+ 
+     private void on_items_hidden(Gee.Iterable<DataView> hidden) {
++        int64 c0 = GLib.get_monotonic_time();
+         foreach (DataView view in hidden) {
+             CheckerboardItem item = (CheckerboardItem) view;
+ 
+@@ -266,6 +267,7 @@ public abstract class CheckerboardPage : Page {
+             if (current_hovered_item == item)
+                 current_hovered_item = null;
+         }
++        stderr.printf("BENCH_HANDLER CheckerboardPage.on_items_hidden ms=%.1f\n", (GLib.get_monotonic_time() - c0) / 1000.0);
+     }
+ 
+     protected bool key_press_event(Gtk.EventControllerKey event, uint keyval, uint keycode, Gdk.ModifierType modifiers) {
+diff --git a/src/MediaViewTracker.vala b/src/MediaViewTracker.vala
+index 3353d72f..b9f3e146 100644
+--- a/src/MediaViewTracker.vala
++++ b/src/MediaViewTracker.vala
+@@ -11,6 +11,12 @@ public class MediaViewTracker : Core.ViewTracker {
+         base (collection);
+         
+         start(all, visible, selected);
++        
++        if (GLib.Environment.get_variable("SHOTWELL_BENCH_FUSED") != null) {
++            collection.refilter_begin = () => { visible.total = 0; visible.photos = 0; visible.videos = 0; visible.raw = 0; visible.flagged = 0; };
++            collection.refilter_visit = (view) => { visible.include(view); };
++            collection.refiltered.connect(() => { updated(); });
++        }
+     }
+ }
+ 
+diff --git a/src/SortedList.vala b/src/SortedList.vala
+index 7e9f5584..b8f3b100 100644
+--- a/src/SortedList.vala
++++ b/src/SortedList.vala
+@@ -21,6 +21,11 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
+         get { return list.read_only; }
+     }
+     
++    // Replaces the contents with items that are already in this list's order.
++    public void replace_with_sorted(Gee.ArrayList<G> sorted) {
++        list = sorted;
++    }
++
+     public Gee.Iterator<G?> iterator() {
+         return list.iterator();
+     }
+diff --git a/src/core/DataCollection.vala b/src/core/DataCollection.vala
+index 2d5ea0d4..bb4132b1 100644
+--- a/src/core/DataCollection.vala
++++ b/src/core/DataCollection.vala
+@@ -245,6 +245,14 @@ public class DataCollection {
+         return dataset.get_all();
+     }
+     
++    // An empty set that orders objects as this collection does.
++    protected DataSet get_dataset_template() {
++        DataSet empty = new DataSet();
++        empty.set_comparator(dataset.get_comparator(), dataset.get_comparator_predicate(), dataset.is_descending());
++        
++        return empty;
++    }
++    
+     protected DataSet get_dataset_copy() {
+         return dataset.copy();
+     }
+diff --git a/src/core/DataSet.vala b/src/core/DataSet.vala
+index feaf00d3..41d6fe48 100644
+--- a/src/core/DataSet.vala
++++ b/src/core/DataSet.vala
+@@ -109,6 +109,13 @@ public class DataSet {
+         return list.read_only_view_as_list;
+     }
+     
++    // Makes this set hold exactly these objects, which must already be in this set's order.
++    public void replace_with_sorted(Gee.ArrayList<DataObject> sorted) {
++        list.replace_with_sorted(sorted);
++        hash_set.clear();
++        hash_set.add_all(sorted);
++    }
++
+     public DataSet copy() {
+         DataSet clone = new DataSet();
+         clone.list = list.copy();
+diff --git a/src/core/Tracker.vala b/src/core/Tracker.vala
+index 25dc0499..29bfab39 100644
+--- a/src/core/Tracker.vala
++++ b/src/core/Tracker.vala
+@@ -196,8 +196,10 @@ public class ViewTracker : Tracker {
+     }
+     
+     private void on_items_hidden(Gee.Collection<DataView> hidden) {
++        int64 c0 = GLib.get_monotonic_time();
+         if (mux.visible != null)
+             include_uninclude(hidden, mux.visible.uninclude);
++        stderr.printf("BENCH_HANDLER Tracker.on_items_hidden ms=%.1f\n", (GLib.get_monotonic_time() - c0) / 1000.0);
+     }
+     
+     private void on_items_selected(Gee.Iterable<DataView> selected) {
+diff --git a/src/core/ViewCollection.vala b/src/core/ViewCollection.vala
+index cbbf3012..6cde5385 100644
+--- a/src/core/ViewCollection.vala
++++ b/src/core/ViewCollection.vala
+@@ -356,8 +356,75 @@ public class ViewCollection : DataCollection {
+         notify_view_filter_removed(f);
+     }
+     
++    // Set by a tracker that wants the counts of what is left visible from the same pass.
++    public delegate void RefilterBegin();
++    public delegate void RefilterVisit(DataView view);
++    public RefilterBegin? refilter_begin = null;
++    public RefilterVisit? refilter_visit = null;
++    public signal void refiltered();
++
+     private void on_view_filter_refresh() {
+-        filter_altered_items((Gee.Collection<DataView>) base.get_all());
++        if (Environment.get_variable("SHOTWELL_BENCH_FUSED") == null) {
++            filter_altered_items((Gee.Collection<DataView>) base.get_all());
++            return;
++        }
++        refilter_all();
++    }
++
++    // One pass over every view: decides visibility, marks the views, collects the visible ones in
++    // order and lets the tracker count them.
++    private void refilter_all() {
++        int64 f0 = GLib.get_monotonic_time();
++        Gee.List<DataObject> all = (Gee.List<DataObject>) base.get_all();
++        int total = all.size;
++        Gee.ArrayList<DataObject> kept = new Gee.ArrayList<DataObject>();
++        Gee.ArrayList<DataView> unselected = new Gee.ArrayList<DataView>();
++        Gee.ArrayList<DataView> added_selected = new Gee.ArrayList<DataView>();
++        
++        if (refilter_begin != null)
++            refilter_begin();
++        
++        for (int i = 0; i < total; i++) {
++            DataView view = (DataView) all[i];
++            bool keep = is_in_filter(view);
++            if (keep) {
++                kept.add(view);
++                if (refilter_visit != null)
++                    refilter_visit(view);
++            }
++            
++            if (keep != view.is_visible()) {
++                view.internal_set_visible(keep);
++                if (view.is_selected()) {
++                    if (keep) {
++                        added_selected.add(view);
++                    } else {
++                        view.internal_set_selected(false);
++                        unselected.add(view);
++                    }
++                }
++            }
++        }
++        int64 f1 = GLib.get_monotonic_time();
++        
++        if (kept.size == total) {
++            visible = null;
++        } else {
++            DataSet fresh = get_dataset_template();
++            fresh.replace_with_sorted(kept);
++            visible = fresh;
++        }
++        int64 f2 = GLib.get_monotonic_time();
++        
++        add_many_selected(added_selected);
++        remove_many_selected(unselected);
++        if (unselected.size > 0)
++            notify_items_selected_unselected(null, unselected);
++        refiltered();
++        notify_items_visibility_changed(new Gee.ArrayList<DataView>());
++        int64 f3 = GLib.get_monotonic_time();
++        stderr.printf("BENCH_FUSED views=%d kept=%d loop=%.1f swap=%.1f notify=%.1f\n", total, kept.size,
++            (f1 - f0) / 1000.0, (f2 - f1) / 1000.0, (f3 - f2) / 1000.0);
+     }
+     
+     // Runs predicate on all filters, returns ANDed result.
+@@ -643,6 +710,7 @@ public class ViewCollection : DataCollection {
+ #if MEASURE_VIEW_FILTERING
+         filter_timer.start();
+ #endif
++        int64 bt0 = GLib.get_monotonic_time();
+         foreach (DataView view in views) {
+             if (is_in_filter(view)) {
+                 if (!view.is_visible()) {
+@@ -665,11 +733,16 @@ public class ViewCollection : DataCollection {
+         debug("Filtering for %s: %s", to_string(), filter_timer.to_string());
+ #endif
+         
++        int64 bt1 = GLib.get_monotonic_time();
+         if (to_show != null)
+             show_items(to_show);
+-        
++        int64 bt2 = GLib.get_monotonic_time();
+         if (to_hide != null)
+             hide_items(to_hide);
++        int64 bt3 = GLib.get_monotonic_time();
++        if (views.size > 1000)
++            stderr.printf("BENCH_FILTER views=%d loop=%.1f show=%.1f hide=%.1f\n", views.size,
++                (bt1 - bt0) / 1000.0, (bt2 - bt1) / 1000.0, (bt3 - bt2) / 1000.0);
+     }
+     
+     public override void items_altered(Gee.Map<DataObject, Alteration> map) {
+@@ -1079,6 +1152,7 @@ public class ViewCollection : DataCollection {
+     private void hide_items(Gee.List<DataView> to_hide) {
+         Gee.ArrayList<DataView> unselected = new Gee.ArrayList<DataView>();
+ 
++        int64 h0 = GLib.get_monotonic_time();
+         int count = to_hide.size;
+         for (int ctr = 0; ctr < count; ctr++) {
+             DataView view = to_hide.get(ctr);
+@@ -1094,23 +1168,36 @@ public class ViewCollection : DataCollection {
+             view.internal_set_visible(false);
+         }
+         
++        int64 h1 = GLib.get_monotonic_time();
+         if (visible == null) {
+             // make a copy of the full set before removing items
+             visible = get_dataset_copy();
+         }
++        int64 h2 = GLib.get_monotonic_time();
+         
+         bool removed = visible.remove_many(to_hide);
+         assert(removed);
++        int64 h3 = GLib.get_monotonic_time();
+         
+         remove_many_selected(unselected);
+         
+         if (unselected.size > 0)
+             notify_items_selected_unselected(null, unselected);
++        int64 h4 = GLib.get_monotonic_time();
+         
++        int64 n0 = GLib.get_monotonic_time();
+         if (to_hide.size > 0) {
+             notify_items_hidden(to_hide);
++            int64 n1 = GLib.get_monotonic_time();
+             notify_items_visibility_changed(to_hide);
++            if (count > 1000)
++                stderr.printf("BENCH_NOTIFY hidden=%.1f visibility_changed=%.1f\n", (n1 - n0) / 1000.0,
++                    (GLib.get_monotonic_time() - n1) / 1000.0);
+         }
++        int64 h5 = GLib.get_monotonic_time();
++        if (count > 1000)
++            stderr.printf("BENCH_HIDE count=%d flags=%.1f copy=%.1f remove_many=%.1f selected=%.1f notify=%.1f\n",
++                count, (h1 - h0) / 1000.0, (h2 - h1) / 1000.0, (h3 - h2) / 1000.0, (h4 - h3) / 1000.0, (h5 - h4) / 1000.0);
+     }
+     
+     // This method requires that all items in to_show are hidden already.
+diff --git a/src/library/LibraryWindow.vala b/src/library/LibraryWindow.vala
+index bfa5cbe6..20828659 100644
+--- a/src/library/LibraryWindow.vala
++++ b/src/library/LibraryWindow.vala
+@@ -687,12 +687,62 @@ public class LibraryWindow : AppWindow {
+         });
+     }
+ 
++    // Times each step of the text predicate over every photo, each line adding one step to the
++    // ones before it (the word "zzz" is in no photo, so every step runs for every photo).
++    private void bench_parts() {
++        Gee.Collection<DataObject> all = LibraryPhoto.global.get_all();
++        uint n = 0;
++        int64 t0 = GLib.get_monotonic_time();
++        foreach (DataObject o in all) { MediaSource s = (MediaSource) o; if (s != null) n++; }
++        int64 t1 = GLib.get_monotonic_time();
++        stderr.printf("BENCH_PART photos=%u iterate=%.1f\n", n, (t1 - t0) / 1000.0);
++        for (int step = 1; step <= 7; step++) {
++            uint hits = 0;
++            t0 = GLib.get_monotonic_time();
++            foreach (DataObject o in all) {
++                MediaSource source = (MediaSource) o;
++                unowned string? kw = (step >= 1) ? source.get_indexable_keywords() : null;
++                if (step >= 2 && kw != null && kw.contains("zzz")) hits++;
++                if (step >= 3) {
++                    Event? event = source.get_event();
++                    if (event != null && step >= 4) {
++                        unowned string? ek = event.get_indexable_keywords();
++                        if (ek != null && ek.contains("zzz")) hits++;
++                    }
++                }
++                if (step >= 5) {
++                    Gee.List<Tag>? tags = Tag.global.fetch_for_source(source);
++                    if (tags != null && step >= 6) {
++                        int size = tags.size;
++                        for (int c = 0; c < size; c++) {
++                            unowned string? tk = tags[c].get_indexable_keywords();
++                            if (tk != null && tk.contains("zzz")) hits++;
++                        }
++                    }
++                }
++                if (step >= 7) {
++                    Gee.List<Face>? faces = Face.global.fetch_for_source(source);
++                    if (faces != null) hits++;
++                }
++            }
++            t1 = GLib.get_monotonic_time();
++            string[] names = { "", "keywords", "keywords.contains", "get_event", "event keywords", "tags fetch", "tags loop", "faces fetch" };
++            stderr.printf("BENCH_PART step=%d (%s) ms=%.1f hits=%u\n", step, names[step], (t1 - t0) / 1000.0, hits);
++        }
++    }
++
+     private void bench_search_step(int index) {
+         if (index >= bench_texts.length) {
+             stderr.printf("BENCH_SEARCH done\n");
+             GLib.Process.exit(0);
+         }
+ 
++        if (bench_texts[index] == "@parts") {
++            bench_parts();
++            bench_search_step(index + 1);
++            return;
++        }
++
+         string? text = (bench_texts[index] == "") ? null : bench_texts[index];
+         ViewCollection view = get_current_page().get_view();
+         int64 t0 = GLib.get_monotonic_time();

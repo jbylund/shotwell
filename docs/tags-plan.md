@@ -170,6 +170,17 @@ The notifications are one handler: `ViewTracker.on_items_hidden` (the media coun
 
 Taking the tracker handler apart (300,000 hidden views): the loop with no view touched costs 13 ms; reading each view's source adds 40 ms; the photo's format lookup and the flag check add about 25 ms each. Looking the format up once instead of twice changes nothing (151-160 ms before, 151-163 ms after). The time is touching 300,000 objects that are not in the cache, so a faster per-view body cannot cut it much; fewer passes over the views can.
 
+A prototype that does the whole refilter in one pass (decide, mark the view, collect the shown list in order, count the shown for the media counts, swap the visible list; `fused-refilter-prototype.patch`, not complete: the page's anchor/cursor/hover reset and the changed-views argument of the signals are not done) measured on the same library, median of 2 runs each:
+
+| Search | Before (ms) | One pass (ms) |
+|---|---|---|
+| `zzz` (hides all) | 717-777 | 389-429 |
+| `05-03` (shows 8,787) | 715 | 421 |
+| clear the search | 503 | 231-239 |
+| `s` (hides nothing) | 255 | 301 |
+
+The search that hides nothing gets slower (+45 ms) because the pass now also builds the shown list and counts every photo.
+
 So the text predicate is under a quarter of the time; the removal is about 13%; the notifications are as large as the predicate. Clearing the search (`""`) takes about 520 ms: a 160 ms loop and 365 ms to show the items again.
 
 ## Decided (the owner, 2026-12-02)
