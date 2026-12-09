@@ -1,0 +1,84 @@
+BENCH_OP select 10k                         sync=    24.4 idle=    38.2  
+BENCH_UNLINK n=10001 prepare(notify_unlinking each)=7 ms signal items_unlinking=43013 ms mark_many+remove_marked=606 ms
+BENCH_HOLD n=10001 unlink_marked=43630 ms ordinal+tank.add_many=3 ms unlinking.remove_all=1 ms notify_contents_altered=28 ms
+BENCH_COMMIT thaw_notifications=43697 ms db_commit=0 ms
+BENCH_TRASH n=10001 source.trash()=568 ms, monitor()=14157 ms, loop=14730 ms, commit=43707 ms
+BENCH_OP trash 10k                          sync= 58438.0 idle= 58445.2  
+BENCH_COMMIT thaw_notifications=3782 ms db_commit=0 ms
+BENCH_OP undo trash 10k                     sync=  3869.7 idle=  3877.0  
+BENCH_OP done
+BENCH_OP select 10k                         sync=    26.3 idle=    44.4  
+BENCH_DETACH tag=/Seed 08 tag_size=48767 sources=1695 total=1937 ms: view_lookup=1 get_hierarchical_children=841 child_view_lookup=77 child_remove(3572)=986 final_remove_marked=12
+BENCH_DETACH tag=/Seed 01/Seed 01-01 tag_size=20821 sources=710 total=483 ms: view_lookup=0 get_hierarchical_children=73 child_view_lookup=3 child_remove(715)=401 final_remove_marked=5
+BENCH_DETACH tag=/Seed 00/Seed 00-09 tag_size=14961 sources=492 total=287 ms: view_lookup=0 get_hierarchical_children=51 child_view_lookup=2 child_remove(503)=230 final_remove_marked=3
+BENCH_DETACH tag=/Seed 07/Seed 07-08 tag_size=22730 sources=828 total=700 ms: view_lookup=0 get_hierarchical_children=90 child_view_lookup=4 child_remove(828)=600 final_remove_marked=5
+BENCH_DETACH tag=/Seed 05 tag_size=52148 sources=1758 total=1817 ms: view_lookup=1 get_hierarchical_children=996 child_view_lookup=86 child_remove(3006)=700 final_remove_marked=13
+BENCH_DETACH tag=/Seed 07 tag_size=68107 sources=2337 total=2216 ms: view_lookup=1 get_hierarchical_children=1378 child_view_lookup=104 child_remove(2618)=693 final_remove_marked=13
+BENCH_DETACH tag=/Seed 09 tag_size=59271 sources=1995 total=2571 ms: view_lookup=1 get_hierarchical_children=1211 child_view_lookup=97 child_remove(3487)=1220 final_remove_marked=16
+BENCH_DETACH tag=/Seed 00 tag_size=106917 sources=3712 total=8766 ms: view_lookup=2 get_hierarchical_children=2428 child_view_lookup=216 child_remove(3792)=6051 final_remove_marked=21
+BENCH_DETACH tag=/Seed 02 tag_size=45147 sources=1520 total=1650 ms: view_lookup=1 get_hierarchical_children=962 child_view_lookup=77 child_remove(2048)=582 final_remove_marked=10
+BENCH_DETACH tag=/Seed 04 tag_size=39613 sources=1339 total=1116 ms: view_lookup=1 get_hierarchical_children=793 child_view_lookup=53 child_remove(1606)=245 final_remove_marked=9
+BENCH_DETACH tag=/Seed 06 tag_size=36600 sources=1263 total=1029 ms: view_lookup=1 get_hierarchical_children=754 child_view_lookup=48 child_remove(1194)=205 final_remove_marked=8
+BENCH_DETACH tag=/Seed 01 tag_size=119781 sources=4158 total=23248 ms: view_lookup=3 get_hierarchical_children=3217 child_view_lookup=362 child_remove(6508)=19577 final_remove_marked=24
+BENCH_DETACH tag=/Seed 03 tag_size=43060 sources=1436 total=1008 ms: view_lookup=1 get_hierarchical_children=884 child_view_lookup=55 child_remove(284)=43 final_remove_marked=10
+BENCH_UNLINK n=10001 prepare(notify_unlinking each)=7 ms signal items_unlinking=48723 ms mark_many+remove_marked=604 ms
+BENCH_HOLD n=10001 unlink_marked=49338 ms ordinal+tank.add_many=3 ms unlinking.remove_all=1 ms notify_contents_altered=26 ms
+BENCH_COMMIT thaw_notifications=49408 ms db_commit=0 ms
+BENCH_TRASH n=10001 source.trash()=614 ms, monitor()=14944 ms, loop=15563 ms, commit=49418 ms
+BENCH_OP trash 10k                          sync= 64983.4 idle= 64990.8  
+BENCH_COMMIT thaw_notifications=3318 ms db_commit=0 ms
+BENCH_OP undo trash 10k                     sync=  3406.6 idle=  3414.2  
+BENCH_OP done
+BENCH_OP select 10k                         sync=    23.3 idle=    40.5  
+BENCH_UNLINK n=10001 prepare(notify_unlinking each)=7 ms signal items_unlinking=1829 ms mark_many+remove_marked=611 ms
+BENCH_HOLD n=10001 unlink_marked=2450 ms ordinal+tank.add_many=3 ms unlinking.remove_all=1 ms notify_contents_altered=28 ms
+BENCH_COMMIT thaw_notifications=2518 ms db_commit=0 ms
+BENCH_TRASH n=10001 source.trash()=559 ms, monitor()=14209 ms, loop=14772 ms, commit=2529 ms
+BENCH_OP trash 10k                          sync= 17302.9 idle= 17310.3  
+BENCH_COMMIT thaw_notifications=3799 ms db_commit=0 ms
+BENCH_OP undo trash 10k                     sync=  3887.1 idle=  3895.0  
+BENCH_OP done
+BENCH_OP select 10k                         sync=    23.9 idle=    37.0  
+BENCH_UNLINK n=10001 prepare(notify_unlinking each)=7 ms signal items_unlinking=1811 ms mark_many+remove_marked=606 ms
+BENCH_HOLD n=10001 unlink_marked=2427 ms ordinal+tank.add_many=3 ms unlinking.remove_all=1 ms notify_contents_altered=27 ms
+BENCH_COMMIT thaw_notifications=2495 ms db_commit=0 ms
+BENCH_TRASH n=10001 source.trash()=389 ms, monitor()=1430 ms, loop=1821 ms, commit=2505 ms
+BENCH_OP trash 10k                          sync=  4328.1 idle=  4335.4  
+BENCH_COMMIT thaw_notifications=4346 ms db_commit=0 ms
+BENCH_OP undo trash 10k                     sync=  4419.6 idle=  4427.9  
+BENCH_OP done
+BENCH_NOTIFY sel/unsel=300000/0 items_selected/unselected=107 items_state_changed=19 selection_group_altered=0 ms
+BENCH_OP select_all                         sync=   654.8 idle=  1181.2  
+BENCH_NOTIFY sel/unsel=0/300000 items_selected/unselected=119 items_state_changed=20 selection_group_altered=0 ms
+BENCH_UNSELECT n=300000 act_on_marked=79 ms remove_many_selected=1155 ms notify=139 ms
+BENCH_OP unselect_all (300k selected)       sync=  1418.6 idle=  1422.2  
+BENCH_OP select_between first..middle       sync=   375.9 idle=   640.3  
+BENCH_UNSELECT n=150001 act_on_marked=51 ms remove_many_selected=432 ms notify=98 ms
+BENCH_OP unselect_all (150k selected)       sync=   619.7 idle=   623.5  
+BENCH_OP unselect_all                       sync=     0.0 idle=     0.1  
+BENCH_OP unselect_all (10k)                 sync=     0.0 idle=     0.0  
+BENCH_OP done
+BENCH_NOTIFY sel/unsel=300000/0 items_selected/unselected=97 items_state_changed=39 selection_group_altered=0 ms
+BENCH_SELECT n=300000 act_on_marked=98 ms add_many_selected=405 ms notify=138 ms
+BENCH_OP select_all                         sync=   733.7 idle=  1265.4  
+BENCH_NOTIFY sel/unsel=0/300000 items_selected/unselected=112 items_state_changed=20 selection_group_altered=0 ms
+BENCH_UNSELECT n=300000 act_on_marked=99 ms remove_many_selected=36 ms notify=132 ms
+BENCH_OP unselect_all (300k selected)       sync=   315.3 idle=   318.9  
+BENCH_SELECT n=150001 act_on_marked=46 ms add_many_selected=150 ms notify=77 ms
+BENCH_OP select_between first..middle       sync=   328.1 idle=   579.1  
+BENCH_UNSELECT n=150001 act_on_marked=55 ms remove_many_selected=17 ms notify=74 ms
+BENCH_OP unselect_all (150k selected)       sync=   184.9 idle=   188.3  
+BENCH_OP unselect_all                       sync=     0.0 idle=     0.1  
+BENCH_OP unselect_all (10k)                 sync=     0.0 idle=     0.0  
+BENCH_OP done
+BENCH_OP select 10k                         sync=    43.6 idle=    61.7  
+BENCH_UNLINK n=10001 prepare(notify_unlinking each)=6 ms signal items_unlinking=1858 ms mark_many+remove_marked=599 ms
+BENCH_HOLD n=10001 unlink_marked=2467 ms ordinal+tank.add_many=3 ms unlinking.remove_all=1 ms notify_contents_altered=29 ms
+BENCH_COMMIT thaw_notifications=2540 ms db_commit=0 ms
+BENCH_TRASH n=10001 source.trash()=396 ms, monitor()=1620 ms, loop=2017 ms, commit=2551 ms
+BENCH_OP trash 10k                          sync=  4569.0 idle=  4576.6  
+BENCH_CHECK after trash: view 289999 (expected 289999), trashcan 10001, tags with a wrong count 0 of 2110
+BENCH_COMMIT thaw_notifications=3539 ms db_commit=0 ms
+BENCH_OP undo trash 10k                     sync=  3623.0 idle=  3637.2  
+BENCH_CHECK after undo: view 300000 (expected 300000), trashcan 0, tags with a wrong count 0 of 2110
+BENCH_OP done
