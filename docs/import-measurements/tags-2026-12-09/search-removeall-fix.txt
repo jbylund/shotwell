@@ -1,0 +1,16 @@
+BENCH_SEARCH text="zzz" filter_ms=3089.2 idle_ms=3127.5 shown=0 page=Library
+BENCH_SEARCH text="" filter_ms=1922.0 idle_ms=2716.2 shown=1000000 page=Library
+BENCH_SEARCH text="s" filter_ms=974.0 idle_ms=977.0 shown=1000000 page=Library
+BENCH_SEARCH text="" filter_ms=522.1 idle_ms=525.3 shown=1000000 page=Library
+BENCH_SEARCH text="05" filter_ms=2052.1 idle_ms=2553.8 shown=569888 page=Library
+BENCH_SEARCH text="" filter_ms=1437.7 idle_ms=2260.1 shown=1000000 page=Library
+BENCH_SEARCH text="05-03" filter_ms=2504.6 idle_ms=2760.8 shown=271164 page=Library
+BENCH_SEARCH text="" filter_ms=1739.5 idle_ms=2542.0 shown=1000000 page=Library
+BENCH_SEARCH text="05-03-05" filter_ms=2647.3 idle_ms=2919.4 shown=264825 page=Library
+BENCH_SEARCH text="" filter_ms=1832.0 idle_ms=2634.7 shown=1000000 page=Library
+BENCH_SEARCH text="00-00-04" filter_ms=2833.4 idle_ms=2883.8 shown=144 page=Library
+BENCH_SEARCH text="" filter_ms=1999.6 idle_ms=2794.1 shown=1000000 page=Library
+BENCH_SEARCH text="seed 05-03" filter_ms=2613.9 idle_ms=2872.9 shown=271164 page=Library
+BENCH_SEARCH text="" filter_ms=1782.0 idle_ms=2610.4 shown=1000000 page=Library
+BENCH_SEARCH text="seed_03" filter_ms=2831.4 idle_ms=2952.7 shown=100000 page=Library
+BENCH_SEARCH done
