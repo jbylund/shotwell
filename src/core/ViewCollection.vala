@@ -910,6 +910,13 @@ public class ViewCollection : DataCollection {
         if (views.size == 0)
             return;
         
+        // all of them go (unselecting everything): there is nothing to look for
+        if (views.size == selected.get_count()) {
+            selected.clear();
+            
+            return;
+        }
+        
         bool removed = selected.remove_many(views);
         assert(removed);
     }
