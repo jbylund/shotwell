@@ -750,6 +750,42 @@ TieredList<Item>[] sorted_lists() {
     return lists;
 }
 
+// add_all(items) puts the items after the last, in the order given, and says whether there were any.
+// In every layout, onto lists of every size from empty, with few items and with many, against Gee.ArrayList
+void test_add_all() {
+    int before = Item.live;
+    for (int layout = 0; layout < LAYOUTS.length / LAYOUT_FIELDS; layout++) {
+        Rand rand = new Rand.with_seed(8000 + layout);
+        TieredList<Item> list = new_layout(layout);
+        Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+        for (int round = 0; round < 30; round++) {
+            int total;
+            switch (round % 3) {
+                case 0:
+                    total = rand.int_range(0, 4);
+                    break;
+                case 1:
+                    total = rand.int_range(0, 60);
+                    break;
+                default:
+                    total = rand.int_range(0, 1500);
+                    break;
+            }
+            Gee.ArrayList<Item> items = new Gee.ArrayList<Item>();
+            for (int ctr = 0; ctr < total; ctr++)
+                items.add(new_item());
+            
+            if (list.add_all(items) != (total > 0))
+                error("layout %d, round %d: add_all said %s", layout, round, (total == 0).to_string());
+            mirror.add_all(items);
+            check_same(list, mirror, "add_all");
+        }
+    }
+    
+    if (Item.live != before)
+        error("add_all: %d items still alive", Item.live - before);
+}
+
 // remove_all(entries) removes, for each entry, the first item of the list that is the entry, as
 // remove() does for each of them: an entry may repeat, and may not be in the list.  In every layout,
 // with few entries and with many, against Gee.ArrayList
@@ -1185,6 +1221,7 @@ void main(string[] args) {
     Test.add_func("/tiered-list/scattered", test_scattered);
     Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);
     Test.add_func("/tiered-list/layouts", test_layouts);
+    Test.add_func("/tiered-list/add-all", test_add_all);
     Test.add_func("/tiered-list/remove-all", test_remove_all);
     Test.add_func("/tiered-list/upper-bound", test_upper_bound);
     Test.add_func("/tiered-list/insert-sorted", test_insert_sorted);

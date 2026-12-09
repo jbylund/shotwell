@@ -688,6 +688,18 @@ public class TieredList<G> : Gee.AbstractList<G> {
     // entry costs less than looking up every item of the list
     private const int ONE_PASS_MIN = 32;
     
+    // Adds the items after the last, in the order of the collection, all at once.  The default,
+    // add() for each, does the same one at a time; it is not virtual, so this is reached through a
+    // TieredList, not through Gee.Collection.
+    public new bool add_all(Gee.Collection<G> collection) {
+        if (collection.size == 0)
+            return false;
+        
+        insert_all_at(count, collection);
+        
+        return true;
+    }
+    
     // For each item of the collection, removes the first item of the list that equals it, which is
     // what remove() does for each of them.  remove() searches from the start of the list every time,
     // so the cost is the sum of the distances of the items from the start: for items in the list's
