@@ -356,8 +356,124 @@ public class ViewCollection : DataCollection {
         notify_view_filter_removed(f);
     }
     
+    private class CounterRef {
+        public unowned Core.VisibleCounter counter;
+        
+        public CounterRef(Core.VisibleCounter counter) {
+            this.counter = counter;
+        }
+    }
+    
+    private Gee.ArrayList<CounterRef> visible_counters = new Gee.ArrayList<CounterRef>();
+    private bool refiltering = false;
+    
+    // The counter is not held: it must remove itself before it is destroyed.
+    public void add_visible_counter(Core.VisibleCounter counter) {
+        visible_counters.add(new CounterRef(counter));
+    }
+    
+    public void remove_visible_counter(Core.VisibleCounter counter) {
+        for (int ctr = 0; ctr < visible_counters.size; ctr++) {
+            if (visible_counters[ctr].counter == counter) {
+                visible_counters.remove_at(ctr);
+                
+                return;
+            }
+        }
+    }
+    
+    // True while refilter_all() notifies of the views it showed and hid, whose counts it has
+    // already handed to the VisibleCounters.
+    public bool is_refiltering() {
+        return refiltering;
+    }
+    
     private void on_view_filter_refresh() {
-        filter_altered_items((Gee.Collection<DataView>) base.get_all());
+        refilter_all();
+    }
+    
+    // Runs the filters on every view.  This is a single pass over the views, which decides each
+    // view's visibility, collects the views that are visible in order, and gives them to the
+    // VisibleCounters; the new set of visible views replaces the old one.  (filter_altered_items()
+    // is for a few views: it adds and removes views from the visible set.)
+    private void refilter_all() {
+        Gee.ArrayList<DataObject> kept = new Gee.ArrayList<DataObject>();
+        Gee.ArrayList<DataView> shown = new Gee.ArrayList<DataView>();
+        Gee.ArrayList<DataView> hidden = new Gee.ArrayList<DataView>();
+        Gee.ArrayList<DataView> added_selected = new Gee.ArrayList<DataView>();
+        Gee.ArrayList<DataView> unselected = new Gee.ArrayList<DataView>();
+        
+        int counters = visible_counters.size;
+        for (int ctr = 0; ctr < counters; ctr++)
+            visible_counters[ctr].counter.reset_visible_counts();
+        
+        foreach (DataObject object in base.get_all()) {
+            DataView view = (DataView) object;
+            bool keep = is_in_filter(view);
+            if (keep) {
+                kept.add(view);
+                for (int ctr = 0; ctr < counters; ctr++)
+                    visible_counters[ctr].counter.count_visible(view);
+            }
+            
+            if (keep == view.is_visible())
+                continue;
+            
+            view.internal_set_visible(keep);
+            if (keep)
+                shown.add(view);
+            else
+                hidden.add(view);
+            
+            // See note in add_selected for selection handling with hidden/visible items
+            if (view.is_selected()) {
+                if (keep) {
+                    assert(!selected.contains(view));
+                    added_selected.add(view);
+                } else {
+                    view.internal_set_selected(false);
+                    unselected.add(view);
+                }
+            }
+        }
+        
+        // nothing changed, so the counts are what they were
+        if (shown.size == 0 && hidden.size == 0)
+            return;
+        
+        if (kept.size == base.get_count()) {
+            // if all are visible, use the base class's set
+            visible = null;
+        } else {
+            DataSet now_visible = get_dataset_template();
+            now_visible.replace_with_sorted(kept);
+            visible = now_visible;
+        }
+        
+        add_many_selected(added_selected);
+        remove_many_selected(unselected);
+        if (unselected.size > 0)
+            notify_items_selected_unselected(null, unselected);
+        
+        refiltering = true;
+        for (int ctr = 0; ctr < counters; ctr++)
+            visible_counters[ctr].counter.visible_counts_done();
+        
+        if (shown.size > 0)
+            notify_items_shown(shown);
+        
+        if (hidden.size > 0)
+            notify_items_hidden(hidden);
+        
+        if (hidden.size == 0) {
+            notify_items_visibility_changed(shown);
+        } else if (shown.size == 0) {
+            notify_items_visibility_changed(hidden);
+        } else {
+            shown.add_all(hidden);
+            notify_items_visibility_changed(shown);
+        }
+        refiltering = false;
     }
     
     // Runs predicate on all filters, returns ANDed result.

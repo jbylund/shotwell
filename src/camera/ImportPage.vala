@@ -451,6 +451,13 @@ public class CameraAccumulator : Object, Core.TrackerAccumulator {
         return true;
     }
     
+    public void reset() {
+        total = 0;
+        photos = 0;
+        videos = 0;
+        raw = 0;
+    }
+    
     public bool altered(DataObject object, Alteration alteration) {
         // no alteration affects accumulated data
         return false;
