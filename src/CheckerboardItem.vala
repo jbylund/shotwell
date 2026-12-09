@@ -183,6 +183,25 @@ public abstract class CheckerboardItem : ThumbnailView {
         user_visible_tag_list = null;
     }
 
+    // A line of tags for an item whose tags are not read yet. It has the height of any line of tags
+    // (every line of text without a newline has the height of the first one measured, see
+    // CheckerboardItemText), so the item has the size its tags give it. has_tags stays false, and
+    // there is no tag to point at, until set_tags() is given the tags.
+    public void set_tags_placeholder(Pango.Alignment alignment = Pango.Alignment.LEFT) {
+        has_tags = false;
+        user_visible_tag_list = null;
+        tag_alignment = alignment;
+        string text = "<small>.</small>";
+        if (subtitle != null && subtitle.is_set_to(text, true, alignment))
+            return;
+        subtitle = new CheckerboardItemText(text, alignment, true);
+
+        if (subtitle_visible) {
+            recalc_size("set_tags_placeholder");
+            notify_view_altered();
+        }
+    }
+
     public void highlight_user_visible_tag(int index)
             requires (user_visible_tag_list != null) {
         string text = Tag.make_tag_markup_string(user_visible_tag_list, index);
