@@ -68,7 +68,7 @@ benchmark_sources = []
 benchmark_vala_args = []
 benchmark_link_args = []
 if get_option('benchmark')
-    benchmark_sources = ['BenchCounters.vala', 'BenchmarkImport.vala', 'BenchmarkTags.vala', 'util/type-registration-check.c']
+    benchmark_sources = ['BenchCounters.vala', 'BenchmarkImport.vala', 'BenchmarkTags.vala', 'BenchmarkTagTiming.vala', 'util/type-registration-check.c']
     benchmark_vala_args = ['--define=BENCHMARK']
     # every registration of a class with no base class goes through util/type-registration-check.c
     benchmark_link_args = ['-Wl,--wrap=g_type_register_fundamental']
