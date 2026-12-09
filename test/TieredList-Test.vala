@@ -767,7 +767,19 @@ void test_remove_all() {
                 mirror.add(item);
             }
             
-            int entries_total = (round % 3 == 0) ? rand.int_range(0, 4) : rand.int_range(0, mirror.size + 10);
+            // few entries (a search for each), about where one pass begins, and many
+            int entries_total;
+            switch (round % 4) {
+                case 0:
+                    entries_total = rand.int_range(0, 4);
+                    break;
+                case 1:
+                    entries_total = rand.int_range(28, 37);
+                    break;
+                default:
+                    entries_total = rand.int_range(0, mirror.size + 10);
+                    break;
+            }
             Gee.ArrayList<Item> entries = new Gee.ArrayList<Item>();
             for (int ctr = 0; ctr < entries_total; ctr++) {
                 if (mirror.size > 0 && rand.int_range(0, 10) > 0)
@@ -1096,6 +1108,36 @@ void bench_remove_all() {
         double tiered_ms = (get_monotonic_time() - start) / 1000.0;
         assert(tiered.size == n - doomed.size);
         print("%10d %10d %12s %12.1f\n", n, doomed.size, gee_ms, tiered_ms);
+    }
+    
+    // few entries at random places, where the choice of one pass or a search for each matters; the
+    // loop of remove() is what remove_all() did for every number of entries
+    print("\nfew entries, 1,000,000 items\n%10s %14s %14s\n", "removed", "loop ms", "remove_all ms");
+    foreach (int total in new int[] { 1, 4, 16, 31, 32, 64, 256, 1024 }) {
+        double[] ms = new double[2];
+        for (int kind = 0; kind < 2; kind++) {
+            TieredList<Item> tiered = new TieredList<Item>();
+            Gee.ArrayList<Item> all = new Gee.ArrayList<Item>();
+            for (int ctr = 0; ctr < 1000000; ctr++) {
+                Item item = new Item(ctr);
+                tiered.add(item);
+                all.add(item);
+            }
+            Rand rand = new Rand.with_seed(total);
+            Gee.ArrayList<Item> entries = new Gee.ArrayList<Item>();
+            for (int ctr = 0; ctr < total; ctr++)
+                entries.add(all[rand.int_range(0, 1000000)]);
+            
+            int64 start = get_monotonic_time();
+            if (kind == 0) {
+                foreach (Item entry in entries)
+                    tiered.remove(entry);
+            } else {
+                tiered.remove_all(entries);
+            }
+            ms[kind] = (get_monotonic_time() - start) / 1000.0;
+        }
+        print("%10d %14.2f %14.2f\n", total, ms[0], ms[1]);
     }
 }
 
