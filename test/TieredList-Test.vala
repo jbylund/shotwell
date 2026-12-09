@@ -750,6 +750,55 @@ TieredList<Item>[] sorted_lists() {
     return lists;
 }
 
+// remove_all(entries) removes, for each entry, the first item of the list that is the entry, as
+// remove() does for each of them: an entry may repeat, and may not be in the list.  In every layout,
+// with few entries and with many, against Gee.ArrayList
+void test_remove_all() {
+    int before = Item.live;
+    for (int layout = 0; layout < LAYOUTS.length / LAYOUT_FIELDS; layout++) {
+        Rand rand = new Rand.with_seed(7000 + layout);
+        TieredList<Item> list = new_layout(layout);
+        Gee.ArrayList<Item> mirror = new Gee.ArrayList<Item>();
+        for (int round = 0; round < 30; round++) {
+            int added = rand.int_range(0, 400);
+            for (int ctr = 0; ctr < added; ctr++) {
+                Item item = new_item();
+                list.add(item);
+                mirror.add(item);
+            }
+            
+            int entries_total = (round % 3 == 0) ? rand.int_range(0, 4) : rand.int_range(0, mirror.size + 10);
+            Gee.ArrayList<Item> entries = new Gee.ArrayList<Item>();
+            for (int ctr = 0; ctr < entries_total; ctr++) {
+                if (mirror.size > 0 && rand.int_range(0, 10) > 0)
+                    entries.add(mirror[rand.int_range(0, mirror.size)]);
+                else
+                    entries.add(new_item());
+            }
+            
+            bool expected = false;
+            foreach (Item entry in entries) {
+                if (mirror.remove(entry))
+                    expected = true;
+            }
+            
+            if (list.remove_all(entries) != expected)
+                error("layout %d, round %d: remove_all said %s", layout, round, (!expected).to_string());
+            check_same(list, mirror, "remove_all");
+        }
+        
+        // all of it, and what is left of an empty list
+        Gee.ArrayList<Item> everything = new Gee.ArrayList<Item>();
+        everything.add_all(mirror);
+        assert(list.remove_all(everything) == (mirror.size > 0));
+        mirror.clear();
+        check_same(list, mirror, "remove_all of everything");
+        assert(!list.remove_all(everything));
+    }
+    
+    assert(Item.live == before);
+}
+
 void test_upper_bound() {
     TieredList<Item>[] lists = sorted_lists();
     for (int which = 0; which < lists.length; which++) {
@@ -1006,6 +1055,50 @@ void bench_batch() {
     }
 }
 
+// remove_all of 73% of the items, scattered through the list in its order: what hiding the photos
+// that a filter does not let through asks of the list.  Gee.ArrayList, which mainline's SortedList
+// uses, against TieredList; Gee is not run above 300,000 items, where it takes minutes
+const int GEE_LIMIT = 300000;
+
+void bench_remove_all() {
+    print("\n%10s %10s %12s %12s\n", "items", "removed", "Gee ms", "Tiered ms");
+    // TIERED_LIST_BENCH_SIZES="200000,1000000" chooses the sizes; Gee is run only up to 300,000 items
+    int[] sizes = { 100000, 200000, 300000, 1000000 };
+    string? chosen = Environment.get_variable("TIERED_LIST_BENCH_SIZES");
+    if (chosen != null) {
+        sizes = {};
+        foreach (string size in chosen.split(","))
+            sizes += int.parse(size);
+    }
+    foreach (int n in sizes) {
+        Gee.ArrayList<Item> gee = new Gee.ArrayList<Item>();
+        TieredList<Item> tiered = new TieredList<Item>();
+        Gee.ArrayList<Item> doomed = new Gee.ArrayList<Item>();
+        for (int ctr = 0; ctr < n; ctr++) {
+            Item item = new Item(ctr);
+            tiered.add(item);
+            if (n <= GEE_LIMIT)
+                gee.add(item);
+            if (((uint64) ctr * 2654435761UL) % 100 >= 27)
+                doomed.add(item);
+        }
+        
+        string gee_ms = "-";
+        if (n <= GEE_LIMIT) {
+            int64 start = get_monotonic_time();
+            gee.remove_all(doomed);
+            gee_ms = "%.1f".printf((get_monotonic_time() - start) / 1000.0);
+            assert(gee.size == n - doomed.size);
+        }
+        
+        int64 start = get_monotonic_time();
+        tiered.remove_all(doomed);
+        double tiered_ms = (get_monotonic_time() - start) / 1000.0;
+        assert(tiered.size == n - doomed.size);
+        print("%10d %10d %12s %12.1f\n", n, doomed.size, gee_ms, tiered_ms);
+    }
+}
+
 // The width the tree starts with: the cost of a random insert and of get
 void bench_width() {
     Rand rand = new Rand.with_seed(13);
@@ -1050,12 +1143,14 @@ void main(string[] args) {
     Test.add_func("/tiered-list/scattered", test_scattered);
     Test.add_func("/tiered-list/batch-reference-counts", test_batch_reference_counts);
     Test.add_func("/tiered-list/layouts", test_layouts);
+    Test.add_func("/tiered-list/remove-all", test_remove_all);
     Test.add_func("/tiered-list/upper-bound", test_upper_bound);
     Test.add_func("/tiered-list/insert-sorted", test_insert_sorted);
     if (Environment.get_variable("TIERED_LIST_BENCH") != null) {
         Test.add_func("/tiered-list/bench", bench);
         Test.add_func("/tiered-list/bench-batch", bench_batch);
         Test.add_func("/tiered-list/bench-width", bench_width);
+        Test.add_func("/tiered-list/bench-remove-all", bench_remove_all);
     }
     Test.run();
 }
