@@ -183,6 +183,14 @@ The search that hides nothing gets slower (+45 ms) because the pass now also bui
 
 So the text predicate is under a quarter of the time; the removal is about 13%; the notifications are as large as the predicate. Clearing the search (`""`) takes about 520 ms: a 160 ms loop and 365 ms to show the items again.
 
+### What the tag list costs when photos are trashed and restored (measured 2026-12-09, heavy tags, 300,000 photos, 10,000 trashed and then undone)
+
+Probe timers in the headless bench (`bench/ops`, one run each, host quiet); the profile of the whole operation is in `trash-and-unselect-profile.md`.
+
+- **Undo of the trash takes 3.5 to 4.0 s, and 2.27 s of it is rewriting the tags' id lists.** Restoring the photos attaches them to each tag (`Tag.attach_many`), and every call that adds views to a tag's `media_views` runs `on_media_views_contents_altered`, which calls `TagTable.set_tagged_sources` with the tag's whole id list. 10,000 photos made 5,391 calls (1,837 tags, and each tag's attach also walks up its parents, so a parent is written once per child) and wrote 44.9 million ids, about 8,300 per call. No single call is slow (none over 20 ms): the cost is the number of calls times the size of the list. The other parts of `add_many` are small (the sorted insert 7 ms, `items_added` 11 ms, the filter 3 ms), and the other tag notifications are 79 ms and 39 ms.
+- **The trash itself takes 4.4 s, and the list is a smaller part of it**: the same 10,000 photos write 2.0 million ids in 134 ms (the batched `detach_many`, fork PR #87, removes the parents once), the tag notifications take about 350 ms, and about 650 ms of the tags' 1.1 s is not attributed. The events' share is 0.5 s to unlink and 0.4 s to relink and does not touch the tag table.
+- **What this means for the options**: S1 (a row per tag and photo) replaces the list, so the 2.27 s goes away with it, and a coalescing patch (write each tag's list once per commit) would only help until then, so it is not built. Under S3 restoring 10,000 photos is an insert of their terminal rows, not a rewrite of every list that holds them. What S3 does not remove: the events' 0.5 s and 0.4 s, the tag notifications, and the progress monitor of the trash command.
+
 ## Decided (the owner, 2026-12-02)
 
 - **The end state is S3**: tags as a tree, only the terminal tags stored, a photo's ancestors implied. (When this was decided it was thought that S3 changes what removing a parent tag from photos does. It does not: removing a parent already removes its subtree today, see the facts. Corrected 2026-12-08.)
