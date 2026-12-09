@@ -88,7 +88,58 @@ They are of two kinds that can be combined: how tags are **stored** (S) and what
 | **S2** | S1, and tags as a tree: `Tag (id, parent_id, name, time_created)` with a unique index on `(coalesce(parent_id, 0), name)` (SQLite treats every `NULL` as distinct in a unique index) | a parent is an integer; a rename or a move is one row; the path is built once at load by walking up the tree; the 60-microsecond lookup goes away | the same migration, which also splits every path into its parts; the rule for matching names (bytes or collation) has to be chosen for the new unique index | none (paths and metadata strings are built from the tree) |
 | **S3** | S2, and only the terminal tags stored: a photo's ancestors are implied | about a third of the rows in the heavy profile (a guess: 2.4 of 7.2 per photo); a child without its parent cannot be stored; the stored set is the displayed set, so `get_terminal_tags` is not needed | a parent's count, page and search become its subtree's (one pass in memory, or a recursive query); the metadata written must stay byte-for-byte what it is today, or every file is rewritten; the migration drops each parent membership that has a descendant on the same photo (exactly the ones the user cannot see) | none, if removal keeps today's rules (see below): removing a parent already removes its subtree today |
 
-**Queries under S3** (read from the design; not measured): "Oregon" means Oregon and every tag below it. The recursion is over the tag tree (2,110 tags in the heavy profile), not over the photos, so it needs no recursive SQL: the application, which holds every tag in memory, expands Oregon to its subtree and asks `SELECT DISTINCT media_type, media_id FROM TagMembership WHERE tag_id IN (...)` (index ranges; `DISTINCT` because a photo in Portland and Eugene is in Oregon once). A recursive CTE over `Tag.parent_id` does the same in SQL, and a closure table (ancestor, descendant: about tags times depth rows, updated when a tag moves) makes it a plain join if pure SQL is wanted. Against S2: Oregon's photos are a range per tag of the subtree instead of one range; "is this photo in Oregon" (the search filter) is the photo's tags by index and a walk up their parents in memory instead of one lookup; Oregon's count is a `COUNT(DISTINCT ...)` over the subtree instead of a `COUNT(*)`, which only the delete dialog asks for. Tagging a photo writes one row instead of three. A guess: well under 0.1 s for a tag of 300,000 photos either way.
+**Queries under S3** (read from the design; the search case is measured in the next section): "Oregon" means Oregon and every tag below it. The recursion is over the tag tree (2,110 tags in the heavy profile), not over the photos, so it needs no recursive SQL: the application, which holds every tag in memory, expands Oregon to its subtree and asks `SELECT DISTINCT media_type, media_id FROM TagMembership WHERE tag_id IN (...)` (index ranges; `DISTINCT` because a photo in Portland and Eugene is in Oregon once). A recursive CTE over `Tag.parent_id` does the same in SQL, and a closure table (ancestor, descendant: about tags times depth rows, updated when a tag moves) makes it a plain join if pure SQL is wanted. Against S2: Oregon's photos are a range per tag of the subtree instead of one range; "is this photo in Oregon" (the search filter) is the photo's tags by index and a walk up their parents in memory instead of one lookup; Oregon's count is a `COUNT(DISTINCT ...)` over the subtree instead of a `COUNT(*)`, which only the delete dialog asks for. Tagging a photo writes one row instead of three. A guess: well under 0.1 s for a tag of 300,000 photos either way.
+
+### Search under S3, and what today's filter costs (measured 2026-12-09, 1,000,000 heavy photos)
+
+**What today does** (`src/SearchFilter.vala`): the text is lowercased and split on spaces; every word must match (AND) one of a photo's media keywords, event keywords, tag keywords (a tag's last path part) or face keywords. For each photo the predicate asks `Tag.global.fetch_for_source(source)` for its tags, so the per-photo test is a hash lookup and a walk over the tags' keywords.
+
+**The design under S3:** the application matches each word to tag ids in memory (it holds every tag), one query expands each seed to its subtree and joins to the memberships, and the application builds one set of photos per word. The per-photo test becomes "is this photo in the set of word k". Typing a longer word asks again for that word only; earlier words can stay cached.
+
+```sql
+WITH RECURSIVE sub(w, id) AS (SELECT w, id FROM seed UNION
+  SELECT sub.w, Tag.id FROM Tag JOIN sub ON Tag.parent_id = sub.id)
+SELECT sub.w, m.media_type, m.media_id FROM sub CROSS JOIN TagMembership m ON m.tag_id = sub.id
+```
+
+`seed(w, id)` holds the tag ids each word matched. `Tag(id, parent_id, name, kw)` has an index on `parent_id`; `TagMembership(tag_id, media_type, media_id)` is `WITHOUT ROWID` with the primary key in that order, plus an index `(media_type, media_id, tag_id)` for "a photo's tags". Two details are needed for the speed, and a test must keep them: **`CROSS JOIN`** (it forces the join order; left to itself the planner scans the whole membership index, 85 to 750 ms whatever the word) and **no `DISTINCT`** (the application's set removes the duplicates, and `DISTINCT` cost 31 to 930 ms). The test is `EXPLAIN QUERY PLAN` showing `SEARCH m USING PRIMARY KEY (tag_id=?)`.
+
+**The offline experiment.** The heavy 1,000,000-photo snapshot's `TagTable` was converted to `Tag` (2,110 rows) and a terminal-only `TagMembership`; 34.4% of today's memberships remain (the guess above was a third). Each search was timed in a native program (best of 7, the query plus reading every row into one hash set per word), on an aarch64 Docker VM with the other containers paused:
+
+| Search | Seeds | Rows returned | Photos in the sets | SQL only | SQL plus sets |
+|---|---|---|---|---|---|
+| `s` | 2,110 | 2,375,965 | 955,530 | 103 ms | 214 ms |
+| `05-03` | 31 | 273,431 | 271,164 | 12 ms | 24 ms |
+| `05-03-05` | 1 | 264,825 | 264,825 | 11 ms | 23 ms |
+| `00-00-04` | 1 | 144 | 144 | 0 ms | 0.2 ms |
+| `zzz` | 0 | 0 | 0 | 0 ms | 0 ms |
+| `seed 05-03` | 2,141 | 2,649,396 | 1,226,694 | 116 ms | 257 ms |
+
+The worst cases are the two where a word matches every tag (`s`, and `seed`, which is in every synthetic tag name): the rows are the tree's ancestors counted again, 2.4 million for a million photos. A single tag, even one of 270,000 photos, costs about 25 ms. A real library probably has far fewer tags a short word matches (a guess: the names here are synthetic).
+
+**Today's filter in the application**, for comparison: the build of `s2-base` (the code the snapshot was made with; its predicate is the one of mainline, which refuses this snapshot's schema 25) with the hook of branch `joe/tags-search-bench`, which types each text into the search box and times the call that sets it, then the time until the main loop is idle. One run on the same snapshot, containers paused (the load average was 10 when it started, so not quiet):
+
+| Text typed | Filter call | Photos shown after |
+|---|---|---|
+| `zzz` | 3.3 s | 0 |
+| `s` | 1.0 s | 1,000,000 |
+| `05` | 264 s | 569,888 |
+| `05-03` | 214 s | 271,164 |
+| `05-03-05` | 207 s | 264,825 |
+| `00-00-04` | 2.8 s | 144 |
+| `seed 05-03` | 206 s | 271,164 |
+| (cleared between searches) | 0.6 to 2.4 s | 1,000,000 |
+
+An earlier smoke run on a busy host gave 3.4 s (`zzz`), 2.6 s (`s`) and 210 s (`seed 05-03`).
+
+**What this says.**
+
+- **The S3 query is not the expensive part.** At most 0.26 s for the two worst words, 25 ms for one tag. The lookup of today's predicate is not the expensive part either: `zzz` makes it for all 1,000,000 photos and takes 3.3 s with everything removed.
+- **Both agree on which photos match**: 271,164, 264,825 and 144 photos, in the application and in the query. (For `s`, the application shows every photo because the file names match; the tag sets alone hold 955,530.)
+- **A search that leaves part of the library took 200 to 260 s today** (the four texts that did: `05`, `05-03`, `05-03-05`, `seed 05-03`); the ones that remove almost everything (`zzz`, `00-00-04`) or nothing (`s`) took 1 to 3 s. The time is not diagnosed. It is not the lookup (`zzz` does the same lookups in 3.3 s), so it is probably in what the view does with the photos that go, which S3 does not touch; that is a guess. Whether any other filter (a rating, flagged) does it at this size is not known.
+- **Not measured**: the search inside the application with S3 (it needs the schema, so it is the end-to-end check after the implementation); more than one run per text; a real library's tag names.
+
+Files: `docs/import-measurements/tags-search-*` (the conversion, the timing, the variants, the native timing and the application runner) and `tags-2026-12-09/` (the raw outputs). The hook is branch `joe/tags-search-bench` (based on mainline, not for upstream); because mainline cannot read the fork's snapshots, the application numbers come from `s2-base` plus the same hook.
 
 S1, S2 and S3 are one schema version each if done separately; S2 and S3 can share one version (one migration for users) with the code in two commits: the new storage behaving as today, then the parents dropped.
 
@@ -117,6 +168,7 @@ S1, S2 and S3 are one schema version each if done separately; S2 and S3 can shar
 
 ## Open questions
 
+- **Why a search that leaves part of the library takes 200 to 260 s at 1,000,000 photos today** (see above): the view update after the predicate, or something else; and whether any other filter does it. Worth a look before the search is built on S3, so that its end-to-end time is not read as the query's.
 - Removing a parent from photos needs nothing new under S3: its subtree is removed today, and under S3 that is one range delete over the subtree's tag ids.
 - Whether L2's slower first opening of a tag is acceptable, and how slow is too slow.
 - Name matching in the new unique index: bytes, as the database does now, or the application's collation.

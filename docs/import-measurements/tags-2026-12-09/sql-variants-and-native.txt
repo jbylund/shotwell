@@ -1,0 +1,55 @@
+
+search 's': seeds 2110
+  V1 as before (planner order, DISTINCT)     rows   955530  SQL min/med ms   385.7 /   393.9   m: SCAN m USING COVERING INDEX TagMembership_media
+  V2 CROSS JOIN, DISTINCT                    rows   955530  SQL min/med ms   830.1 /   841.2   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+  V3 CROSS JOIN, no DISTINCT                 rows  2375965  SQL min/med ms    55.1 /    55.7   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+
+search '05-03': seeds 31
+  V1 as before (planner order, DISTINCT)     rows   271164  SQL min/med ms   126.0 /   127.0   m: SCAN m USING COVERING INDEX TagMembership_media
+  V2 CROSS JOIN, DISTINCT                    rows   271164  SQL min/med ms    74.5 /    75.2   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+  V3 CROSS JOIN, no DISTINCT                 rows   273431  SQL min/med ms     6.3 /     6.5   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+
+search '05-03-05': seeds 1
+  V1 as before (planner order, DISTINCT)     rows   264825  SQL min/med ms   120.0 /   121.1   m: SCAN m USING COVERING INDEX TagMembership_media
+  V2 CROSS JOIN, DISTINCT                    rows   264825  SQL min/med ms    31.3 /    31.7   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+  V3 CROSS JOIN, no DISTINCT                 rows   264825  SQL min/med ms     5.9 /     6.0   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+
+search '00-00-04': seeds 1
+  V1 as before (planner order, DISTINCT)     rows      144  SQL min/med ms    83.3 /    85.6   m: SCAN m USING COVERING INDEX TagMembership_media
+  V2 CROSS JOIN, DISTINCT                    rows      144  SQL min/med ms     0.0 /     0.0   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+  V3 CROSS JOIN, no DISTINCT                 rows      144  SQL min/med ms     0.0 /     0.0   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+
+search 'zzz': seeds 0
+  V1 as before (planner order, DISTINCT)     rows        0  SQL min/med ms    84.7 /    85.9   m: SCAN m USING COVERING INDEX TagMembership_media
+  V2 CROSS JOIN, DISTINCT                    rows        0  SQL min/med ms     0.0 /     0.0   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+  V3 CROSS JOIN, no DISTINCT                 rows        0  SQL min/med ms     0.0 /     0.0   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+
+search 'seed 05-03': seeds 2141
+  V1 as before (planner order, DISTINCT)     rows  1226694  SQL min/med ms   754.2 /   756.8   m: SCAN m USING COVERING INDEX TagMembership_media
+  V2 CROSS JOIN, DISTINCT                    rows  1226694  SQL min/med ms   913.3 /   927.6   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+  V3 CROSS JOIN, no DISTINCT                 rows  2649396  SQL min/med ms    61.7 /    63.5   m: SEARCH m USING PRIMARY KEY (tag_id=?)
+===== native
+-- s
+search 's': seeds 2110, match+seed insert 0.85 ms
+   rows delivered 2375965, distinct (word,photo) 955530
+   step only (best) 103.0 ms;  step + hash sets: best 213.9 / median 220.9 ms
+-- 05-03
+search '05-03': seeds 31, match+seed insert 0.14 ms
+   rows delivered 273431, distinct (word,photo) 271164
+   step only (best) 11.8 ms;  step + hash sets: best 24.3 / median 27.1 ms
+-- 05-03-05
+search '05-03-05': seeds 1, match+seed insert 0.13 ms
+   rows delivered 264825, distinct (word,photo) 264825
+   step only (best) 11.4 ms;  step + hash sets: best 23.3 / median 25.1 ms
+-- 00-00-04
+search '00-00-04': seeds 1, match+seed insert 0.11 ms
+   rows delivered 144, distinct (word,photo) 144
+   step only (best) 0.0 ms;  step + hash sets: best 0.2 / median 0.2 ms
+-- zzz
+search 'zzz': seeds 0, match+seed insert 0.11 ms
+   rows delivered 0, distinct (word,photo) 0
+   step only (best) 0.0 ms;  step + hash sets: best 0.0 / median 0.0 ms
+-- seed 05-03
+search 'seed 05-03': seeds 2141, match+seed insert 0.87 ms
+   rows delivered 2649396, distinct (word,photo) 1226694
+   step only (best) 116.1 ms;  step + hash sets: best 256.8 / median 269.5 ms
