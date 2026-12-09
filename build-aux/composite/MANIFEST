@@ -11,3 +11,10 @@ origin/joe/jpeg-encode-libjpeg
 
 # Thumbnail: the list of tags made when the thumbnail is exposed (fork PR #71)
 origin/joe/gitlab/thumbnail-tags-on-expose
+
+# TieredList (fork PR #62, with the branch it is stacked on). The composite already has this TieredList through a
+# copy commit (406a122f) of the import branch; this brings the real history, so that branches stacked on #62 merge
+origin/joe/sorted-list/tiered-vector
+
+# TieredList.remove_all in one pass instead of a search from the start for each item (fork PR #81, on #62)
+origin/joe/tiered-list/remove-all
