@@ -22,3 +22,7 @@ origin/joe/tiered-list/remove-all
 # CheckerboardLayout: from 20,000 items on, only the rows near the viewport are measured and the height of the page is
 # estimated (fork PR #85)
 origin/joe/layout/virtual
+
+# LibraryWindow: the first photo for the Fullscreen action without listing every photo; one arrow key at 300,000 photos
+# 155 -> 0.5 ms (fork PR #86)
+origin/joe/gitlab/fullscreen-start-first
