@@ -64,3 +64,6 @@ BENCH_NOTIFY hidden=143.5 visibility_changed=0.0
 BENCH_HANDLER CheckerboardPage.on_items_hidden ms=9.0
 BENCH_HANDLER Tracker.on_items_hidden ms=138.7
 BENCH_NOTIFY hidden=147.9 visibility_changed=0.1
+# Tracker.on_items_hidden at 300,000 hidden views, with parts of the per-view work removed (SHOTWELL_BENCH_ACC; variant: ms)
+# 0 full: 136-148   1 no flag check: 115   2 no photo format: 112-125   4 get_source only: 53   3 total-- only, views not touched: 12-14
+# one format lookup instead of two (the 'item 1' change): 151-160 before, 151-163 after: no change

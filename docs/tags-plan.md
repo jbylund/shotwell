@@ -168,6 +168,8 @@ Timers in the app (`docs/import-measurements/tags-2026-12-09/search-where-the-ti
 
 The notifications are one handler: `ViewTracker.on_items_hidden` (the media counts behind the search bar: a cast, two format lookups and a flag check per hidden view) takes ~135 ms; `CheckerboardPage.on_items_hidden` takes 9 ms and the visibility-changed signal 0.1 ms.
 
+Taking the tracker handler apart (300,000 hidden views): the loop with no view touched costs 13 ms; reading each view's source adds 40 ms; the photo's format lookup and the flag check add about 25 ms each. Looking the format up once instead of twice changes nothing (151-160 ms before, 151-163 ms after). The time is touching 300,000 objects that are not in the cache, so a faster per-view body cannot cut it much; fewer passes over the views can.
+
 So the text predicate is under a quarter of the time; the removal is about 13%; the notifications are as large as the predicate. Clearing the search (`""`) takes about 520 ms: a 160 ms loop and 365 ms to show the items again.
 
 ## Decided (the owner, 2026-12-02)
