@@ -1,0 +1,1 @@
+../../src/sidebar/Branch.vala
