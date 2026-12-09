@@ -171,6 +171,11 @@ public class DataSet {
         return success;
     }
     
+    public void clear() {
+        list.clear();
+        hash_set.clear();
+    }
+    
     public bool remove_many(Gee.Collection<DataObject> objects) {
         bool success = true;
         
