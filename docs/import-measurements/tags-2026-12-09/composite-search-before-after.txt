@@ -1,0 +1,68 @@
+comp-before r1 BENCH_SEARCH text="Seed 03-04" filter_ms=1152.5 idle_ms=1162.0 shown=4322 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=562.4 idle_ms=756.7 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="00-01-19" filter_ms=1142.5 idle_ms=1154.1 shown=28511 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=540.7 idle_ms=727.2 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="zzzz" filter_ms=1116.3 idle_ms=1120.6 shown=0 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=521.1 idle_ms=709.4 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="s" filter_ms=300.4 idle_ms=303.5 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=173.8 idle_ms=176.9 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="Seed 03-04" filter_ms=1158.5 idle_ms=1168.0 shown=4322 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=551.4 idle_ms=743.8 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="00-01-19" filter_ms=1125.4 idle_ms=1138.0 shown=28511 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=535.2 idle_ms=722.9 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="zzzz" filter_ms=1106.1 idle_ms=1110.1 shown=0 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=503.4 idle_ms=685.5 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="s" filter_ms=311.0 idle_ms=314.3 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=177.2 idle_ms=180.3 shown=300000 page=Library
+comp-before r1 BENCH_SEARCH text="" filter_ms=0.0 idle_ms=0.0 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="Seed 03-04" filter_ms=498.3 idle_ms=508.1 shown=4322 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=239.8 idle_ms=254.9 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="00-01-19" filter_ms=435.9 idle_ms=449.6 shown=28511 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=282.7 idle_ms=297.0 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="zzzz" filter_ms=428.0 idle_ms=432.5 shown=0 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=240.4 idle_ms=247.4 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="s" filter_ms=349.0 idle_ms=352.3 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=212.9 idle_ms=216.1 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="Seed 03-04" filter_ms=430.2 idle_ms=440.2 shown=4322 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=255.3 idle_ms=269.5 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="00-01-19" filter_ms=433.3 idle_ms=444.0 shown=28511 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=263.7 idle_ms=277.5 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="zzzz" filter_ms=439.2 idle_ms=443.8 shown=0 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=249.1 idle_ms=256.1 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="s" filter_ms=354.2 idle_ms=357.5 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=230.7 idle_ms=233.8 shown=300000 page=Library
+comp-after r1 BENCH_SEARCH text="" filter_ms=0.0 idle_ms=0.0 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="Seed 03-04" filter_ms=1196.6 idle_ms=1206.0 shown=4322 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=564.2 idle_ms=748.6 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="00-01-19" filter_ms=1113.4 idle_ms=1126.1 shown=28511 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=599.3 idle_ms=785.4 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="zzzz" filter_ms=1119.7 idle_ms=1124.3 shown=0 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=520.2 idle_ms=697.9 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="s" filter_ms=282.8 idle_ms=285.9 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=170.7 idle_ms=174.0 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="Seed 03-04" filter_ms=1130.2 idle_ms=1139.7 shown=4322 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=572.2 idle_ms=758.3 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="00-01-19" filter_ms=1129.7 idle_ms=1144.2 shown=28511 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=554.3 idle_ms=738.6 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="zzzz" filter_ms=1108.0 idle_ms=1111.9 shown=0 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=515.3 idle_ms=696.4 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="s" filter_ms=278.5 idle_ms=281.6 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=169.0 idle_ms=172.1 shown=300000 page=Library
+comp-before r2 BENCH_SEARCH text="" filter_ms=0.0 idle_ms=0.0 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="Seed 03-04" filter_ms=477.5 idle_ms=487.0 shown=4322 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=244.6 idle_ms=259.2 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="00-01-19" filter_ms=424.6 idle_ms=446.8 shown=28511 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=257.3 idle_ms=270.8 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="zzzz" filter_ms=415.5 idle_ms=420.1 shown=0 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=240.7 idle_ms=247.0 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="s" filter_ms=334.2 idle_ms=337.6 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=213.8 idle_ms=217.0 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="Seed 03-04" filter_ms=432.2 idle_ms=441.5 shown=4322 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=259.3 idle_ms=273.9 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="00-01-19" filter_ms=452.0 idle_ms=464.9 shown=28511 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=253.5 idle_ms=266.6 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="zzzz" filter_ms=418.5 idle_ms=422.6 shown=0 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=243.3 idle_ms=249.7 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="s" filter_ms=333.4 idle_ms=336.5 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=214.7 idle_ms=217.8 shown=300000 page=Library
+comp-after r2 BENCH_SEARCH text="" filter_ms=0.0 idle_ms=0.0 shown=300000 page=Library
