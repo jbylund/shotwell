@@ -690,9 +690,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
     
     // For each item of the collection, removes the first item of the list that equals it, which is
     // what remove() does for each of them.  remove() searches from the start of the list every time,
-    // past every item that stays, so removing most of a large list that way costs the number removed
-    // times the number kept.  This finds every position in one pass over the list and removes them
-    // together.
+    // so the cost is the sum of the distances of the items from the start: for items in the list's
+    // order and spread through it, half the number removed times the number kept; in the reverse
+    // order, half the number removed times the size of the list.  This finds every position in one
+    // pass over the list and removes them together.
     public bool remove_all(Gee.Collection<G> collection) {
         if (!default_equal || collection.size < ONE_PASS_MIN || count == 0) {
             bool changed = false;
