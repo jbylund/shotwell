@@ -42,3 +42,6 @@ origin/joe/gitlab/properties-multi-faster
 origin/joe/gitlab/tag-detach-many-batch
 origin/joe/gitlab/progress-dialog-spin-when-updated
 origin/joe/gitlab/unselect-all-clears
+
+# Select all adds the views in selection order (fork PR #90)
+origin/joe/gitlab/select-all-in-order
