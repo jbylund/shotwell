@@ -308,6 +308,19 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
     }
 #endif
     
+    // True if each item compares as before the next.
+    private bool is_in_order(Gee.List<G>? items) {
+        if (items == null)
+            return false;
+        
+        for (int ctr = 1; ctr < items.size; ctr++) {
+            if (cmp(items.get(ctr - 1), items.get(ctr)) >= 0)
+                return false;
+        }
+        
+        return true;
+    }
+    
     private bool merge_sort(Gee.List<G>? add = null) {
         assert(cmp != null);
         
@@ -317,6 +330,14 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         int count = list_count + add_count;
         if (count == 0)
             return false;
+        
+        // Items that arrive in order, for an empty list, are the list: n - 1 comparisons
+        // instead of a sort.
+        if (list_count == 0 && is_in_order(add)) {
+            list.add_all(add);
+            
+            return true;
+        }
         
         // because list access is slow in large-scale sorts, flatten list (with additions) to
         // an array, merge sort that, and then place them back in the internal ArrayList.
