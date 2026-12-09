@@ -36,3 +36,9 @@ origin/joe/gitlab/refilter-one-pass
 # Properties: summarize many photos without a DateTime for each, and from the ends of a view sorted by exposure time
 # (fork PR #84, on the exposure-time integer key branch the composite has)
 origin/joe/gitlab/properties-multi-faster
+
+# Trashing many photos: Tag.detach_many looks the children up once (fork PR #87), ProgressDialog runs the event loop
+# when the display is updated (fork PR #88); unselect all clears the selection when every view goes (fork PR #89)
+origin/joe/gitlab/tag-detach-many-batch
+origin/joe/gitlab/progress-dialog-spin-when-updated
+origin/joe/gitlab/unselect-all-clears
