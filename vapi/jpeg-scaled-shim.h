@@ -141,7 +141,8 @@ static inline GBytes *shotwell_jpeg_decode_scaled_mem(const guchar *data, gsize 
 }
 
 /* Encodes 8 bit RGB pixels (3 channels, rowstride bytes per row) as a baseline JPEG in memory. Returns NULL
- * if libjpeg cannot do it. Used for the thumbnails, which are written by the import workers. */
+ * if libjpeg cannot do it. Used for the thumbnails, which are written by the import workers, and for every JPEG
+ * file that Shotwell writes (JfifWriter). */
 static inline GBytes *shotwell_jpeg_encode(const guchar *pixels, int width, int height, int rowstride,
     int quality) {
     struct jpeg_compress_struct cinfo;

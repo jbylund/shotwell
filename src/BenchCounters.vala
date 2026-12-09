@@ -29,8 +29,8 @@ public enum Probe {
     GLYCIN_DECODE_SOURCE,       // ... of a file below the import source directory
     GLYCIN_DECODE_OTHER,        // ... of any other file, mostly cached thumbnails for the UI
     GLYCIN_SNIFF,               // GlycinSniffer.sniff: a full decode on master
-    GLYCIN_ENCODE_JPEG,         // GlycinWriter.do_write*, JPEG output
-    GLYCIN_ENCODE_OTHER,        // GlycinWriter.do_write*, any other format
+    GLYCIN_ENCODE_JPEG,         // JfifWriter's encode by libjpeg (the name is from when glycin encoded JPEG files too)
+    GLYCIN_ENCODE_OTHER,        // GlycinWriter.do_write*, any format but JPEG
     // exiv2 (PhotoMetadata)
     EXIV2_READ_FILE,
     EXIV2_READ_BUFFER,
