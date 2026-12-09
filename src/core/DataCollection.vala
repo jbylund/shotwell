@@ -246,6 +246,14 @@ public class DataCollection {
         return dataset.get_all();
     }
     
+    // An empty set that orders objects as this collection does.
+    protected DataSet get_dataset_template() {
+        DataSet empty = new DataSet();
+        empty.set_comparator(dataset.get_comparator(), dataset.get_comparator_predicate(), dataset.is_descending());
+        
+        return empty;
+    }
+    
     protected DataSet get_dataset_copy() {
         return dataset.copy();
     }

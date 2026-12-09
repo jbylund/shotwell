@@ -146,6 +146,13 @@ public class DataSet {
         return list.read_only_view_as_list;
     }
     
+    // Makes this set hold exactly these objects, which must already be in this set's order.
+    public void replace_with_sorted(Gee.ArrayList<DataObject> sorted) {
+        list.replace_with_sorted(sorted);
+        hash_set.clear();
+        hash_set.add_all(sorted);
+    }
+    
     public DataSet copy() {
         DataSet clone = new DataSet();
         clone.list = list.copy();
