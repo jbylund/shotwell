@@ -1,0 +1,38 @@
+BENCH_OP settle                             sync=     0.0 idle=     0.0  items=300000
+BENCH_OP select_all                         sync=   631.3 idle=  1178.3  
+BENCH_OP unselect_all (300k selected)       sync=  1276.4 idle=  1280.2  
+BENCH_OP select_between first..middle       sync=   334.5 idle=   586.0  
+BENCH_OP unselect_all (150k selected)       sync=   542.3 idle=   545.9  
+BENCH_OP cursor_to_item (middle)            sync=     0.5 idle=     0.7  
+BENCH_OP drag band 1 screen                 sync=     0.7 idle=     0.8  
+BENCH_OP drag band end                      sync=     0.0 idle=     0.0  
+BENCH_OP unselect_all                       sync=     0.3 idle=     0.4  
+BENCH_OP zoom to 72                         sync=    85.5 idle=   133.0  
+BENCH_OP zoom to 200                        sync=    93.2 idle=   101.8  
+BENCH_OP zoom to 128                        sync=    86.1 idle=   103.9  
+BENCH_OP sort by 1                          sync=   578.8 idle=   589.1  
+BENCH_OP sort by 2                          sync=    67.8 idle=    78.2  
+BENCH_OP sort by 3                          sync=   193.6 idle=   209.6  
+BENCH_OP sort by 4                          sync=   168.5 idle=   181.2  
+BENCH_OP sort by 1                          sync=    44.5 idle=    54.4  
+BENCH_OP sort descending                    sync=     0.0 idle=     0.0  
+BENCH_OP sort ascending                     sync=    23.0 idle=    32.6  
+BENCH_OP filter flagged on                  sync=   113.1 idle=   115.5  shown=300000
+BENCH_OP filter flagged off                 sync=   142.9 idle=   198.2  
+BENCH_OP select 10k                         sync=    14.4 idle=    28.1  
+BENCH_OP set rating 10k                     sync=   860.7 idle=   875.2  
+BENCH_OP undo set rating 10k                sync=   525.9 idle=   538.5  
+BENCH_OP add tag 10k                        sync=    26.9 idle=    35.4  
+BENCH_OP undo add tag 10k                   sync=    41.8 idle=    41.9  
+BENCH_OP trash 10k                          sync= 52209.1 idle= 52266.3  
+BENCH_OP undo trash 10k                     sync=  3224.0 idle=  3281.7  
+BENCH_OP unselect_all (10k)                 sync=     0.0 idle=     0.0  
+BENCH_OP switch to events directory         sync=   298.1 idle=   301.7  
+BENCH_OP switch to library                  sync=     9.2 idle=     9.3  
+BENCH_OP switch to event page               sync=    12.6 idle=    16.1  photos=300
+BENCH_OP switch to library                  sync=    10.4 idle=    72.9  
+BENCH_OP switch to tag page                 sync=   517.4 idle=   522.8  photos=123939
+BENCH_OP switch to library                  sync=    10.2 idle=    77.0  
+BENCH_OP open photo page (first photo)      sync=   251.7 idle=   257.7  
+BENCH_OP back to library                    sync=   191.0 idle=   208.2  
+BENCH_OP done
