@@ -62,8 +62,13 @@ public class ViewCollection : DataCollection {
     private Gee.ArrayList<ViewFilter> filters = new Gee.ArrayList<ViewFilter>();
     private DataSet selected = new DataSet();
     private DataSet visible = null;
-    private Gee.HashSet<DataView> frozen_views_altered = null;
-    private Gee.HashSet<DataView> frozen_geometries_altered = null;
+    // Views altered while frozen, each once (see DataView.internal_queue_view_altered), in the
+    // order they were altered. The round is unique among all collections and all freezes.
+    private static int64 frozen_round_generator = 0;
+    private Gee.ArrayList<DataView> frozen_views_altered = null;
+    private int64 frozen_views_round = 0;
+    private Gee.ArrayList<DataView> frozen_geometries_altered = null;
+    private int64 frozen_geometries_round = 0;
     
     // TODO: source-to-view mapping ... for now, only one view is allowed for each source.
     // This may need to change in the future.
@@ -360,6 +365,14 @@ public class ViewCollection : DataCollection {
         filter_altered_items((Gee.Collection<DataView>) base.get_all());
     }
     
+    private static bool is_in_filters(DataView view, ViewFilter[] filter_array) {
+        foreach (ViewFilter f in filter_array) {
+            if (!f.predicate(view))
+                return false;
+        }
+        return true;
+    }
+    
     // Runs predicate on all filters, returns ANDed result.
     private bool is_in_filter(DataView view) {
         // index loop: a foreach would allocate an iterator for each of the many views filtered
@@ -384,18 +397,25 @@ public class ViewCollection : DataCollection {
         // to take advantage of add_many()
         DataView created_view = null;
         Gee.ArrayList<DataView> created_views = null;
+        
+        // the monitors of the sources are looked up once, not for each source
+        Gee.ArrayList<MonitorImpl> source_monitors = new Gee.ArrayList<MonitorImpl>();
+        source_monitors.add_all(monitors.get(sources));
+        int monitor_count = source_monitors.size;
+        
         foreach (DataSource source in added) {
-            CreateView factory = null;
-            foreach (MonitorImpl monitor in monitors.get(sources)) {
-                if (monitor.manager.include_in_view(source)) {
-                    factory = monitor.manager.create_view;
+            ViewManager? manager = null;
+            for (int ctr = 0; ctr < monitor_count; ctr++) {
+                ViewManager candidate = source_monitors.get(ctr).manager;
+                if (candidate.include_in_view(source)) {
+                    manager = candidate;
                     
                     break;
                 }
             }
             
-            if (factory != null) {
-                DataView new_view = factory(source);
+            if (manager != null) {
+                DataView new_view = manager.create_view(source);
                 
                 // this bit of code is designed to avoid creating the ArrayList if only one item
                 // is being added to the ViewCollection
@@ -640,11 +660,14 @@ public class ViewCollection : DataCollection {
         Gee.ArrayList<DataView> to_show = null;
         Gee.ArrayList<DataView> to_hide = null;
         
+        // the filters are read once, not for each view
+        ViewFilter[] filter_array = filters.to_array();
+        
 #if MEASURE_VIEW_FILTERING
         filter_timer.start();
 #endif
         foreach (DataView view in views) {
-            if (is_in_filter(view)) {
+            if (is_in_filters(view, filter_array)) {
                 if (!view.is_visible()) {
                     if (to_show == null)
                         to_show = new Gee.ArrayList<DataView>();
@@ -680,12 +703,12 @@ public class ViewCollection : DataCollection {
     }
     
     public override void set_comparator(Comparator comparator, ComparatorPredicate? predicate,
-        bool descending = false) {
-        selected.set_comparator(comparator, predicate, descending);
+        bool descending = false, SortKey? sort_key = null) {
+        selected.set_comparator(comparator, predicate, descending, sort_key);
         if (visible != null)
-            visible.set_comparator(comparator, predicate, descending);
+            visible.set_comparator(comparator, predicate, descending, sort_key);
         
-        base.set_comparator(comparator, predicate, descending);
+        base.set_comparator(comparator, predicate, descending, sort_key);
     }
     
     public override void reset_comparator() {
@@ -1256,9 +1279,13 @@ public class ViewCollection : DataCollection {
             notify_item_view_altered(view);
             notify_views_altered((Gee.Collection<DataView>) get_singleton(view));
         } else {
-            if (frozen_views_altered == null)
-                frozen_views_altered = new Gee.HashSet<DataView>();
-            frozen_views_altered.add(view);
+            if (frozen_views_altered == null) {
+                frozen_views_altered = new Gee.ArrayList<DataView>();
+                frozen_views_round = ++frozen_round_generator;
+            }
+            
+            if (view.internal_queue_view_altered(frozen_views_round))
+                frozen_views_altered.add(view);
         }
     }
     
@@ -1268,25 +1295,44 @@ public class ViewCollection : DataCollection {
             notify_item_geometry_altered(view);
             notify_geometries_altered((Gee.Collection<DataView>) get_singleton(view));
         } else {
-            if (frozen_geometries_altered == null)
-                frozen_geometries_altered = new Gee.HashSet<DataView>();
-            frozen_geometries_altered.add(view);
+            if (frozen_geometries_altered == null) {
+                frozen_geometries_altered = new Gee.ArrayList<DataView>();
+                frozen_geometries_round = ++frozen_round_generator;
+            }
+            
+            if (view.internal_queue_geometry_altered(frozen_geometries_round))
+                frozen_geometries_altered.add(view);
         }
+    }
+    
+    // item_view_altered and item_geometry_altered have no class handler that does anything, so
+    // with no handler connected emitting them once for each queued view does nothing.
+    private bool has_handler(string signal_name) {
+        return Signal.has_handler_pending(this, Signal.lookup(signal_name, typeof(ViewCollection)), 0,
+            true);
     }
     
     protected override void notify_thawed() {
         if (frozen_views_altered != null) {
-            foreach (DataView view in frozen_views_altered)
-                notify_item_view_altered(view);
-            notify_views_altered(frozen_views_altered);
+            Gee.ArrayList<DataView> altered = frozen_views_altered;
             frozen_views_altered = null;
+            
+            if (has_handler("item-view-altered")) {
+                foreach (DataView view in altered)
+                    notify_item_view_altered(view);
+            }
+            notify_views_altered(altered);
         }
         
         if (frozen_geometries_altered != null) {
-            foreach (DataView view in frozen_geometries_altered)
-                notify_item_geometry_altered(view);
-            notify_geometries_altered(frozen_geometries_altered);
+            Gee.ArrayList<DataView> altered = frozen_geometries_altered;
             frozen_geometries_altered = null;
+            
+            if (has_handler("item-geometry-altered")) {
+                foreach (DataView view in altered)
+                    notify_item_geometry_altered(view);
+            }
+            notify_geometries_altered(altered);
         }
         
         base.notify_thawed();

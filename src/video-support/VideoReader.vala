@@ -72,11 +72,17 @@ public class VideoReader {
         }
     }
 
-    public static ImportResult prepare_for_import(VideoImportParams params) {
+    // The row of a video that is imported, and the thumbnails of its preview frame, from its file in the library
+    // (`file`), its hash, what the import knew of it before it was written (`analysis`: its metadata, if it was
+    // read then; if not, it is read here), and the exposure time that its job gives, if any. The row and the
+    // thumbnails are null unless it gives SUCCESS.
+    public static ImportResult prepare_for_import(File file, ImportID import_id, string xxh3, VideoAnalysis analysis,
+        DateTime? exposure_time_override, out VideoRow? row, out Thumbnails? thumbnails) {
+        row = null;
+        thumbnails = null;
 #if MEASURE_IMPORT
         Timer total_time = new Timer();
 #endif
-        File file = params.file;
 
         FileInfo info = null;
         try {
@@ -89,19 +95,11 @@ public class VideoReader {
         if (info.get_file_type() != FileType.REGULAR)
             return ImportResult.NOT_A_FILE;
 
-        if (!is_supported_video_file(file)) {
-            message("Not importing %s: file is marked as a video file but doesn't have a" +
-                "supported extension", file.get_path());
-
-            return ImportResult.UNSUPPORTED_FORMAT;
-        }
-
         var timestamp = coarsify_date_time(info.get_modification_date_time());
 
-        // make sure params has a valid md5
-        assert(params.md5 != null);
+        assert(xxh3 != null);
 
-        DateTime exposure_time = params.exposure_time_override;
+        DateTime exposure_time = exposure_time_override;
         string title = "";
         string comment = "";
 
@@ -123,7 +121,13 @@ public class VideoReader {
         }
 
         try {
-            VideoMetadata metadata = reader.read_metadata();
+            VideoMetadata metadata;
+            if (!analysis.read)
+                metadata = reader.read_metadata();
+            else if (analysis.metadata == null)
+                throw analysis.error;
+            else
+                metadata = analysis.metadata;
             MetadataDateTime? creation_date_time = metadata.get_creation_date_time();
 
             if (creation_date_time != null && creation_date_time.get_timestamp() != null)
@@ -144,29 +148,27 @@ public class VideoReader {
             exposure_time = reader.timestamp;
         }
 
-        params.row.video_id = VideoID();
-        params.row.filepath = file.get_path();
-        params.row.filesize = info.get_size();
-        params.row.timestamp = timestamp;
-        params.row.width = preview_frame.width;
-        params.row.height = preview_frame.height;
-        params.row.clip_duration = clip_duration;
-        params.row.is_interpretable = is_interpretable;
-        params.row.exposure_time = exposure_time;
-        params.row.import_id = params.import_id;
-        params.row.event_id = EventID();
-        params.row.md5 = params.md5;
-        params.row.time_created = 0;
-        params.row.title = title;
-        params.row.comment = comment;
-        params.row.backlinks = "";
-        params.row.time_reimported = 0;
-        params.row.flags = 0;
+        row = new VideoRow();
+        row.video_id = VideoID();
+        row.filepath = file.get_path();
+        row.filesize = info.get_size();
+        row.timestamp = timestamp;
+        row.width = preview_frame.width;
+        row.height = preview_frame.height;
+        row.clip_duration = clip_duration;
+        row.is_interpretable = is_interpretable;
+        row.exposure_time = exposure_time;
+        row.import_id = import_id;
+        row.event_id = EventID();
+        row.xxh3 = xxh3;
+        row.time_created = 0;
+        row.title = title;
+        row.comment = comment;
+        row.backlinks = "";
+        row.time_reimported = 0;
+        row.flags = 0;
 
-        if (params.thumbnails != null) {
-            params.thumbnails = new Thumbnails();
-            ThumbnailCache.generate_for_video_frame(params.thumbnails, preview_frame);
-        }
+        thumbnails = new Thumbnails.of(ThumbnailCache.make_thumbnails(preview_frame));
 
 #if MEASURE_IMPORT
         debug("IMPORT: total time to import video = %lf", total_time.elapsed());

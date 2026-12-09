@@ -20,16 +20,50 @@ public void select_copy_function() {
     info ("Using fallback copy: %s", use_fallback_copy_func.to_string());
 }
 
+// The settings that name the files of the library: its folder, the pattern of its date folders, and whether the names
+// are in lower case. An import reads them once, when it starts, so that every file of it is named by the same settings.
+// Read only after it is made, so any thread can use it.
+public class Naming {
+    public File library;
+    private string pattern;
+    private bool lowercase;
+    
+    public Naming() {
+        Config.Facade config = Config.Facade.get_instance();
+        library = AppDirs.get_import_dir();
+        pattern = config.get_directory_pattern();
+        if (is_string_empty(pattern))
+            pattern = config.get_directory_pattern_custom();
+        if (is_string_empty(pattern))
+            pattern = "%Y" + Path.DIR_SEPARATOR_S + "%m" + Path.DIR_SEPARATOR_S + "%d"; // default
+        lowercase = config.get_use_lowercase_filenames();
+    }
+    
+    // The date folder of `time` in the library
+    public File folder_of(DateTime time) {
+        return File.new_for_path(Path.build_filename(library.get_path(), time.to_local().format(pattern)));
+    }
+    
+    // The name in the library of a file named `basename`
+    public string basename(string basename) {
+        return lowercase ? basename.down() : basename;
+    }
+}
+
 // This method uses global::generate_unique_file_at in order to "claim" a file in the filesystem.
 // Thus, when the method returns success a file may exist already, and should be overwritten.
 //
 // This function is thread safe.
-public File? generate_unique_file(string basename, MediaMetadata? metadata, DateTime ts, out bool collision)
-    throws Error {
-    // use exposure timestamp over the supplied one (which probably comes from the file's
-    // modified time, or is simply time()), unless it's zero, in which case use current time
+private File? generate_unique_file(Naming naming, string basename, MediaMetadata? metadata, DateTime ts,
+    out bool collision) throws Error {
+    File dir = make_folder_for(naming, metadata, ts);
     
-    DateTime timestamp = ts;
+    return global::generate_unique_file(dir, naming.basename(basename), out collision);
+}
+
+// The date folder of the library for a file, made if it is not there
+private File make_folder_for(Naming naming, MediaMetadata? metadata, DateTime? ts) throws Error {
+    DateTime? timestamp = ts;
     if (metadata != null) {
         MetadataDateTime? date_time = metadata.get_creation_date_time();
         if (date_time != null)
@@ -39,7 +73,7 @@ public File? generate_unique_file(string basename, MediaMetadata? metadata, Date
     }
     
     // build a directory tree inside the library
-    File dir = AppDirs.get_baked_import_dir(timestamp);
+    File dir = naming.folder_of(timestamp);
     try {
         dir.make_directory_with_parents(null);
     } catch (Error err) {
@@ -49,24 +83,11 @@ public File? generate_unique_file(string basename, MediaMetadata? metadata, Date
         // silently ignore not creating a directory that already exists
     }
     
-    // Optionally convert to lower-case.
-    string newbasename = convert_basename(basename);
-    
-    return global::generate_unique_file(dir, newbasename, out collision);
+    return dir;
 }
 
-// Create the basename for files in the library.
-// Depending on the setting USE_LOWERCASE_FILENAMES the basename will be converted to lower case or not
-public string convert_basename(string basename) {
-    if (Config.Facade.get_instance().get_use_lowercase_filenames()) {
-        return basename.down();
-    } else {
-        return basename;
-    }
-
-}
-
-
+// A copy of a file of the library, for LibraryPhoto.duplicate().
+//
 // This function is thread-safe.
 private File duplicate(File src, FileProgressCallback? progress_callback, bool blacklist) throws Error {
     DateTime? timestamp = null;
@@ -95,7 +116,7 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     }
     
     bool collision;
-    File? dest = generate_unique_file(src.get_basename(), metadata, timestamp, out collision);
+    File? dest = generate_unique_file(new Naming(), src.get_basename(), metadata, timestamp, out collision);
     if (dest == null)
         throw new FileError.FAILED("Unable to generate unique pathname for destination");
     
@@ -103,6 +124,9 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
         LibraryMonitor.blacklist_file(dest, "LibraryFiles.duplicate");
     
     try {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, src); bench_scope.start();
+#endif
         if (use_fallback_copy_func) {
             fallback_copy(src, dest, progress_callback);
         } else {
@@ -112,11 +136,132 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
             LibraryMonitor.unblacklist_file(dest);
     } catch (Error err) {
         message("There was a problem copying %s: %s", src.get_path(), err.message);
-        if (blacklist && (md5_file(src) != md5_file(dest)))
+        if (blacklist && (content_hash_file(src) != content_hash_file(dest)))
             LibraryMonitor.unblacklist_file(dest);
     }
     
-    // Make file writable by getting current Unix mode and or it with 600 (user read/write)
+    make_writable(dest);
+    
+    return dest;
+}
+
+// One file of a unit that write_unit() writes. `attributes_of` is the file whose attributes it is given, or
+// null (a camera's file). `contents` is null for a file that was streamed into its claimed name.
+public class UnitFile {
+    public string basename;
+    public Bytes? contents;
+    public File? attributes_of;
+    
+    public UnitFile(string basename, Bytes? contents, File? attributes_of) {
+        this.basename = basename;
+        this.contents = contents;
+        this.attributes_of = attributes_of;
+    }
+}
+
+// Writes a unit of files (a master, and the files that go with it, such as the JPEG of a RAW+JPEG pair) from
+// memory into the library:
+//
+// 1. It names the unit. The master, the first of `files`, gets the date folder and its own name; every other
+//    file takes the master's stem with its own extension, next to it.
+// 2. It claims the names together (`named` is told of each one first): a collision numbers the stem of the
+//    whole unit.
+// 3. It blacklists the files from the LibraryMonitor, where they stay for the caller to take off, and writes
+//    the bytes.
+// 4. It gives each file the attributes of its `attributes_of`, and adds 0600 to its mode.
+//
+// Returns the files in the order of `files`. If a file cannot be written, the files of the unit are deleted and
+// the error is thrown.
+//
+// This function is thread-safe.
+public File[] write_unit(Naming naming, UnitFile[] files, MediaMetadata? metadata, DateTime? time,
+    ClaimFunc? named = null) throws Error {
+    string[] basenames = {};
+    foreach (UnitFile file in files)
+        basenames += file.basename;
+    File[] dests = claim_unit(naming, basenames, metadata, time, named);
+    write_claimed(dests, files);
+    
+    return dests;
+}
+
+// write_unit() up to the write: the names of the unit, claimed and blacklisted
+public File[] claim_unit(Naming naming, string[] basenames, MediaMetadata? metadata, DateTime? time,
+    ClaimFunc? named = null) throws Error {
+    File dir = make_folder_for(naming, metadata, time);
+    string stem, master_ext;
+    disassemble_filename(naming.basename(basenames[0]), out stem, out master_ext);
+    string?[] extensions = { master_ext };
+    for (int i = 1; i < basenames.length; i++) {
+        string name, ext;
+        disassemble_filename(naming.basename(basenames[i]), out name, out ext);
+        extensions += ext;
+    }
+    
+    File[]? dests = global::generate_unique_unit(dir, stem, extensions, named);
+    if (dests == null)
+        throw new FileError.FAILED("Unable to generate a unique name for %s".printf(basenames[0]));
+    
+    foreach (File dest in dests)
+        LibraryMonitor.blacklist_new_file(dest, "LibraryFiles.write_unit");
+    
+    return dests;
+}
+
+public File folder_for(Naming naming, MediaMetadata? metadata, DateTime? time) throws Error {
+    return make_folder_for(naming, metadata, time);
+}
+
+// The rest of write_unit(): writes the files that have contents into their claimed names.
+public void write_claimed(File[] dests, UnitFile[] files) throws Error {
+    try {
+        for (int i = 0; i < files.length; i++) {
+            if (files[i].contents != null)
+                write_file(dests[i], files[i]);
+        }
+    } catch (Error err) {
+        message("There was a problem writing %s: %s", dests[0].get_path(), err.message);
+        foreach (File dest in dests) {
+            try {
+                dest.delete(null);
+            } catch (Error delete_err) {
+            }
+            LibraryMonitor.unblacklist_file(dest);
+        }
+        
+        throw err;
+    }
+}
+
+private void write_file(File dest, UnitFile file) throws Error {
+#if BENCHMARK
+    var bench_scope = new BenchCounters.Scope.file(BenchCounters.Probe.LIBRARY_COPY, dest); bench_scope.start();
+#endif
+    // in place: the claimed file is emptied and written, with no temporary file renamed over it
+    unowned uint8[] data = file.contents.get_data();
+    FileUtils.set_contents_full(dest.get_path(), (string) data, data.length, FileSetContentsFlags.NONE, 0666);
+    finish_file(dest, file.attributes_of);
+}
+
+// Gives `dest` the attributes of `attributes_of` (as File.copy() with ALL_METADATA does) if there is one
+public void finish_file(File dest, File? attributes_of) {
+    if (attributes_of != null) {
+        try {
+            FileInfo info = attributes_of.query_info(dest.build_attribute_list_for_copy(
+                FileCopyFlags.ALL_METADATA, null), FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+            dest.set_attributes_from_info(info, FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+        } catch (Error err) {
+            // as File.copy() does not fail for it: the others are set before this is reported
+            if (!(err is IOError.NOT_SUPPORTED))
+                warning("Could not give the attributes of %s to %s: %s", attributes_of.get_path(),
+                    dest.get_path(), err.message);
+        }
+    }
+    
+    make_writable(dest);
+}
+
+private void make_writable(File dest) {
     try {
         FileInfo info = dest.query_info(FileAttribute.UNIX_MODE, FileQueryInfoFlags.NONE);
         uint32 mode = info.get_attribute_uint32(FileAttribute.UNIX_MODE) | 0600;
@@ -126,8 +271,6 @@ private File duplicate(File src, FileProgressCallback? progress_callback, bool b
     } catch (Error err) {
         warning("Could not make file writable: %s", err.message);
     }
-    
-    return dest;
 }
 
 public void fallback_copy(File? src, File? dst, FileProgressCallback? callback) throws Error {

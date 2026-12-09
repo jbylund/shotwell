@@ -32,6 +32,7 @@ configure_file(output : 'config.h', configuration: conf)
 
 config_incdir = include_directories('.')
 vapi_incdir = include_directories('vapi')
+xxhash_incdir = include_directories('third-party/xxhash')
 shotwell_plugin_dir = join_paths(get_option('libdir'), 'shotwell', 'plugins', 'builtin')
 
 cc = meson.get_compiler('c')
@@ -95,6 +96,9 @@ gphoto2 = dependency('libgphoto2', version : '>= 2.5.0')
 gudev = dependency('gudev-1.0', version : '>= 145', required: get_option('udev'))
 gexiv2 = dependency('gexiv2-0.16', version: '>= 0.15.0')
 libraw = dependency('libraw', version : '>= 0.13.2')
+# found as a plain library, not through pkg-config, so that no --pkg libjpeg is passed to valac:
+# the Vala side is vapi/jpeg-scaled.vapi
+libjpeg = meson.get_compiler('c').find_library('jpeg')
 secret = dependency('libsecret-1', required: true)
 portal = [ dependency('libportal', version: '>= 0.5'), dependency('libportal-gtk4', version: '>= 0.5')]
 math = meson.get_compiler('c').find_library('m', required: false)

@@ -85,10 +85,32 @@ public class EventSourceCollection : ContainerSourceCollection {
     
     private void on_no_event_collection_altered(Gee.Iterable<DataObject>? added,
         Gee.Iterable<DataObject>? removed) {
+#if BENCHMARK
+        if (added != null) {
+            foreach (DataObject object in added)
+                EventCounts.no_event_entered++;
+        }
+#endif
         no_event_collection_altered();
     }
 }
 
+#if BENCHMARK
+// For the benchmark's result: the events that were made, the day tests that finding them took, and the photos that
+// joined an event one at a time and in groups
+public class EventCounts {
+    public static int made = 0;
+    public static int64 day_tests = 0;
+    public static int attached_singly = 0;
+    public static int attached_in_groups = 0;
+    // the photos and videos that went into the "No Event" collection
+    public static int no_event_entered = 0;
+    // the lookups that ImportEvents checked against the walk, and its edits as a user
+    public static int checked = 0;
+    public static int edits = 0;
+}
+
+#endif
 public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     public const string TYPENAME = "event";
     
@@ -96,7 +118,6 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     public const string PROP_SHOW_COMMENTS = "show-comments";
     
     // In 24-hour time.
-    public const int EVENT_BOUNDARY_HOUR = 4;
     
     private class EventSnapshot : SourceSnapshot {
         private EventRow row;
@@ -164,6 +185,12 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     private static EventTable event_table = null;
     
+    // The media of all the events, while Event.init() makes the events; null otherwise.
+    private static Gee.ArrayList<EventMediaIndex>? startup_media = null;
+    // what an event tells when media join it or leave it
+    private static Alteration media_added = new Alteration.from_list("contents:added, metadata:time");
+    private static Alteration media_removed = new Alteration.from_list("contents:removed, metadata:time");
+    
     private EventID event_id;
     private string? raw_name;
     private MediaSource primary_source;
@@ -183,14 +210,22 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         this.raw_name = event_row.name;
         this.comment = event_row.comment;
         
-        Gee.Collection<string> event_source_ids =
-            MediaCollectionRegistry.get_instance().get_source_ids_for_event_id(event_id);
         Gee.ArrayList<ThumbnailView> event_thumbs = new Gee.ArrayList<ThumbnailView>();
-        foreach (string current_source_id in event_source_ids) {
-            MediaSource? media =
-                MediaCollectionRegistry.get_instance().fetch_media(current_source_id);
-            if (media != null)
+        if (startup_media != null) {
+            Gee.ArrayList<MediaSource> event_media = new Gee.ArrayList<MediaSource>();
+            foreach (EventMediaIndex index in startup_media)
+                index.add_media_of_event(event_id, event_media);
+            foreach (MediaSource media in event_media)
                 event_thumbs.add(new ThumbnailView(media));
+        } else {
+            Gee.Collection<string> event_source_ids =
+                MediaCollectionRegistry.get_instance().get_source_ids_for_event_id(event_id);
+            foreach (string current_source_id in event_source_ids) {
+                MediaSource? media =
+                    MediaCollectionRegistry.get_instance().fetch_media(current_source_id);
+                if (media != null)
+                    event_thumbs.add(new ThumbnailView(media));
+            }
         }
         
         view = new ViewCollection("ViewCollection for Event %s".printf(event_id.id.to_string()));
@@ -272,6 +307,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         Gee.ArrayList<Event> unlinked = new Gee.ArrayList<Event>();
 
         Gee.ArrayList<EventRow?> event_rows = event_table.get_events();
+        startup_media = MediaCollectionRegistry.get_instance().create_event_media_indexes();
         int count = event_rows.size;
         for (int ctr = 0; ctr < count; ctr++) {
             Event event = new Event(event_rows[ctr]);
@@ -291,6 +327,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             unlinked.add(event);
         }
         
+        startup_media = null;
         global.add_many(events);
         global.init_add_many_unlinked(unlinked);
     }
@@ -377,7 +414,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         global.notify_container_contents_added(this, media, relinking);
         global.notify_container_contents_altered(this, media, relinking, null, false);
         
-        notify_altered(new Alteration.from_list("contents:added, metadata:time"));
+        notify_altered(media_added);
     }
     
     // Event needs to know whenever a media source is removed from the system to update the event
@@ -408,7 +445,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             return;
         }
         
-        notify_altered(new Alteration.from_list("contents:removed, metadata:time"));
+        notify_altered(media_removed);
     }
     
     private void on_media_destroyed(DataSource source) {
@@ -515,23 +552,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     public void break_link_many(Gee.Collection<DataSource> sources) {
         unlinking = true;
-        
-        Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
-        Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
-        MediaSourceCollection.filter_media((Gee.Collection<MediaSource>) sources, photos, videos);
-        
-        try {
-            MediaSource.set_many_to_event(photos, null, LibraryPhoto.global.transaction_controller);
-        } catch (Error err) {
-            AppWindow.error_message("%s".printf(err.message));
-        }
-        
-        try {
-            MediaSource.set_many_to_event(videos, null, Video.global.transaction_controller);
-        } catch (Error err) {
-            AppWindow.error_message("%s".printf(err.message));
-        }
-        
+        set_many_to((Gee.Collection<MediaSource>) sources, null);
         unlinking = false;
     }
     
@@ -545,24 +566,27 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     public void establish_link_many(Gee.Collection<DataSource> sources) {
         relinking = true;
-        
+        set_many_to((Gee.Collection<MediaSource>) sources, this);
+        relinking = false;
+    }
+    
+    // Puts each of `media` into `event`, or into none: the photos in one call, the videos in another
+    private static void set_many_to(Gee.Collection<MediaSource> media, Event? event) {
         Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
         Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
-        MediaSourceCollection.filter_media((Gee.Collection<MediaSource>) sources, photos, videos);
+        MediaSourceCollection.filter_media(media, photos, videos);
         
         try {
-            MediaSource.set_many_to_event(photos, this, LibraryPhoto.global.transaction_controller);
+            MediaSource.set_many_to_event(photos, event, LibraryPhoto.global.transaction_controller);
         } catch (Error err) {
             AppWindow.error_message("%s".printf(err.message));
         }
         
         try {
-            MediaSource.set_many_to_event(videos, this, Video.global.transaction_controller);
+            MediaSource.set_many_to_event(videos, event, Video.global.transaction_controller);
         } catch (Error err) {
             AppWindow.error_message("%s".printf(err.message));
         }
-        
-        relinking = false;
     }
     
     private void update_indexable_keywords() {
@@ -599,26 +623,8 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         
         // media sources are stored in ViewCollection from earliest to latest
         MediaSource earliest_media = (MediaSource) ((DataView) view.get_at(0)).get_source();
-        var earliest_tm = earliest_media.get_exposure_time().to_timezone(Application.timezone);
         
-        // use earliest to generate the boundary hour for that day
-        var start_boundary = new DateTime(Application.timezone,
-            earliest_tm.get_year(),
-                                            earliest_tm.get_month(),
-                                            earliest_tm.get_day_of_month(),
-                                            EVENT_BOUNDARY_HOUR,
-                                            0,
-                                            0);        
-        // if the earliest's exposure time was on the day but *before* the boundary hour,
-        // step it back a day to the prior day's boundary
-        if (earliest_tm.get_hour() < EVENT_BOUNDARY_HOUR) {
-            debug("Hour before boundary, shifting back one day");
-            start_boundary = start_boundary.add_days(-1);
-        }
-        
-        var end_boundary = start_boundary.add_days(1).add_seconds(-1);
-
-        return time.compare(start_boundary) >= 0 && time.compare(end_boundary) <= 0;
+        return EventDay.holds(EventDay.start_of(earliest_media.get_exposure_time(), Application.timezone), time);
     }
     
     // This method attempts to add a media source to an event in the supplied list that it would
@@ -638,6 +644,9 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         int count = events_so_far.get_count();
         for (int ctr = 0; ctr < count; ctr++) {
             Event event = (Event) ((EventView) events_so_far.get_at(ctr)).get_source();
+#if BENCHMARK
+            EventCounts.day_tests++;
+#endif
             
             if ((event_name != null && event.has_name() && event_name == event.get_name())
                 || event.is_in_starting_day(exposure_time)) {
@@ -650,6 +659,9 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         // no Event so far fits the bill for this photo or video, so create a new one
         try {
             Event event = new Event(EventTable.get_instance().create(media.get_source_id(), null));
+#if BENCHMARK
+            EventCounts.made++;
+#endif
             if (event_name != null)
                 event.rename(event_name);
             
@@ -683,23 +695,64 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
             global.add(event);
     }
     
-    public static void generate_many_events(Gee.Collection<MediaSource> sources, ViewCollection events_so_far) {
+    // Each of `sources` without an event joins the event of `events` whose day holds its time, or a new one; the
+    // photos of each event join it in one call, the events in the order of their first photo. The sources are new ones
+    // that are not announced yet (ImportHandOver.flush()): each has its event when it is, and none is told of it.
+    public static void generate_many_events(Gee.Collection<MediaSource> sources, ImportEvents events) {
         Gee.Collection<Event> to_add = new Gee.ArrayList<Event>();
+        Gee.List<Event> joined = new Gee.ArrayList<Event>();
+        Gee.Map<Event, Gee.List<MediaSource>> joining = new Gee.HashMap<Event, Gee.List<MediaSource>>();
+#if BENCHMARK
+        events.check_all();
+#endif
         foreach (MediaSource media in sources) {
             // do not replace existing assignments
             if (media.get_event() != null)
                 continue;
             
-            bool new_event;
-            Event? event = generate_event(media, events_so_far, null, out new_event);
-            if (event == null)
+            DateTime? exposure_time = media.get_exposure_time();
+            if (exposure_time == null) {
+                debug("Skipping event assignment to %s: no exposure time and no event name", media.to_string());
+                
                 continue;
+            }
             
-            media.set_event(event);
-            
-            if (new_event)
+            Event? event = events.find(exposure_time);
+            if (event == null) {
+                try {
+                    event = new Event(EventTable.get_instance().create(media.get_source_id(), null));
+                } catch (DatabaseError err) {
+                    AppWindow.database_error(err);
+                    
+                    continue;
+                }
+#if BENCHMARK
+                EventCounts.made++;
+#endif
+                events.add(event);
                 to_add.add(event);
+            }
+            
+            Gee.List<MediaSource>? group = joining.get(event);
+            if (group == null) {
+                group = new Gee.ArrayList<MediaSource>();
+                joining.set(event, group);
+                joined.add(event);
+            }
+            group.add(media);
+            events.join(event, exposure_time);
         }
+        
+        foreach (Event event in joined) {
+            Gee.List<MediaSource> group = joining.get(event);
+            MediaSource.join_many_unannounced(group, event);
+            // a new event's first photo is its primary source, as its row says (EventTable.create())
+            if (to_add.contains(event))
+                event.take_primary_source(group[0]);
+        }
+#if BENCHMARK
+        events.check_all();
+#endif
         
         if (to_add.size > 0)
             global.add_many(to_add);
@@ -844,6 +897,21 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
         return view.get_count();
     }
     
+#if BENCHMARK
+    // A hash of the source ids of the media in the order of the event's view.
+    public uint64 get_view_order_hash_for_benchmark() {
+        uint64 hash = (uint64) 0xcbf29ce484222325;
+        foreach (DataObject object in view.get_all()) {
+            string id = ((DataView) object).get_source().get_source_id();
+            for (int ctr = 0; ctr < id.length; ctr++)
+                hash = (hash ^ (uint64) id.data[ctr]) * 1099511628211;
+            hash = (hash ^ 0xff) * 1099511628211;
+        }
+        
+        return hash;
+    }
+#endif
+    
     public override Gee.Collection<MediaSource> get_media() {
         return (Gee.Collection<MediaSource>) view.get_sources();
     }
@@ -858,6 +926,14 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
 
     public MediaSource get_primary_source() {
         return primary_source;
+    }
+    
+    // An event made for a source that is not in its collection yet finds no primary source when it is made: it takes
+    // the source when the source has joined it (generate_many_events())
+    private void take_primary_source(MediaSource source) {
+        assert(view.has_view_for_source(source));
+        primary_source = source;
+        primary_source.thumbnail_altered.connect(on_primary_thumbnail_altered);
     }
     
     public bool set_primary_source(MediaSource source) {

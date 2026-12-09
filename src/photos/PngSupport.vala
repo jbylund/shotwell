@@ -52,8 +52,8 @@ public class PngSniffer : GlycinSniffer {
         base (file, options);
     }
 
-    private static bool is_png_file(File file) throws Error {
-        FileInputStream instream = file.read(null);
+    private bool is_png_file() throws Error {
+        InputStream instream = open_input();
 
         uint8[] file_lead_sequence = new uint8[MAGIC_SEQUENCE.length];
 
@@ -71,7 +71,7 @@ public class PngSniffer : GlycinSniffer {
         // Rely on GdkSniffer to detect corruption
         is_corrupted = false;
         
-        if (!is_png_file(file))
+        if (!is_png_file())
             return null;
         
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);

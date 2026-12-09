@@ -173,7 +173,10 @@ public class RawSniffer : PhotoFileSniffer {
         processor.output_params->user_flip = GRaw.Flip.NONE;
         
         try {
-            processor.open_file(file.get_path());
+            if (contents != null)
+                processor.open_buffer(contents.get_data());
+            else
+                processor.open_file(file.get_path());
             processor.adjust_sizes_info_only();
         } catch (GRaw.Exception exception) {
             if (exception is GRaw.Exception.UNSUPPORTED_FILE)
@@ -188,6 +191,8 @@ public class RawSniffer : PhotoFileSniffer {
         detected.bits_per_channel = 8;
         
         RawReader reader = new RawReader(file.get_path());
+        if (contents != null)
+            reader.use_contents(contents);
         try {
             detected.metadata = reader.read_metadata();
         } catch (Error err) {
@@ -195,10 +200,10 @@ public class RawSniffer : PhotoFileSniffer {
         }
         
         if (calc_md5 && detected.metadata != null)
-            detected.thumbnail_md5 = detected.metadata.thumbnail_hash();
+            detected.thumbnail_xxh3 = detected.metadata.thumbnail_hashes(false).xxh3;
         
         if (calc_md5)
-            detected.md5 = md5_file(file);
+            detected.xxh3 = content_hash_file(file);
         
         detected.format_name = "raw";
         detected.file_format = PhotoFileFormat.RAW;
@@ -209,26 +214,51 @@ public class RawSniffer : PhotoFileSniffer {
 
 public class RawReader : PhotoFileReader {
     private PhotoMetadata? cached_metadata = null;
+    private Bytes? contents = null;
 
     public RawReader(string filepath) {
         base (filepath, PhotoFileFormat.RAW);
     }
     
+    // The bytes of the file, when the caller has read them already: the metadata and the pictures are then
+    // read from them and the file is not opened
+    public void use_contents(Bytes contents) {
+        this.contents = contents;
+    }
+    
+    private void open(GRaw.Processor processor) throws Error {
+        if (contents != null)
+            processor.open_buffer(contents.get_data());
+        else
+            processor.open_file(get_filepath());
+    }
+    
+    // The metadata of the file, when it has been read already: read_metadata() gives it
+    public void use_metadata(PhotoMetadata metadata) {
+        cached_metadata = metadata;
+    }
+    
     public override PhotoMetadata read_metadata() throws Error {
         if (cached_metadata == null) {
             PhotoMetadata metadata = new PhotoMetadata();
-            metadata.read_from_file(get_file());
+            if (contents != null)
+                metadata.read_from_buffer(contents.get_data());
+            else
+                metadata.read_from_file(get_file());
             cached_metadata = metadata;
         }
         return cached_metadata;
     }
     
     public override Gdk.Pixbuf unscaled_read() throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.RAW_UNSCALED_READ); bench_scope.start();
+#endif
         GRaw.Processor processor = new GRaw.Processor();
         processor.configure_for_rgb_display(false);
         processor.output_params->user_flip = GRaw.Flip.NONE;
         
-        processor.open_file(get_filepath());
+        open(processor);
         processor.unpack();
         processor.process();
         
@@ -236,6 +266,9 @@ public class RawReader : PhotoFileReader {
     }
     
     public override Gdk.Pixbuf scaled_read(Dimensions full, Dimensions scaled) throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.RAW_SCALED_READ); bench_scope.start();
+#endif
         // Try to get the embedded thumbnail first
         double width_proportion = (double) scaled.width / (double) full.width;
         double height_proportion = (double) scaled.height / (double) full.height;
@@ -245,11 +278,11 @@ public class RawReader : PhotoFileReader {
         processor.configure_for_rgb_display(half_size);
         processor.output_params->user_flip = GRaw.Flip.NONE;
         
-        processor.open_file(get_filepath());
+        open(processor);
         try {
             if (this.get_role () == Role.THUMBNAIL) {
                 processor.unpack_thumb();
-                var image = processor.make_thumb_image ();
+                var image = processor.make_thumb_image_scaled (scaled.width, scaled.height);
                 return resize_pixbuf (image.get_pixbuf_copy (),
                                       scaled,
                                       Gdk.InterpType.BILINEAR);
@@ -330,32 +363,144 @@ public enum RawDeveloper {
     
     // Creates a backing JPEG.
     // raw_filepath is the full path of the imported RAW file.
-    public BackingPhotoRow create_backing_row_for_development(string raw_filepath,
-        string? camera_development_filename = null) throws Error {
+    // `naming` gives its name; `named` is told of the name before the file is made (ClaimFunc).
+    public BackingPhotoRow create_backing_row_for_development(string raw_filepath, LibraryFiles.Naming naming,
+        ClaimFunc? named = null) throws Error {
         BackingPhotoRow ns = new BackingPhotoRow();
         File master = File.new_for_path(raw_filepath);
         string name, ext;
         disassemble_filename(master.get_basename(), out name, out ext);
         
-        string basename;
+        string basename = name + "_" + ext + (this != CAMERA ? ("_" + this.to_string().down()) : "") + ".jpg";
         
-        // If this image is coming in with an existing development, use its existing
-        // filename instead.
-        if (camera_development_filename == null) {
-            basename = name + "_" + ext +
-                (this != CAMERA ? ("_" + this.to_string().down()) : "") + ".jpg";
-        } else {
-            basename = camera_development_filename;
-        }
-        
-        string newbasename = LibraryFiles.convert_basename(basename);
-
         bool c;
-        File? new_back = generate_unique_file(master.get_parent(), newbasename, out c);
-        claim_file(new_back);
+        File? new_back = generate_unique_file(master.get_parent(), naming.basename(basename), out c, null, named);
         ns.file_format = PhotoFileFormat.JFIF;
         ns.filepath = new_back.get_path();
         
         return ns;
+    }
+    
+    // Develops the RAW file that master_reader reads into a new JPEG next to it (see
+    // create_backing_row_for_development()), for the SHOTWELL and EMBEDDED developers. `named` is
+    // told of the name of the JPEG before the file is made.
+    //
+    // Returns the new BackingPhotoRow, with only filepath and file_format set, if the image
+    // was written. The row is returned even if writing the metadata to the JPEG failed
+    // afterwards: some cameras write EXIF segments that exiv2 cannot save, and the image is
+    // still usable. Returns null if no image was written; the error is only logged. CAMERA
+    // developments come from the camera, so there is nothing to develop and null is returned.
+    //
+    // This does not touch the database or any Photo, so it can run on any thread.
+    public BackingPhotoRow? develop(PhotoFileReader master_reader, LibraryFiles.Naming naming,
+        ClaimFunc? named = null) {
+#if BENCHMARK
+        if (this != CAMERA)
+            BenchCounters.hit_on_main_thread(BenchCounters.Probe.MAIN_RAW_DEVELOPMENT_READ);
+#endif
+        bool wrote_img_to_disk = false;
+        BackingPhotoRow bps = null;
+        
+        switch (this) {
+            case SHOTWELL:
+                try {
+                    // Create file and prep.
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), naming, named);
+                    // Don't rotate this pixbuf before writing it out. We don't
+                    // need to because we'll display it using the orientation
+                    // from the parent raw file, so rotating it here would cause
+                    // portrait images to rotate _twice_...
+                    Gdk.Pixbuf? pix = master_reader.unscaled_read();
+                    
+                    if (pix == null) {
+                        debug("Could not get preview pixbuf");
+                        return null;
+                    }
+                    
+                    // Write out the JPEG.
+                    PhotoFileWriter writer = PhotoFileFormat.JFIF.create_writer(bps.filepath);
+                    writer.write(pix, Jpeg.Quality.HIGH);
+                    
+                    // Remember that we wrote it (we'll only get here if writing
+                    // the jpeg doesn't throw an exception).  We do this because
+                    // some cameras' output has non-spec-compliant exif segments
+                    // larger than 64k (exiv2 can't cope with this), so saving
+                    // metadata to the development could fail, but we want to use
+                    // it anyway since the image portion is still valid...
+                    wrote_img_to_disk = true;
+                    
+                    // Write out metadata. An exception could get thrown here as
+                    // well, hence the separate check for being able to save the
+                    // image above...
+                    PhotoMetadata meta = master_reader.read_metadata();
+                    PhotoFileMetadataWriter mwriter = PhotoFileFormat.JFIF.create_metadata_writer(bps.filepath);
+                    mwriter.write_metadata(meta);
+                } catch (Error err) {
+                    debug("Error developing photo: %s", err.message);
+                }
+                
+                break;
+                
+            case CAMERA:
+                // No development needed.
+                break;
+                
+            case EMBEDDED:
+                try {
+                    // Read in embedded JPEG.
+                    PhotoMetadata meta = master_reader.read_metadata();
+                    uint c = meta.get_preview_count();
+                    if (c <= 0)
+                        return null;
+                    PhotoPreview? prev = meta.get_preview(c - 1);
+                    if (prev == null) {
+                        debug("Could not get preview from metadata");
+                        return null;
+                    }
+                    
+                    var pix = prev.flatten();
+                    if (pix == null) {
+                        debug("Could not get preview pixbuf");
+                        return null;
+                    }
+
+                    // Write out file.
+                    bps = create_backing_row_for_development(master_reader.get_filepath(), naming, named);
+
+                    // Peek at data. If we really have a JPEG image, just use it,
+                    // otherwise do GdkPixbuf roundtrip
+                    if (Jpeg.is_jpeg_bytes(pix)) {
+                        var outfile = File.new_for_path(bps.filepath);
+                        outfile.replace_contents(pix.get_data(), null,
+                                false, FileCreateFlags.NONE, null);
+                    } else {
+                        var pixbuf = prev.get_pixbuf();
+                        if (pixbuf == null) {
+                            debug("Could not get preview pixbuf");
+                            return null;
+                        }
+
+                        var writer = PhotoFileFormat.JFIF.create_writer(bps.filepath);
+                        writer.write(pixbuf, Jpeg.Quality.HIGH);
+                    }
+
+
+                    // Remember that we wrote it (see above
+                    // case for why this is necessary).
+                    wrote_img_to_disk = true;
+                    
+                    // Write out metadata
+                    PhotoFileMetadataWriter mwriter = PhotoFileFormat.JFIF.create_metadata_writer(bps.filepath);
+                    mwriter.write_metadata(meta);
+                } catch (Error e) {
+                    debug("Error accessing embedded preview. Message: %s", e.message);
+                }
+                break;
+            
+            default:
+                assert_not_reached();
+        }
+        
+        return wrote_img_to_disk ? bps : null;
     }
 }

@@ -449,6 +449,15 @@ private VerifyResult upgrade_database(int input_version) {
         }
     }
 
+    if (input_version < 25) {
+        // XXH3 hash columns and their indexes: the tables add them when they are created
+        message("upgrade_database: adding the XXH3 hash columns");
+        PhotoTable.get_instance();
+        VideoTable.get_instance();
+        TombstoneTable.get_instance();
+        version = 25;
+    }
+
     assert(version == DatabaseTable.SCHEMA_VERSION);
     VersionTable.get_instance().update_version(version, Resources.APP_VERSION);
     

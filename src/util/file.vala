@@ -33,10 +33,42 @@ public bool claim_file(File file) throws Error {
 // already claimed but which may not yet exist in the file system.
 //
 // This function is thread-safe.
-public File? generate_unique_file(File dir, string basename, out bool collision, Gee.Collection<string>? used = null) throws Error {
+// Told of a name that is free, before the file is made under it (the import's journal: a process that is killed
+// after the file is made has the name in its journal)
+public delegate void ClaimFunc(File file);
+
+// The claims that tell of their names, made one at a time, so that a name that one of them was told is free is not
+// claimed by another in between
+private Mutex told_claims_mutex;
+
+// With `before_claim`, a name that exists already is passed over, and a name that is free is told to it before the
+// file is made. A name that another process makes in between is not claimed, though `before_claim` was told of it.
+private bool claim_telling(File file, ClaimFunc? before_claim) throws Error {
+    if (before_claim == null)
+        return claim_file(file);
+
+    told_claims_mutex.lock();
+    try {
+        return claim_told(file, before_claim);
+    } finally {
+        told_claims_mutex.unlock();
+    }
+}
+
+// claim_telling(), with told_claims_mutex held
+private bool claim_told(File file, ClaimFunc before_claim) throws Error {
+    if (file.query_exists(null))
+        return false;
+    before_claim(file);
+
+    return claim_file(file);
+}
+
+public File? generate_unique_file(File dir, string basename, out bool collision, Gee.Collection<string>? used = null,
+    ClaimFunc? before_claim = null) throws Error {
     // create the file to atomically "claim" it
     File file = dir.get_child(basename);
-    if (claim_file(file)) {
+    if (claim_telling(file, before_claim)) {
         collision = false;
         
         return file;
@@ -55,13 +87,68 @@ public File? generate_unique_file(File dir, string basename, out bool collision,
             continue;
         }
         file = dir.get_child(new_name);
-        if (claim_file(file))
+        if (claim_telling(file, before_claim))
             return file;
     }
     
     warning("generate_unique_filename %s for %s: unable to claim file", dir.get_path(), basename);
     
     return null;
+}
+
+// Claims the names of a unit of files in `dir` together: `stem` with each of `extensions` (null: no extension). A
+// stem is free only if every name of it is free; a stem with a name taken is passed over, and the next stem is
+// tried, numbered as generate_unique_file() numbers a name (STEM_1, STEM_2, ...). With `before_claim`, the names of a
+// stem are looked at and claimed under one lock, and each is told to it before it is claimed: only a name that
+// another process makes in between can be told and then given back. Returns the files in the order of
+// `extensions`, or null if no stem could be claimed.
+public File[]? generate_unique_unit(File dir, string stem, string?[] extensions, ClaimFunc? before_claim = null)
+    throws Error {
+    for (int ctr = 0; ctr < int.MAX; ctr++) {
+        string unit_stem = (ctr == 0) ? stem : "%s_%d".printf(stem, ctr);
+        File[] names = {};
+        foreach (string? ext in extensions)
+            names += dir.get_child((ext != null) ? "%s.%s".printf(unit_stem, ext) : unit_stem);
+
+        File[]? claimed = null;
+        if (before_claim != null)
+            told_claims_mutex.lock();
+        try {
+            claimed = claim_unit(names, before_claim);
+        } finally {
+            if (before_claim != null)
+                told_claims_mutex.unlock();
+        }
+        if (claimed != null)
+            return claimed;
+    }
+    
+    warning("generate_unique_unit %s for %s: unable to claim the files", dir.get_path(), stem);
+    
+    return null;
+}
+
+// The names of one stem, all of them or none: null if one is taken, or is made by another process before it is
+// claimed (the names claimed then are given back). With `before_claim`, told_claims_mutex is held.
+private File[]? claim_unit(File[] names, ClaimFunc? before_claim) throws Error {
+    foreach (File name in names) {
+        if (name.query_exists(null))
+            return null;
+    }
+
+    File[] claimed = {};
+    foreach (File name in names) {
+        bool got = (before_claim != null) ? claim_told(name, before_claim) : claim_file(name);
+        if (!got) {
+            foreach (File file in claimed)
+                file.delete(null);
+
+            return null;
+        }
+        claimed += name;
+    }
+
+    return claimed;
 }
 
 public void disassemble_filename(string basename, out string name, out string ext) {

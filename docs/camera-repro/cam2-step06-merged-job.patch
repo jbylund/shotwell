@@ -1,0 +1,340 @@
+diff --git a/src/camera/DiscoveredCamera.vala b/src/camera/DiscoveredCamera.vala
+index 8e9dc738..1374f2ca 100644
+--- a/src/camera/DiscoveredCamera.vala
++++ b/src/camera/DiscoveredCamera.vala
+@@ -659,112 +659,171 @@ public class DiscoveredCamera : Object {
+         return result;
+     }
+ 
+-    public async PhotoMetadata load_metadata(string fulldir, string filename) throws Error {
+-        PhotoMetadata metadata = null;
+-        Bytes? camera_raw = null;
+-        int64 reserved = 0;
+-        Error? error = null;
+-        yield run_op(() => {
++    // What the preview pass needs from the camera for one item. Each part has its own error, so
++    // that one part failing does not hide the others (and the caller can warn about each).
++    public class LoadedItem : Object {
++        public PhotoMetadata? metadata = null;
++        public Error? metadata_error = null;
++        public Gdk.Pixbuf? preview = null;
++        public string? preview_md5 = null;
++        public Error? preview_error = null;
++        public PhotoMetadata? associated_metadata = null;
++        public Error? associated_error = null;
++    }
++
++    // Runs on the camera worker. Fetches the EXIF data of a file. Gives the raw bytes (to be parsed
++    // by parse_exif() on another thread), or, when the camera can not give them, the metadata
++    // that was read from the file itself.
++    private void fetch_exif(string fulldir, string filename, out Bytes? raw, out PhotoMetadata? metadata,
++        out Error? error) {
++        raw = null;
++        metadata = null;
++        error = null;
++        try {
+             try {
+-                try {
+-                    camera_raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir,
+-                        filename, GPhoto.CameraFileType.EXIF);
+-                } catch (Error e) {
+-                    camera_raw = null;
+-                    metadata = GPhoto.get_fallback_metadata(gcamera, this.context, fulldir,
+-                        filename);
+-                    return;
+-                }
++                raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
++                    GPhoto.CameraFileType.EXIF);
++            } catch (Error e) {
++                raw = null;
++                metadata = GPhoto.get_fallback_metadata(gcamera, this.context, fulldir, filename);
+ 
+-                if (camera_raw != null && camera_raw.length == 0)
+-                    camera_raw = null;
++                return;
++            }
+ 
+-                // The bytes are given back to the budget below, when they have been parsed.
+-                if (camera_raw != null) {
+-                    fetch_budget.acquire(camera_raw.length);
+-                    reserved = camera_raw.length;
+-                }
++            if (raw != null && raw.length == 0)
++                raw = null;
++        } catch (Error e) {
++            raw = null;
++            error = e;
++        }
++    }
++
++    // Runs on the camera worker. Fetches the bytes of the preview of a file, or nothing if there is
++    // none.
++    private void fetch_preview(string fulldir, string filename, out Bytes? raw, out Error? error) {
++        raw = null;
++        error = null;
++        try {
++            try {
++                raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
++                    GPhoto.CameraFileType.PREVIEW);
+             } catch (Error e) {
+-                camera_raw = null;
+-                error = e;
++                PhotoMetadata metadata = GPhoto.get_fallback_metadata(gcamera, this.context,
++                    fulldir, filename);
++                if (metadata == null)
++                    return;
++                if (metadata.get_preview_count() == 0)
++                    return;
++
++                // Get the smallest preview from meta-data
++                var fallback = metadata.get_preview(metadata.get_preview_count() - 1);
++                raw = fallback.flatten();
+             }
+-        });
++        } catch (Error e) {
++            raw = null;
++            error = e;
++        }
++    }
+ 
+-        if (camera_raw != null) {
+-            // parsed off the camera thread
+-            Bytes raw = camera_raw;
+-            yield run_decode(() => {
+-                try {
+-                    PhotoMetadata loaded = new PhotoMetadata();
+-                    loaded.read_from_app1_segment(raw);
+-                    metadata = loaded;
+-                } catch (Error e) {
+-                    error = e;
+-                }
+-            });
++    private static PhotoMetadata? parse_exif(Bytes raw, ref Error? error) {
++        try {
++            PhotoMetadata loaded = new PhotoMetadata();
++            loaded.read_from_app1_segment(raw);
++
++            return loaded;
++        } catch (Error e) {
++            error = e;
++
++            return null;
+         }
+-        fetch_budget.release(reserved);
+-        throw_if_cancelled(error);
++    }
+ 
+-        return metadata;
++    // Hashes and decodes a preview.
++    private static Gdk.Pixbuf? decode_preview(Bytes raw, out string? checksum, ref Error? error) {
++        checksum = null;
++        try {
++            checksum = Checksum.compute_for_bytes(ChecksumType.MD5, raw);
++
++            MemoryInputStream mins = new MemoryInputStream.from_bytes(raw);
++
++            return new Gdk.Pixbuf.from_stream_at_scale(mins, ImportPreview.MAX_SCALE,
++                ImportPreview.MAX_SCALE, true, null);
++        } catch (Error e) {
++            error = e;
++
++            return null;
++        }
+     }
+ 
+-    public async Gdk.Pixbuf load_preview(string fulldir, string filename, out string md5) throws Error {
+-        Gdk.Pixbuf preview = null;
+-        string checksum = null;
+-        Bytes? raw = null;
++    // Reads the metadata and the preview of one item (and the metadata of the JPEG that goes with
++    // it, if there is one) with one job on the camera worker and one on the decode threads. The
++    // camera worker is the scarce resource, and every job costs a hand-off to the main thread.
++    //
++    // preview_* is the file that has the preview: the associated JPEG of a RAW file, if there is
++    // one. Pass null as the metadata file of a video, which has no EXIF data to read.
++    public async LoadedItem load_item(string? fulldir, string? filename, string preview_fulldir,
++        string preview_filename, string? associated_fulldir, string? associated_filename) {
++        var item = new LoadedItem();
++        Bytes? exif_raw = null;
++        Bytes? preview_raw = null;
++        Bytes? associated_raw = null;
+         int64 reserved = 0;
+-        Error? error = null;
++
+         yield run_op(() => {
+-            try {
+-                try {
+-                    raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
+-                        GPhoto.CameraFileType.PREVIEW);
+-                } catch (Error e) {
+-                    PhotoMetadata metadata = GPhoto.get_fallback_metadata(gcamera, this.context,
+-                        fulldir, filename);
+-                    if (metadata == null)
+-                        return;
+-                    if (metadata.get_preview_count() == 0)
+-                        return;
+-
+-                    // Get the smallest preview from meta-data
+-                    var fallback = metadata.get_preview(metadata.get_preview_count() - 1);
+-                    raw = fallback.flatten();
+-                }
++            if (fulldir != null) {
++                fetch_exif(fulldir, filename, out exif_raw, out item.metadata, out item.metadata_error);
++            }
+ 
+-                // The bytes are given back to the budget below, when they have been decoded.
+-                if (raw != null) {
+-                    fetch_budget.acquire(raw.length);
+-                    reserved = raw.length;
+-                }
+-            } catch (Error e) {
+-                raw = null;
+-                error = e;
++            fetch_preview(preview_fulldir, preview_filename, out preview_raw, out item.preview_error);
++
++            if (associated_fulldir != null) {
++                fetch_exif(associated_fulldir, associated_filename, out associated_raw,
++                    out item.associated_metadata, out item.associated_error);
+             }
++
++            // The bytes are given back to the budget below, when they have been parsed. It is
++            // asked for once, for all of them: waiting for the budget while holding some of it
++            // would never end if nothing else is in flight.
++            if (exif_raw != null)
++                reserved += exif_raw.length;
++            if (preview_raw != null)
++                reserved += preview_raw.length;
++            if (associated_raw != null)
++                reserved += associated_raw.length;
++            if (reserved > 0)
++                fetch_budget.acquire(reserved);
+         });
+ 
+-        if (raw != null) {
+-            // hashed and decoded off the camera thread
+-            Bytes fetched = raw;
++        if (exif_raw != null || preview_raw != null || associated_raw != null) {
++            // parsed and decoded off the camera thread
++            Bytes? exif = exif_raw;
++            Bytes? preview = preview_raw;
++            Bytes? associated = associated_raw;
+             yield run_decode(() => {
+-                try {
+-                    checksum = Checksum.compute_for_bytes(ChecksumType.MD5, fetched);
+-
+-                    MemoryInputStream mins = new MemoryInputStream.from_bytes(fetched);
+-
+-                    preview = new Gdk.Pixbuf.from_stream_at_scale(mins, ImportPreview.MAX_SCALE,
+-                        ImportPreview.MAX_SCALE, true, null);
+-                } catch (Error e) {
+-                    error = e;
++                if (exif != null)
++                    item.metadata = parse_exif(exif, ref item.metadata_error);
++                if (preview != null) {
++                    string? checksum;
++                    item.preview = decode_preview(preview, out checksum, ref item.preview_error);
++                    item.preview_md5 = checksum;
+                 }
++                if (associated != null)
++                    item.associated_metadata = parse_exif(associated, ref item.associated_error);
+             });
+         }
+         fetch_budget.release(reserved);
+-        throw_if_cancelled(error);
+-        md5 = checksum;
+ 
+-        return preview;
++        // As for any other job: when the refresh was cancelled the result can not be trusted.
++        if (is_cancelled()) {
++            if (fulldir != null && item.metadata_error == null)
++                item.metadata_error = new IOError.CANCELLED("Camera operation cancelled by user");
++            if (item.preview_error == null)
++                item.preview_error = new IOError.CANCELLED("Camera operation cancelled by user");
++            if (associated_fulldir != null && item.associated_error == null)
++                item.associated_error = new IOError.CANCELLED("Camera operation cancelled by user");
++        }
++
++        return item;
+     }
+ 
+     public async GPhoto.Result shutdown() {
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index f945f03e..41bfab17 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -1208,51 +1208,47 @@ public class ImportPage : CheckerboardPage {
+         // GPhoto always loads null metadata for videos. So without the is-not-video guard,
+         // this code segment just needlessly and annoyingly prints a warning message to the
+         // console.
+-
+-        if (!VideoReader.is_supported_video_filename(filename)) {
+-            try {
+-                load.metadata = yield dcamera.load_metadata(fulldir, filename);
+-            } catch (Error err) {
+-                warning("Unable to fetch metadata for %s/%s: %s", fulldir, filename, err.message);
+-            }
+-        }
++        bool is_video = VideoReader.is_supported_video_filename(filename);
+         
+         // XXX: Cannot use the metadata for the thumbnail preview because libgphoto2
+         // 2.4.6 has a bug where the returned EXIF data object is complete garbage.  This
+         // is fixed in 2.4.7, but need to work around this as best we can.  In particular,
+         // this means the preview orientation will be wrong and the MD5 is not generated
+         // if the EXIF did not parse properly (see above)
+-        
+-        try {
+-            string preview_fulldir = fulldir;
+-            string preview_filename = filename;
+-            if (load.associated != null) {
+-                preview_fulldir = load.associated.get_fulldir();
+-                preview_filename = load.associated.get_filename();
+-            }
++        string preview_fulldir = fulldir;
++        string preview_filename = filename;
++        if (load.associated != null) {
++            preview_fulldir = load.associated.get_fulldir();
++            preview_filename = load.associated.get_filename();
++        }
+ 
+-            string? md5 = null;
+-            load.preview = yield dcamera.load_preview(preview_fulldir, preview_filename, out md5);
+-            load.preview_md5 = md5;
+-        } catch (Error err) {
++        var item = yield dcamera.load_item(is_video ? null : fulldir, filename, preview_fulldir,
++            preview_filename, (load.associated != null) ? load.associated.get_fulldir() : null,
++            (load.associated != null) ? load.associated.get_filename() : null);
++
++        load.metadata = item.metadata;
++        if (item.metadata_error != null)
++            warning("Unable to fetch metadata for %s/%s: %s", fulldir, filename, item.metadata_error.message);
++
++        load.preview = item.preview;
++        load.preview_md5 = item.preview_md5;
++        if (item.preview_error != null) {
+             // only issue the warning message if we're not reading a video. GPhoto is capable
+             // of reading video previews about 50% of the time, so we don't want to put a guard
+             // around this entire code segment like we did with the metadata-read segment above,
+             // however video previews being absent is so common that there's no reason
+             // we should generate a warning for one.
+-            if (!VideoReader.is_supported_video_filename(filename)) {
+-                warning("Unable to fetch preview for %s/%s: %s", fulldir, filename, err.message);
+-            }
++            if (!is_video)
++                warning("Unable to fetch preview for %s/%s: %s", fulldir, filename, item.preview_error.message);
+         }
+         
+         if (load.associated != null) {
+-            try {
+-                load.associated_metadata = yield dcamera.load_metadata(load.associated.get_fulldir(),
+-                    load.associated.get_filename());
++            if (item.associated_error == null) {
++                load.associated_metadata = item.associated_metadata;
+                 load.associated_loaded = true;
+-            } catch (Error err) {
++            } else {
+                 warning("Unable to fetch metadata for %s/%s: %s",  load.associated.get_fulldir(),
+-                    load.associated.get_filename(), err.message);
++                    load.associated.get_filename(), item.associated_error.message);
+             }
+         }
+         

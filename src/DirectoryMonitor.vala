@@ -90,6 +90,8 @@ public class DirectoryMonitor : Object {
         public FileInfo? info = null;
         public Error? err = null;
         public bool completed = false;
+        // a read of a file that was held (reread()), not an event
+        public bool reread = false;
         
         public QueryInfoQueueElement(DirectoryMonitor owner, File file, File? other_file, 
             FileMonitorEvent event) {
@@ -132,10 +134,46 @@ public class DirectoryMonitor : Object {
             file_equal);
         private Gee.HashMap<string, File> id_map = new Gee.HashMap<string, File>(null, null,
             file_equal);
-        
+        // find_match() looks files up by size and modification time without scanning the map.
+        // size_time_map holds the files of each size and time; size_time_of remembers the key
+        // each file was entered under, so that it can be taken out again.
+        private Gee.HashMultiMap<string, File> size_time_map = new Gee.HashMultiMap<string, File>(
+            null, null, file_hash, file_equal);
+        private Gee.HashMap<File, string> size_time_of = new Gee.HashMap<File, string>(file_hash,
+            file_equal);
+
         public FileInfoMap() {
         }
-        
+
+        private static string? size_time_key(FileInfo info) {
+            DateTime? time = info.get_modification_date_time();
+            if (time == null)
+                return null;
+
+            return "%s:%s".printf(info.get_size().to_string(),
+                (time.to_unix() * 1000000 + time.get_microsecond()).to_string());
+        }
+
+        private void map_set(File file, FileInfo info) {
+            map_unset(file);
+
+            map.set(file, info);
+
+            string? key = size_time_key(info);
+            if (key != null) {
+                size_time_map.set(key, file);
+                size_time_of.set(file, key);
+            }
+        }
+
+        private bool map_unset(File file) {
+            string? key = null;
+            if (size_time_of.unset(file, out key))
+                size_time_map.remove(key, file);
+
+            return map.unset(file);
+        }
+
         protected bool normalize_file(File file, FileInfo? info, out File normalized, out string id) {
             // if no info is supplied, see if file straight-up corresponds .. if not, we're out of
             // luck
@@ -169,7 +207,7 @@ public class DirectoryMonitor : Object {
         public bool update(File file, FileInfo info) {
             // if the file out-and-out exists, remove it now
             if (map.has_key(file)) {
-                bool removed = map.unset(file);
+                bool removed = map_unset(file);
                 assert(removed);
             }
             
@@ -185,9 +223,9 @@ public class DirectoryMonitor : Object {
             if (!normalize_file(file, info, out normalized, out id))
                 return false;
             
-            map.set(normalized, info);
+            map_set(normalized, info);
             id_map.set(id, normalized);
-            
+
             return true;
         }
         
@@ -197,7 +235,7 @@ public class DirectoryMonitor : Object {
             if (!normalize_file(file, info, out normalized, out id))
                 return false;
             
-            map.unset(normalized);
+            map_unset(normalized);
             id_map.unset(id);
             
             return true;
@@ -286,29 +324,23 @@ public class DirectoryMonitor : Object {
             if (match_id == null)
                 return null;
             
-            // get all the interesting matchable items from the supplied FileInfo
-            int64 match_size = match.get_size();
-            var match_time = match.get_modification_date_time();
-            
-            foreach (File file in map.keys) {
-                FileInfo info = map.get(file);
-                
-                // file id match is instant match
-                if (get_file_info_id(info) == match_id)
-                    return file;
-                
-                // if file size *and* modification time match, stop
-                if (match_size != info.get_size())
-                    continue;
-                
-                var time = info.get_modification_date_time();
-                
-                if (!time.equal(match_time))
-                    continue;
-                
-                return file;
+            // file id match is instant match.  id_map can hold an id that its file has since
+            // lost (update() only replaces the id of the new FileInfo), so check the file itself.
+            File? by_id = id_map.get(match_id);
+            if (by_id != null) {
+                FileInfo? by_id_info = map.get(by_id);
+                if (by_id_info != null && get_file_info_id(by_id_info) == match_id)
+                    return by_id;
             }
-            
+
+            // otherwise a file with the same size *and* modification time matches
+            string? key = size_time_key(match);
+            if (key == null)
+                return null;
+
+            foreach (File file in size_time_map.get(key))
+                return file;
+
             return null;
         }
         
@@ -1084,8 +1116,21 @@ public class DirectoryMonitor : Object {
     }
     
     private void on_monitor_notification(File file, File? other_file, FileMonitorEvent event) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_MONITOR_FILE_EVENT); bench_scope.start();
+#endif
         mdbg("NOTIFY %s: file=%s other_file=%s".printf(event.to_string(), file.get_path(),
             other_file != null ? other_file.get_path() : "(none)"));
+#if BENCHMARK
+        MonitorCounts.count(event);
+#endif
+        // a held file's changes are not read while it is held: it is read once when it is let go (reread())
+        if (event != FileMonitorEvent.MOVED && is_held(file)) {
+#if BENCHMARK
+            MonitorCounts.held++;
+#endif
+            return;
+        }
         
         // The problem: Having basic file information about each file is valuable (and necessary
         // in certain situations), but it is a blocking operation, no matter how "quick" it
@@ -1180,6 +1225,12 @@ public class DirectoryMonitor : Object {
             mdbg("Completed info query %u for %s on %s".printf(next.position, next.event.to_string(),
                 next.file.get_path()));
             
+            if (next.reread) {
+                reread_ready(next);
+                
+                continue;
+            }
+            
             if (next.err != null) {
                 mdbg("Unable to retrieve file information for %s, dropping %s: %s".printf(
                     next.file.get_path(), next.event.to_string(), next.err.message));
@@ -1207,8 +1258,37 @@ public class DirectoryMonitor : Object {
         }
     }
     
+    // A file that a subclass holds (LibraryMonitor.blacklist_new_file()): the monitor does not read its events, and
+    // reads the file once when it is let go
+    protected virtual bool is_held(File file) {
+        return false;
+    }
+    
+    // Reads a file that was held, in the order of the events, so that what the monitor knows of it is what is on the
+    // disk: its info, or nothing if it is gone. No change is reported.
+    protected void reread(File file) {
+        QueryInfoQueueElement query_info = new QueryInfoQueueElement(this, file, null,
+            FileMonitorEvent.CHANGES_DONE_HINT);
+        query_info.reread = true;
+        query_info_queue.offer(query_info);
+        file.query_info_async.begin(SUPPLIED_ATTRIBUTES, UNKNOWN_INFO_FLAGS, DEFAULT_PRIORITY, cancellable,
+            query_info.on_completed);
+    }
+    
+    private void reread_ready(QueryInfoQueueElement reread) {
+        if (reread.info != null && get_file_info_id(reread.info) != null && is_file_symlink_supported(reread.info)
+            && get_ftype(reread.info) == FType.FILE) {
+            files.update(reread.file, reread.info);
+        } else {
+            files.remove(reread.file, null);
+        }
+    }
+    
     private void on_monitor_notification_ready(File file, File? other_file, FileInfo? info,
         FileMonitorEvent event) {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.MAIN_MONITOR_FILE_EVENT); bench_scope.start();
+#endif
         mdbg("READY %s: file=%s other_file=%s".printf(event.to_string(), file.get_path(),
             other_file != null ? other_file.get_path() : "(null)"));
         
@@ -1473,3 +1553,35 @@ public class DirectoryMonitor : Object {
     }
 }
 
+#if BENCHMARK
+// For the benchmark's result: the events that the file monitors reported, by kind
+public class MonitorCounts {
+    public static int created = 0;
+    public static int changed = 0;
+    public static int changes_done = 0;
+    public static int attribute_changed = 0;
+    public static int deleted = 0;
+    public static int moved = 0;
+    public static int other = 0;
+    // the events of held files, which are not read
+    public static int held = 0;
+    
+    public static void count(FileMonitorEvent event) {
+        switch (event) {
+            case FileMonitorEvent.CREATED: created++; break;
+            case FileMonitorEvent.CHANGED: changed++; break;
+            case FileMonitorEvent.CHANGES_DONE_HINT: changes_done++; break;
+            case FileMonitorEvent.ATTRIBUTE_CHANGED: attribute_changed++; break;
+            case FileMonitorEvent.DELETED: deleted++; break;
+            case FileMonitorEvent.MOVED: moved++; break;
+            default: other++; break;
+        }
+    }
+    
+    public static string to_json() {
+        return ("{ \"created\": %d, \"changed\": %d, \"changes_done\": %d, \"attribute_changed\": %d, "
+            + "\"deleted\": %d, \"moved\": %d, \"other\": %d, \"held\": %d }").printf(created, changed,
+            changes_done, attribute_changed, deleted, moved, other, held);
+    }
+}
+#endif

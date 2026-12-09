@@ -23,10 +23,13 @@ threads_lib = static_library(
   'shotwell-threading-library',
   [
         'SortedList.vala',
+    'TieredList.vala',
         'threads/Threads.vala',
         'threads/Workers.vala',
         'threads/BackgroundJob.vala',
         'threads/Semaphore.vala',
+        'threads/ByteBudget.vala',
+        'threads/ReorderBuffer.vala',
   ],
   vala_header: 'shotwell-threads.h',
   vala_vapi: 'shotwell-threads.vapi',
@@ -53,20 +56,57 @@ face_sources = (['faces/FacesBranch.vala',
 shotwell_deps = [gio, gee, sqlite, gtk, sqlite, posix, gphoto2,
                  gstreamer_pbu, gudev, gexiv2, gmodule,
                  libraw, sw_plugin, version, pangocairo,
-                 portal, math, soup, glycin]
+                 portal, math, soup, glycin, libjpeg]
 
 subdir('metadata')
 subdir('publishing')
 subdir('video-support')
 subdir('widgets')
 
+# Developer-only import benchmark (see build-aux/bench/README.md)
+benchmark_sources = []
+benchmark_vala_args = []
+benchmark_link_args = []
+if get_option('benchmark')
+    benchmark_sources = ['BenchCounters.vala', 'BenchmarkImport.vala', 'util/type-registration-check.c']
+    benchmark_vala_args = ['--define=BENCHMARK']
+    # every registration of a class with no base class goes through util/type-registration-check.c
+    benchmark_link_args = ['-Wl,--wrap=g_type_register_fundamental']
+endif
+
 executable(
     'shotwell',
     [
         'unit/Unit.vala',
+        'util/BlockReader.vala',
+        'import/ImportResult.vala',
+        'import/BatchImportJob.vala',
+        'import/ImportManifest.vala',
+        'import/FileFacts.vala',
+        'import/BufferedFileReader.vala',
+        'import/ImportPipeline.vala',
+        'import/ThumbnailMaker.vala',
+        'import/JpegAnalyzer.vala',
+        'import/PhotoAnalyzer.vala',
+        'import/ImportIndex.vala',
+        'import/RawJpegPairing.vala',
+        'import/FolderWalk.vala',
+        'import/ImportList.vala',
+        'import/ImportEvents.vala',
+        'import/LibraryImportStages.vala',
+        'import/ImportCommit.vala',
+        'import/ImportHandOver.vala',
+        'import/LibraryImportView.vala',
+        'import/ImportDecision.vala',
+        'import/ImportMadeFiles.vala',
+        'import/ImportJournal.vala',
         'util/Util.vala',
         'util/file.vala',
         'util/image.vala',
+        'util/ContentHash.vala',
+        'util/TypeRegistration.vala',
+        'LegacyHashes.vala',
+        'HashBackfill.vala',
         'util/misc.vala',
         'util/string.vala',
         'util/system.vala',
@@ -74,6 +114,7 @@ executable(
         'db/Db.vala',
         'db/DatabaseTable.vala',
         'db/PhotoTable.vala',
+        'db/RowIdCounter.vala',
         'db/EventTable.vala',
         'db/FaceLocationTable.vala',
         'db/FaceTable.vala',
@@ -106,6 +147,7 @@ executable(
         'photos/JfifSupport.vala',
         'photos/BmpSupport.vala',
         'photos/RawSupport.vala',
+        'photos/RawDevelopment.vala',
         'photos/PngSupport.vala',
         'photos/TiffSupport.vala',
         'photos/WebPSupport.vala',
@@ -217,6 +259,7 @@ executable(
         'DragAndDropHandler.vala',
         'Properties.vala',
         'Event.vala',
+        'EventDay.vala',
         'International.vala',
         'AppDirs.vala',
         'PixbufCache.vala',
@@ -266,12 +309,11 @@ executable(
         'Profiles.vala',
         'ProfileBrowser.vala',
         'video-support/VideoReader.vala',
-        'video-support/VideoImportParams.vala',
         'video-support/Video.vala',
         'video-support/VideoSourceCollection.vala',
         'video-support/VideoMetadata.vala'
-    ] + shotwell_resources + face_sources,
-    include_directories : vapi_incdir,
+    ] + shotwell_resources + face_sources + benchmark_sources,
+    include_directories : [vapi_incdir, xxhash_incdir],
     dependencies : [
         shotwell_deps,
         sw_publishing_gui,
@@ -283,10 +325,13 @@ executable(
         '--pkg', 'libgphoto2',
         '--pkg', 'libraw',
         '--pkg', 'version',
+        '--pkg', 'xxh3',
+        '--pkg', 'jpeg-scaled',
         '--gresources',
         join_paths(meson.project_source_root(), 'data',
         'org.gnome.Shotwell.gresource.xml')
-    ],
+    ] + benchmark_vala_args,
+    link_args: benchmark_link_args,
     link_with: [
         sw_graphics_processor,
         threads_lib,

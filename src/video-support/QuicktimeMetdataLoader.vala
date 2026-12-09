@@ -8,6 +8,12 @@ public class QuickTimeMetadataLoader {
 
     private File file = null;
 
+    // QuickTimeAtom is private to this library: see TypeRegistration.register_types_used_by_threads
+    public static void register_types() {
+        Type type = typeof(QuickTimeAtom);
+        assert(type != Type.INVALID);
+    }
+
     public QuickTimeMetadataLoader(File file) {
         this.file = file;
     }

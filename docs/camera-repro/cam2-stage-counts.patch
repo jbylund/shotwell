@@ -1,0 +1,36 @@
+diff --git a/src/camera/ImportPage.vala b/src/camera/ImportPage.vala
+index 5f7898e9..f97c4d87 100644
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -1665,6 +1665,18 @@ public class ImportPage : CheckerboardPage {
+         // BENCH-ONLY
+         if (Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {
+             Timeout.add(1000, () => {
++                // BENCH-ONLY: the most items in each stage of the import (ImportStageCounts)
++                string? counts_path = Environment.get_variable("SHOTWELL_BENCH_REPORT");
++                if (counts_path != null) {
++                    try {
++                        FileUtils.set_contents(counts_path + ".counts.json",
++                            "{\"reading\": %d, \"working\": %d, \"unread_downloads\": %d, \"bytes_mb\": %.1f}\n".printf(
++                            ImportStageCounts.most_reading, ImportStageCounts.most_working,
++                            ImportStageCounts.most_unread, ImportStageCounts.most_kb / 1024.0));
++                    } catch (Error e) {
++                        warning("bench counts: %s", e.message);
++                    }
++                }
+                 Posix._exit(0);
+ 
+                 return false;
+diff --git a/src/meson.build b/src/meson.build
+index b30c6a72..9cefae92 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -66,7 +66,7 @@ subdir('widgets')
+ 
+ # Developer-only import benchmark (see build-aux/bench/README.md)
+ benchmark_sources = []
+-benchmark_vala_args = []
++benchmark_vala_args = ['--define=STAGE_COUNTS']
+ benchmark_link_args = []
+ if get_option('benchmark')
+     benchmark_sources = ['BenchCounters.vala', 'BenchmarkImport.vala', 'util/type-registration-check.c']

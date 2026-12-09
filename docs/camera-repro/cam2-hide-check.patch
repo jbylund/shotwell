@@ -1,0 +1,38 @@
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -1020,4 +1020,5 @@
+             Idle.add(() => { on_import_all(); return false; });
++            bench_dump_imported("before");
+ 
+             return;
+         }
+@@ -1630,7 +1631,30 @@
+     }
+     
++    // BENCH-ONLY: SHOTWELL_BENCH_HIDE_CHECK=PATH writes each item's answer to is_already_imported() as
++    // PATH.WHEN, one line an item, and the counts of the view
++    private void bench_dump_imported(string when) {
++        string? path = Environment.get_variable("SHOTWELL_BENCH_HIDE_CHECK");
++        if (path == null)
++            return;
++        StringBuilder sb = new StringBuilder();
++        foreach (DataObject object in get_view().get_all_unfiltered()) {
++            ImportPreview preview = (ImportPreview) object;
++            DuplicatedFile? duplicate = preview.get_duplicated_file();
++            sb.append_printf("%s/%s %s %s\n", preview.get_import_source().get_fulldir(),
++                preview.get_import_source().get_filename(), preview.is_already_imported() ? "imported" : "new",
++                (duplicate != null) ? duplicate.get_file().get_path() : "-");
++        }
++        sb.append_printf("view %d unfiltered %d\n", get_view().get_count(), get_view().get_unfiltered_count());
++        try {
++            FileUtils.set_contents(path + "." + when, sb.str);
++        } catch (Error e) {
++            warning("bench hide check: %s", e.message);
++        }
++    }
++    
+     private void import_reporter(ImportManifest manifest) {
++        bench_dump_imported("after");
+         // BENCH-ONLY: what the import gave
+         string? bench_path = Environment.get_variable("SHOTWELL_BENCH_REPORT");
+         if (bench_path != null && Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {

@@ -1,0 +1,77 @@
+run                        items  busy   cancelled at_cancel exit | dump vs control | warnings vs control
+A-f5-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+A-f5-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+A-f5                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-f7k-budget1-cancel       0      false  true      500      exit 0 | - | warn=DIFFERENT peak=3430 limit_env=1 look_ahead=32
+A-f7k-budget1              6000   false  false     -1       exit 0 | dump=same | warn=same peak=3430 limit_env=1 look_ahead=32
+A-f7k-budget1048576-cancel 0      false  true      500      exit 0 | - | warn=DIFFERENT peak=109760 limit_env=1048576 look_ahead=32
+A-f7k-budget1048576        6000   false  false     -1       exit 0 | dump=same | warn=same peak=109760 limit_env=1048576 look_ahead=32
+A-fc-cancel                0      false  true      500      exit 0 | - | warn=same 
+A-fc-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+A-fc                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-q6-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+A-q6-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+A-q6                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-q7-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+A-q7-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+A-q7                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+A-q8-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+A-q8-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+A-q8                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+M-f5-cancel                0      false  true      50       exit 0 | - | warn=DIFFERENT 
+M-f5-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+M-f5                       82     false  false     -1       exit 0 | dump=same | warn=same 
+M-f7k-budget1-cancel       0      false  true      50       exit 0 | - | warn=DIFFERENT peak=3430 limit_env=1 look_ahead=32
+M-f7k-budget1              82     false  false     -1       exit 0 | dump=same | warn=same peak=3852233 limit_env=1 look_ahead=32
+M-f7k-budget1048576-cancel 0      false  true      50       exit 0 | - | warn=DIFFERENT peak=109760 limit_env=1048576 look_ahead=32
+M-f7k-budget1048576        82     false  false     -1       exit 0 | dump=same | warn=same peak=3852233 limit_env=1048576 look_ahead=32
+M-fc-cancel                0      false  true      30       exit 0 | - | warn=same 
+M-fc-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+M-fc                       82     false  false     -1       exit 0 | dump=same | warn=same 
+M-q6-cancel                0      false  true      50       exit 0 | - | warn=DIFFERENT 
+M-q6-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+M-q6                       82     false  false     -1       exit 0 | dump=same | warn=same 
+M-q7-cancel                0      false  true      50       exit 0 | - | warn=DIFFERENT 
+M-q7-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+M-q7                       82     false  false     -1       exit 0 | dump=same | warn=same 
+M-q8-cancel                0      false  true      50       exit 0 | - | warn=DIFFERENT 
+M-q8-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+M-q8                       82     false  false     -1       exit 0 | dump=same | warn=same 
+P-f5-cancel                0      false  true      63       exit 0 | - | warn=DIFFERENT 
+P-f5-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+P-f5                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-f7k-budget1-cancel       0      false  true      44       exit 0 | - | warn=DIFFERENT peak=3852233 limit_env=1 look_ahead=32
+P-f7k-budget1              124    false  false     -1       exit 0 | dump=same | warn=same peak=3852233 limit_env=1 look_ahead=32
+P-f7k-budget1048576-cancel 0      false  true      44       exit 0 | - | warn=DIFFERENT peak=3852233 limit_env=1048576 look_ahead=32
+P-f7k-budget1048576        124    false  false     -1       exit 0 | dump=same | warn=same peak=3852233 limit_env=1048576 look_ahead=32
+P-fc-cancel                0      false  true      40       exit 0 | - | warn=same 
+P-fc-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+P-fc                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-q6-cancel                0      false  true      63       exit 0 | - | warn=DIFFERENT 
+P-q6-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+P-q6                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-q7-cancel                0      false  true      63       exit 0 | - | warn=DIFFERENT 
+P-q7-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+P-q7                       124    false  false     -1       exit 0 | dump=same | warn=same 
+P-q8-cancel                0      false  true      48       exit 0 | - | warn=DIFFERENT 
+P-q8-listcancel            0      false  true      -2       exit 0 | - | warn=DIFFERENT 
+P-q8                       124    false  false     -1       exit 0 | dump=same | warn=same 
+R-f5-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+R-f5-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+R-f5                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-f7k-budget1-cancel       0      false  true      500      exit 0 | - | warn=DIFFERENT peak=50148 limit_env=1 look_ahead=32
+R-f7k-budget1              6000   false  false     -1       exit 0 | dump=same | warn=same peak=50148 limit_env=1 look_ahead=32
+R-f7k-budget1048576-cancel 0      false  true      500      exit 0 | - | warn=DIFFERENT peak=523814 limit_env=1048576 look_ahead=32
+R-f7k-budget1048576        6000   false  false     -1       exit 0 | dump=same | warn=same peak=487324 limit_env=1048576 look_ahead=32
+R-fc-cancel                0      false  true      500      exit 0 | - | warn=same 
+R-fc-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+R-fc                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-q6-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+R-q6-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+R-q6                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-q7-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+R-q7-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+R-q7                       6000   false  false     -1       exit 0 | dump=same | warn=same 
+R-q8-cancel                0      false  true      500      exit 0 | - | warn=DIFFERENT 
+R-q8-listcancel            0      false  true      -2       exit 0 | - | warn=same 
+R-q8                       6000   false  false     -1       exit 0 | dump=same | warn=same 

@@ -61,8 +61,8 @@ public class Jpeg2000Sniffer : GlycinSniffer {
         base (file, options);
     }
 
-    private static bool is_jpeg2000_file(File file) throws Error {
-        FileInputStream instream = file.read(null);
+    private bool is_jpeg2000_file() throws Error {
+        InputStream instream = open_input();
 
         // JP2 signature box (12 bytes) + file type box header (8 bytes) + major brand (4 bytes).
         uint8[] buffer = new uint8[24];
@@ -100,7 +100,7 @@ public class Jpeg2000Sniffer : GlycinSniffer {
         // Rely on GlycinSniffer to detect corruption
         is_corrupted = false;
 
-        if (!is_jpeg2000_file(file))
+        if (!is_jpeg2000_file())
             return null;
 
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);

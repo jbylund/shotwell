@@ -181,6 +181,12 @@ path = ["flatpak/*.json", "flatpak/patches/*.patch"]
 SPDX-FileCopyrightText = "2026 Software Freedom Conservancy Inc."
 SPDX-License-Identifier = "LGPL-2.1-or-later"
 
+# List of benchmark sample files (URLs and checksums); JSON cannot carry a header.
+[[annotations]]
+path = ["build-aux/bench/corpus-manifest.json"]
+SPDX-FileCopyrightText = "2026 Shotwell contributors"
+SPDX-License-Identifier = "CC0-1.0"
+
 
 [[annotations]]
 path = ["subprojects/shotwell-facedetect/deploy.prototxt"]
@@ -200,3 +206,15 @@ path = [
 SPDX-FileCopyrightText = "2000 Intel Corporation, all rights reserved"
 SPDX-License-Identifier = "LicenseRef-Intel-OpenCV"
 
+[[annotations]]
+path = [
+    "third-party/xxhash/xxhash.h",
+    "third-party/xxhash/LICENSE",
+]
+SPDX-FileCopyrightText = "2012-2023 Yann Collet"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = ["third-party/xxhash/README.md"]
+SPDX-FileCopyrightText = "2026 Software Freedom Conservancy Inc."
+SPDX-License-Identifier = "LGPL-2.1-or-later"

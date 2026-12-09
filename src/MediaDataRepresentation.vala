@@ -6,24 +6,59 @@ public class BackingFileState {
     public string filepath;
     public int64 filesize;
     public DateTime modification_time;
-    public string? md5;
+    public ContentHashes? hashes;
     
-    public BackingFileState(string filepath, int64 filesize, DateTime modification_time, string? md5) {
+    public BackingFileState(string filepath, int64 filesize, DateTime modification_time,
+        ContentHashes? hashes) {
         this.filepath = filepath;
         this.filesize = filesize;
         this.modification_time = modification_time;
-        this.md5 = md5;
+        this.hashes = hashes;
     }
     
-    public BackingFileState.from_photo_row(BackingPhotoRow photo_row, string? md5) {
+    public BackingFileState.from_photo_row(BackingPhotoRow photo_row, ContentHashes? hashes) {
         this.filepath = photo_row.filepath;
         this.filesize = photo_row.filesize;
         this.modification_time = photo_row.timestamp;
-        this.md5 = md5;
+        this.hashes = hashes;
     }
     
     public File get_file() {
         return File.new_for_path(filepath);
+    }
+}
+
+// The media of every event of one collection, read from the database at once: the ids sorted by
+// event and then by id (the order in which the database returns the media of one event).
+public class EventMediaIndex {
+    private MediaSourceCollection collection;
+    private int64[] event_ids;
+    private int64[] ids;
+    
+    public EventMediaIndex(MediaSourceCollection collection, owned int64[] event_ids,
+        owned int64[] ids) {
+        this.collection = collection;
+        this.event_ids = (owned) event_ids;
+        this.ids = (owned) ids;
+    }
+    
+    // Adds the media of the event that the collection holds, in the order of their ids.
+    public void add_media_of_event(EventID event_id, Gee.Collection<MediaSource> media) {
+        int low = 0;
+        int high = event_ids.length;
+        while (low < high) {
+            int mid = low + (high - low) / 2;
+            if (event_ids[mid] < event_id.id)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        
+        for (int ctr = low; ctr < event_ids.length && event_ids[ctr] == event_id.id; ctr++) {
+            MediaSource? source = collection.fetch_by_event_media_id(ids[ctr]);
+            if (source != null)
+                media.add(source);
+        }
     }
 }
 
@@ -195,7 +230,8 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
     public abstract void mark_offline();
     public abstract void mark_online();
     
-    public abstract string get_master_md5();
+    // The hashes of the master file; a hash that the row does not have is null
+    public abstract ContentHashes get_master_hashes();
 
     // WARNING: some child classes of MediaSource (e.g. Photo) implement this method in a
     //          non-thread safe manner for efficiency.
@@ -224,8 +260,12 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
             if (event != null)
                 event.detach(this);
 
-            if (new_event != null)
+            if (new_event != null) {
                 new_event.attach(this);
+#if BENCHMARK
+                EventCounts.attached_singly++;
+#endif
+            }
             
             event = new_event;
             
@@ -250,8 +290,12 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
             media.event = event;
         }
         
-        if (event != null)
+        if (event != null) {
             event.attach_many(media_sources);
+#if BENCHMARK
+            EventCounts.attached_in_groups += media_sources.size;
+#endif
+        }
         
         Alteration alteration = new Alteration("metadata", "event");
         foreach (MediaSource media in media_sources)
@@ -260,7 +304,30 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
         controller.commit();
     }
     
+    // `media_sources` join `event` before they are announced to their collections (Event.generate_many_events()): no
+    // observer has seen them without it, so none is told of it
+    public static void join_many_unannounced(Gee.Collection<MediaSource> media_sources, Event event) {
+        EventID event_id = event.get_event_id();
+        foreach (MediaSource media in media_sources) {
+            assert(media.event == null);
+            media.set_event_id(event_id);
+            media.event = event;
+        }
+        event.attach_many(media_sources);
+#if BENCHMARK
+        EventCounts.attached_in_groups += media_sources.size;
+#endif
+    }
+    
     public abstract DateTime? get_exposure_time();
+
+    // The exposure time as seconds since the epoch, or int64.MIN if there is none. The exposure
+    // time sort compares this. Sources that keep the time as a number override it, so that a
+    // comparison does not need a DateTime.
+    public virtual int64 get_exposure_time_unix() {
+        DateTime? time = get_exposure_time();
+        return (time != null) ? time.to_unix() : int64.MIN;
+    }
 
     public abstract ImportID get_import_id();
 }
@@ -278,9 +345,9 @@ public class MediaSourceHoldingTank : DatabaseSourceHoldingTank {
         return master_file_map.get(file);
     }
     
-    public MediaSource? fetch_by_md5(string md5) {
+    public MediaSource? fetch_by_hashes(ContentHashes hashes) {
         foreach (MediaSource source in master_file_map.values) {
-            if (source.get_master_md5() == md5) {
+            if (source.get_master_hashes().matches(hashes)) {
                 return source;
             }
         }
@@ -517,15 +584,44 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
         base.items_altered(items);
     }
 
+    // Batches of this many are given to other threads to fill maps that nothing else uses meanwhile.
+    private const int BIG_BATCH = 10000;
+    
+    protected static bool is_big_batch(Gee.Iterable<DataObject> objects) {
+        Gee.Collection<DataObject>? collection = objects as Gee.Collection<DataObject>;
+        
+        return collection != null && collection.size >= BIG_BATCH;
+    }
+    
+    private void add_master_files(Gee.Iterable<DataObject> added) {
+        foreach (DataObject object in added) {
+            MediaSource media = (MediaSource) object;
+            by_master_file.set(media.get_master_file(), media);
+        }
+    }
+    
     protected override void notify_contents_altered(Gee.Iterable<DataObject>? added,
         Gee.Iterable<DataObject>? removed) {
         bool import_roll_changed = false;
         bool flagged_altered = false;
+        
+        // A big batch fills by_master_file on another thread while this one does the rest; the thread
+        // is joined before the maps are used again.
+        Thread<void*>? master_files_thread = null;
+        if (added != null && removed == null && is_big_batch(added)) {
+            master_files_thread = new Thread<void*>("media-master-files", () => {
+                add_master_files(added);
+                
+                return null;
+            });
+        } else if (added != null) {
+            add_master_files(added);
+        }
+        
         if (added != null) {
             foreach (DataObject object in added) {
                 MediaSource media = (MediaSource) object;
                 
-                by_master_file.set(media.get_master_file(), media);
                 media.master_replaced.connect(on_master_replaced);
                 
                 ImportID import_id = media.get_import_id();
@@ -544,6 +640,9 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
                         flagged_altered = flagged.remove(media) || flagged_altered;
                 }
             }
+            
+            if (master_files_thread != null)
+                master_files_thread.join();
         }
         
         if (removed != null) {
@@ -598,6 +697,13 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
     }
 
     public abstract Gee.Collection<string> get_event_source_ids(EventID event_id);
+    
+    // Reads the media of all the events from the database at once.
+    public abstract EventMediaIndex create_event_media_index();
+    
+    public MediaSource? fetch_by_event_media_id(int64 numeric_id) {
+        return fetch_by_numeric_id(numeric_id);
+    }
 
     public Gee.Collection<MediaSource> get_trashcan_contents() {
         return (Gee.Collection<MediaSource>) get_trashcan().get_all();
@@ -888,6 +994,15 @@ public class MediaCollectionRegistry {
         foreach (MediaSourceCollection current_collection in get_all()) {
             result.add_all(current_collection.get_event_source_ids(event_id));
         }
+        
+        return result;
+    }
+    
+    // The media of all the events, one index for each collection, in the order of get_all().
+    public Gee.ArrayList<EventMediaIndex> create_event_media_indexes() {
+        Gee.ArrayList<EventMediaIndex> result = new Gee.ArrayList<EventMediaIndex>();
+        foreach (MediaSourceCollection current_collection in get_all())
+            result.add(current_collection.create_event_media_index());
         
         return result;
     }

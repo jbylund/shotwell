@@ -1,0 +1,9 @@
+screenshot /out/A-q8-mid.png: ok
+end: view=6000 unfiltered=6000 busy=false progress_visible=false
+screenshot /out/A-q8-end.png: ok
+search 'img_01': view=100 unfiltered=6000
+screenshot /out/A-q8-search.png: ok
+search cleared: view=6000
+hide imported on: view=6000 unfiltered=6000
+hide imported off: view=6000
+select all: sensitive=true

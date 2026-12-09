@@ -65,5 +65,26 @@ namespace GPhoto {
 
         return camera_file_to_bytes (camera_file);
     }
+
+    // Writes the requested file into `dest`, which is truncated, without holding it in memory
+    public void save_file_to(Context context, Camera camera, string folder, string filename, CameraFileType filetype,
+        File dest) throws Error {
+        int fd = Posix.open(dest.get_path(), Posix.O_WRONLY | Posix.O_TRUNC | Posix.O_CLOEXEC);
+        if (fd < 0)
+            throw BlockReader.make_error(dest.get_path(), Posix.errno);
+
+        // the camera file closes the descriptor when it is freed
+        GPhoto.CameraFile camera_file;
+        GPhoto.Result res = GPhoto.CameraFile.create_from_fd(out camera_file, fd);
+        if (res != Result.OK) {
+            Posix.close(fd);
+            throw new GPhotoError.LIBRARY("[%d] Error allocating camera file: %s", (int) res, res.as_string());
+        }
+
+        res = camera.get_file(folder, filename, filetype, camera_file, context);
+        if (res != Result.OK)
+            throw new GPhotoError.LIBRARY("[%d] Error retrieving file object for %s/%s: %s",
+                (int) res, folder, filename, res.as_string());
+    }
 }
 
