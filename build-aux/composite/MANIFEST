@@ -18,3 +18,7 @@ origin/joe/sorted-list/tiered-vector
 
 # TieredList.remove_all in one pass instead of a search from the start for each item (fork PR #81, on #62)
 origin/joe/tiered-list/remove-all
+
+# CheckerboardLayout: from 20,000 items on, only the rows near the viewport are measured and the height of the page is
+# estimated (fork PR #85)
+origin/joe/layout/virtual
