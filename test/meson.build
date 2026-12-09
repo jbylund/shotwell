@@ -24,6 +24,15 @@ jfif_support_test = executable('jfif-support-test',
                                c_args : ['-DTEST_DATA_DIR="@0@"'.format(meson.current_source_dir())]
                              )
 
+data_collection_test = executable('data-collection-test',
+                                  ['DataCollection-Test.vala',
+                                   'core/DataCollection.vala',
+                                   'core/DataObject.vala',
+                                   'core/DataSet.vala',
+                                   'core/Alteration.vala',
+                                   'SortedList.vala'],
+                                  dependencies : [gee, gio])
+
 regexp_replace_test = executable('regexp-replace-test',
                                  ['RegexpReplace.vala', 'DatabaseTable.vala'],
                                  dependencies: [gee, gio, sqlite])
@@ -34,5 +43,6 @@ asyncable_background_job_test = executable('asyncable-background-job-test',
 
 test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
+test('data-collection', data_collection_test)
 test('regexp-replace', regexp_replace_test)
 test('asyncable-background-job', asyncable_background_job_test)

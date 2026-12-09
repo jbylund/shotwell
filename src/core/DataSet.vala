@@ -26,12 +26,18 @@ public delegate bool ComparatorPredicate(DataObject object, Alteration alteratio
 
 public class DataSet {
     private SortedList<DataObject> list = new SortedList<DataObject>();
-    private Gee.HashSet<DataObject> hash_set = new Gee.HashSet<DataObject>();
+    // Null if the set does not keep one: a DataCollection finds out whether it holds an object from
+    // the object's membership (see DataObject.is_member_of), so it needs no second copy of its
+    // objects in a hash set.
+    private Gee.HashSet<DataObject>? hash_set = null;
     private unowned Comparator user_comparator = null;
     private unowned ComparatorPredicate? comparator_predicate = null;
     private bool descending = false;
     
-    public DataSet() {
+    public DataSet(bool keep_hash_set = true) {
+        if (keep_hash_set)
+            hash_set = new Gee.HashSet<DataObject>();
+        
         reset_comparator();
     }
     
@@ -70,7 +76,10 @@ public class DataSet {
         return result;
     }
     
+    // Only for a DataSet that keeps a hash set.
     public bool contains(DataObject object) {
+        assert(hash_set != null);
+        
         return hash_set.contains(object);
     }
     
@@ -112,7 +121,14 @@ public class DataSet {
     public DataSet copy() {
         DataSet clone = new DataSet();
         clone.list = list.copy();
-        clone.hash_set.add_all(hash_set);
+        if (hash_set != null) {
+            clone.hash_set.add_all(hash_set);
+        } else {
+            Gee.List<DataObject> all = list.read_only_view_as_list;
+            int count = all.size;
+            for (int ctr = 0; ctr < count; ctr++)
+                clone.hash_set.add(all.get(ctr));
+        }
         
         return clone;
     }
@@ -130,7 +146,7 @@ public class DataSet {
         if (!list.add(object))
             return false;
         
-        if (!hash_set.add(object)) {
+        if (hash_set != null && !hash_set.add(object)) {
             // attempt to back out of previous operation
             list.remove(object);
             
@@ -149,7 +165,7 @@ public class DataSet {
         if (!list.add_all(objects))
             return false;
         
-        if (!hash_set.add_all(objects)) {
+        if (hash_set != null && !hash_set.add_all(objects)) {
             // back out previous operation
             list.remove_all(objects);
             
@@ -165,7 +181,7 @@ public class DataSet {
         if (!list.remove(object))
             success = false;
         
-        if (!hash_set.remove(object))
+        if (hash_set != null && !hash_set.remove(object))
             success = false;
         
         return success;
@@ -177,7 +193,7 @@ public class DataSet {
         if (!list.remove_all(objects))
             success = false;
         
-        if (!hash_set.remove_all(objects))
+        if (hash_set != null && !hash_set.remove_all(objects))
             success = false;
         
         return success;
