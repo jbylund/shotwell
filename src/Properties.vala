@@ -273,8 +273,35 @@ private class BasicProperties : Properties {
 
         photo_count = 0;
         video_count = 0;
+        
+        // The photos of a library are compared by their exposure time as a number, and only the
+        // earliest and latest are asked for their DateTime at the end.
+        Photo? earliest = null;
+        Photo? latest = null;
+        int64 earliest_unix = int64.MAX;
+        int64 latest_unix = int64.MIN;
         foreach (DataView view in iter) {
             DataSource source = view.get_source();
+            
+            Photo? library_photo = source as Photo;
+            if (library_photo != null) {
+                int64 exposure_unix = library_photo.get_exposure_time_unix();
+                if (exposure_unix != int64.MIN) {
+                    if (exposure_unix < earliest_unix) {
+                        earliest_unix = exposure_unix;
+                        earliest = library_photo;
+                    }
+                    
+                    if (exposure_unix > latest_unix) {
+                        latest_unix = exposure_unix;
+                        latest = library_photo;
+                    }
+                }
+                
+                photo_count++;
+                
+                continue;
+            }
 
             if (source is PhotoSource || source is PhotoImportSource) {
                 var exposure_time = (source is PhotoSource) ?
@@ -331,10 +358,76 @@ private class BasicProperties : Properties {
                 video_count++;
             }
         }
+        
+        if (earliest != null) {
+            DateTime time = earliest.get_exposure_time();
+            if (start_time == null || time.compare(start_time) < 0)
+                start_time = time;
+        }
+        
+        if (latest != null) {
+            DateTime time = latest.get_exposure_time();
+            if (end_time == null || time.compare(end_time) > 0)
+                end_time = time;
+        }
+    }
+
+    // The library's page of photos and videos in order of their exposure time, with nothing selected:
+    // the counts are the tracker's, and the earliest and latest time are at the ends of the view, so
+    // that the views are not looped over.  Returns false, and sets nothing, when the page is not
+    // such a page.
+    private bool get_sorted_summary(Page current_page) {
+        MediaPage? page = current_page as MediaPage;
+        MediaViewTracker? tracker = (page != null) ? page.get_view_tracker() as MediaViewTracker : null;
+        if (tracker == null || !page.is_view_sorted_by_exposure_time())
+            return false;
+        
+        ViewCollection view = page.get_view();
+        int count = view.get_count();
+        if (count < 2 || view.get_selected_count() != 0)
+            return false;
+        
+        int photos = tracker.visible.photos + tracker.visible.raw;
+        int videos = tracker.visible.videos;
+        if (photos + videos != count)
+            return false;
+        
+        // the first view with a time from each end
+        DateTime? first = null;
+        for (int ctr = 0; ctr < count && first == null; ctr++)
+            first = get_media_exposure_time(((DataView) view.get_at(ctr)).get_source());
+        
+        DateTime? last = null;
+        for (int ctr = count - 1; ctr >= 0 && last == null; ctr--)
+            last = get_media_exposure_time(((DataView) view.get_at(ctr)).get_source());
+        
+        // the ends are the earliest and latest if the view is in the order it should be in
+        DateTime? earliest = view.is_descending() ? last : first;
+        DateTime? latest = view.is_descending() ? first : last;
+        if (earliest != null && latest != null && earliest.compare(latest) > 0)
+            return false;
+        
+        photo_count = photos;
+        video_count = videos;
+        start_time = earliest;
+        end_time = latest;
+        
+        return true;
+    }
+    
+    private DateTime? get_media_exposure_time(DataSource source) {
+        if (source is PhotoSource)
+            return ((PhotoSource) source).get_exposure_time();
+        
+        if (source is VideoSource)
+            return ((VideoSource) source).get_exposure_time();
+        
+        return null;
     }
 
     protected override void get_properties(Page current_page) {
-        base.get_properties(current_page);
+        if (!get_sorted_summary(current_page))
+            base.get_properties(current_page);
 
         if (end_time == null)
             end_time = start_time;

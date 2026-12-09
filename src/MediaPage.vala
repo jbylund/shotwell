@@ -872,6 +872,15 @@ public abstract class MediaPage : CheckerboardPage {
         sort_ascending_action().change_state (ascending ? "ascending" : "descending");
     }
     
+    // The sort criterion of the comparator last set on the view, 0 if none was.
+    private int view_sort_by = 0;
+    
+    // True if the view is ordered by the exposure time of its items (earliest first, or latest first
+    // if its is_descending() is true).
+    public bool is_view_sorted_by_exposure_time() {
+        return view_sort_by == SortBy.EXPOSURE_DATE;
+    }
+    
     void set_view_comparator(int sort_by, bool ascending) {
         Comparator comparator;
         ComparatorPredicate predicate;
@@ -907,6 +916,7 @@ public abstract class MediaPage : CheckerboardPage {
                 break;
         }
         
+        view_sort_by = sort_by;
         get_view().set_comparator(comparator, predicate, !ascending, sort_key);
     }
 
