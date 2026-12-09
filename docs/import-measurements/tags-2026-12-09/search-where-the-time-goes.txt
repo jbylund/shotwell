@@ -67,3 +67,6 @@ BENCH_NOTIFY hidden=147.9 visibility_changed=0.1
 # Tracker.on_items_hidden at 300,000 hidden views, with parts of the per-view work removed (SHOTWELL_BENCH_ACC; variant: ms)
 # 0 full: 136-148   1 no flag check: 115   2 no photo format: 112-125   4 get_source only: 53   3 total-- only, views not touched: 12-14
 # one format lookup instead of two (the 'item 1' change): 151-160 before, 151-163 after: no change
+# 'Hide nothing' search (s) at 300,000, filter_ms, 9 runs each, host quiet but noisy (old path median 306 here, 252 earlier)
+# one-pass as is: median 318 min 297 | no kept.add: 312 / 280 | no counting: 281 / 260 | old path: 306 / 253
+# so counting the shown views is ~35 ms of the regression, the appends ~15 ms, the rest ~7 ms
