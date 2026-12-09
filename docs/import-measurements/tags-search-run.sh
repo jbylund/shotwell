@@ -39,8 +39,25 @@ weston_pid=$!
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-bench" ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY=wayland-bench GDK_BACKEND=wayland
 
-tag="tags-search-$name-$build"
-SHOTWELL_BENCH_SEARCH="$texts" SHOTWELL_BENCH_SEARCH_DELAY_MS="$delay" \
+tag="tags-search-$name-$build${TAG_SUFFIX:-}"
+export SHOTWELL_BENCH_SEARCH="$texts" SHOTWELL_BENCH_SEARCH_DELAY_MS="$delay"
+if [ "${PERF:-0}" = 1 ]; then
+    # PERF=1 (needs --privileged): profile the main thread from PERF_DELAY_MS after the start of the
+    # process (default: 100000, after start-up and the delay) to its end; PERF_ARGS replaces the options
+    # of perf record (default: flat, 499 Hz). Writes $tag.perf.txt, the report by symbol.
     timeout "${TIMEOUT:-1800}" dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress \
-    --no-runtime-monitoring > "$out/$tag.json" 2> "$out/$tag.log" || echo "exit status $?" >&2
-grep BENCH_SEARCH "$out/$tag.log" || { echo "no BENCH_SEARCH lines; see $out/$tag.log" >&2; exit 1; }
+        --no-runtime-monitoring > "$out/$tag.json" 2> "$out/$tag.log" &
+    app=$!
+    pid=
+    for _ in $(seq 400); do pid=$(pgrep -x shotwell | head -1 || true); [ -n "$pid" ] && break; sleep 0.05; done
+    read -r -a pargs <<< "${PERF_ARGS:--F 499}"
+    perf record "${pargs[@]}" -D "${PERF_DELAY_MS:-100000}" -t "$pid" -o "$HOME_DIR/perf.data" > "$out/$tag.perf.log" 2>&1 &
+    rec=$!
+    wait "$app" || echo "exit status $?" >&2
+    kill -INT "$rec" 2>/dev/null || true; wait "$rec" || true
+    perf report --stdio --no-children --sort symbol -i "$HOME_DIR/perf.data" 2> "$out/$tag.perf.err" | head -80 > "$out/$tag.perf.txt" || true
+else
+    timeout "${TIMEOUT:-1800}" dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress \
+        --no-runtime-monitoring > "$out/$tag.json" 2> "$out/$tag.log" || echo "exit status $?" >&2
+fi
+grep -a BENCH_SEARCH "$out/$tag.log" || { echo "no BENCH_SEARCH lines; see $out/$tag.log" >&2; exit 1; }

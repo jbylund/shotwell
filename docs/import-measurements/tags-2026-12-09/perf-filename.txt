@@ -1,0 +1,80 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 47K of event 'task-clock:ppp'
+# Event count (approx.): 94881762768
+#
+# Overhead  Symbol                                                               IPC   [IPC Coverage]
+# ........  ...................................................................  ....................
+#
+    38.43%  [.] g_direct_equal                                                   -      -            
+    17.39%  [.] g_direct_equal@plt                                               -      -            
+    16.62%  [.] 0x0000000000039330                                               -      -            
+    14.59%  [.] tiered_list_real_index_of                                        -      -            
+     6.63%  [.] 0x000000000003932c                                               -      -            
+     2.49%  [.] 0x0000000000039324                                               -      -            
+     0.24%  [.] g_type_check_instance_is_a                                       -      -            
+     0.22%  [.] g_type_interface_peek                                            -      -            
+     0.16%  [.] strstr                                                           -      -            
+     0.16%  [.] g_type_check_instance_is_fundamentally_a                         -      -            
+     0.13%  [.] g_object_unref                                                   -      -            
+     0.12%  [.] g_rec_mutex_lock                                                 -      -            
+     0.11%  [.] 0x000000000003b824                                               -      -            
+     0.11%  [.] tiered_list_get_type                                             -      -            
+     0.11%  [.] 0x0000000000039334                                               -      -            
+     0.11%  [.] tiered_list_swap_at                                              -      -            
+     0.10%  [.] memcmp                                                           -      -            
+     0.09%  [.] tiered_list_leaf_at.constprop.0                                  -      -            
+     0.08%  [.] 0x000000000001db08                                               -      -            
+     0.08%  [.] default_search_view_filter_real_predicate                        -      -            
+     0.08%  [.] 0x000000000003b7dc                                               -      -            
+     0.07%  [.] 0x00000000000a9748                                               -      -            
+     0.06%  [.] 0x00000000000478a0                                               -      -            
+     0.06%  [.] tiered_list_ensure_storage                                       -      -            
+     0.05%  [.] g_object_ref                                                     -      -            
+     0.05%  [k] handle_softirqs                                                  -      -            
+     0.05%  [.] tiered_list_shift_right                                          -      -            
+     0.05%  [.] g_type_check_instance_is_a@plt                                   -      -            
+     0.04%  [.] 0x0000000000024ab8                                               -      -            
+     0.04%  [.] g_type_value_table_peek                                          -      -            
+     0.04%  [.] 0x000000000004785c                                               -      -            
+     0.04%  [.] tiered_list_node_get_type                                        -      -            
+     0.04%  [.] tiered_list_real_get                                             -      -            
+     0.04%  [.] 0x000000000003b628                                               -      -            
+     0.04%  [.] g_hash_table_lookup                                              -      -            
+     0.04%  [.] 0x000000000003b8ac                                               -      -            
+     0.03%  [.] 0x0000000000048130                                               -      -            
+     0.03%  [.] tiered_list_descend.constprop.0                                  -      -            
+     0.03%  [.] 0x000000000003b884                                               -      -            
+     0.03%  [.] 0x0000000000047818                                               -      -            
+     0.03%  [.] 0x000000000004784c                                               -      -            
+     0.02%  [.] 0x0000000000039384                                               -      -            
+     0.02%  [.] media_source_get_event                                           -      -            
+     0.02%  [.] 0x000000000009133c                                               -      -            
+     0.02%  [.] g_rec_mutex_lock@plt                                             -      -            
+     0.02%  [.] strnlen                                                          -      -            
+     0.02%  [.] 0x000000000003b7a8                                               -      -            
+     0.02%  [.] 0x000000000003b890                                               -      -            
+     0.02%  [.] cfree                                                            -      -            
+     0.02%  [.] search_view_filter_get_flagged                                   -      -            
+     0.02%  [.] 0x000000000003b624                                               -      -            
+     0.02%  [.] 0x000000000003b760                                               -      -            
+     0.02%  [.] 0x000000000003b888                                               -      -            
+     0.02%  [.] 0x00000000000457d4                                               -      -            
+     0.02%  [.] 0x0000000000045824                                               -      -            
+     0.01%  [.] g_type_interface_peek@plt                                        -      -            
+     0.01%  [.] 0x0000000000047b08                                               -      -            
+     0.01%  [.] g_direct_hash                                                    -      -            
+     0.01%  [.] g_value_unset                                                    -      -            
+     0.01%  [.] gee_list_get                                                     -      -            
+     0.01%  [.] gee_list_get_type                                                -      -            
+     0.01%  [.] strstr@plt                                                       -      -            
+     0.01%  [.] 0x0000000000021c34                                               -      -            
+     0.01%  [.] 0x0000000000048120                                               -      -            
+     0.01%  [.] 0x000000000009b734                                               -      -            
+     0.01%  [k] _raw_spin_unlock_irq                                             -      -            
+     0.01%  [.] gee_abstract_list_get                                            -      -            
+     0.01%  [.] gee_collection_get_type                                          -      -            
+     0.01%  [.] 0x0000000000035fe8                                               -      -            
