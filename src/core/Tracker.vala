@@ -13,6 +13,20 @@ public interface TrackerAccumulator : Object {
     public abstract bool uninclude(DataObject object);
     
     public abstract bool altered(DataObject object, Alteration alteration);
+    
+    // Sets all the counts back to zero.
+    public abstract void reset();
+}
+
+// Something that keeps counts of the visible views of a ViewCollection.  When the collection
+// filters all its views, it makes one pass over them and hands each view that stays visible to
+// count_visible(), so that the counts need not be updated for each view that is shown or hidden.
+public interface VisibleCounter {
+    public abstract void reset_visible_counts();
+    
+    public abstract void count_visible(DataView view);
+    
+    public abstract void visible_counts_done();
 }
 
 // A Tracker monitors a DataCollection and reports to an installed TrackerAccumulator when objects
@@ -94,7 +108,7 @@ public class Tracker {
 // A ViewTracker is Tracker designed for ViewCollections.  It uses an internal mux to route
 // Tracker's calls to three TrackerAccumulators: all (all objects in the ViewCollection), selected
 // (only for selected objects) and visible (only for items not hidden or filtered out).
-public class ViewTracker : Tracker {
+public class ViewTracker : Tracker, VisibleCounter {
     private class Mux : Object, TrackerAccumulator {
         public TrackerAccumulator? all;
         public TrackerAccumulator? visible;
@@ -140,6 +154,17 @@ public class ViewTracker : Tracker {
             return fire_updated;
         }
         
+        public void reset() {
+            if (all != null)
+                all.reset();
+            
+            if (visible != null)
+                visible.reset();
+            
+            if (selected != null)
+                selected.reset();
+        }
+        
         public bool altered(DataObject object, Alteration alteration) {
             DataView view = (DataView) object;
             
@@ -168,6 +193,7 @@ public class ViewTracker : Tracker {
         if (mux != null) {
             ViewCollection? collection = get_collection() as ViewCollection;
             assert(collection != null);
+            collection.remove_visible_counter(this);
             collection.items_shown.disconnect(on_items_shown);
             collection.items_hidden.disconnect(on_items_hidden);
             collection.items_selected.disconnect(on_items_selected);
@@ -182,6 +208,7 @@ public class ViewTracker : Tracker {
         
         ViewCollection? collection = get_collection() as ViewCollection;
         assert(collection != null);
+        collection.add_visible_counter(this);
         collection.items_shown.connect(on_items_shown);
         collection.items_hidden.connect(on_items_hidden);
         collection.items_selected.connect(on_items_selected);
@@ -190,13 +217,34 @@ public class ViewTracker : Tracker {
         base.start(mux);
     }
     
-    private void on_items_shown(Gee.Collection<DataView> shown) {
+    // While the collection filters all its views it counts the visible ones itself, through
+    // VisibleCounter.
+    private bool is_recounting() {
+        return ((ViewCollection) get_collection()).is_refiltering();
+    }
+    
+    public void reset_visible_counts() {
         if (mux.visible != null)
+            mux.visible.reset();
+    }
+    
+    public void count_visible(DataView view) {
+        if (mux.visible != null)
+            mux.visible.include(view);
+    }
+    
+    public void visible_counts_done() {
+        if (mux.visible != null)
+            updated();
+    }
+    
+    private void on_items_shown(Gee.Collection<DataView> shown) {
+        if (mux.visible != null && !is_recounting())
             include_uninclude(shown, mux.visible.include);
     }
     
     private void on_items_hidden(Gee.Collection<DataView> hidden) {
-        if (mux.visible != null)
+        if (mux.visible != null && !is_recounting())
             include_uninclude(hidden, mux.visible.uninclude);
     }
     

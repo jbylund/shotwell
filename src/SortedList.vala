@@ -21,6 +21,12 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         get { return list.read_only; }
     }
     
+    // Replaces the contents with items that are already in this list's order, without sorting.
+    public void replace_with_sorted(Gee.Collection<G> sorted) {
+        list.clear();
+        list.add_all(sorted);
+    }
+    
     public Gee.Iterator<G?> iterator() {
         return list.iterator();
     }
