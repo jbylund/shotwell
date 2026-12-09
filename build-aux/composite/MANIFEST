@@ -5,5 +5,9 @@
 # benchmark branches
 origin/joe/import-v2-main
 
+# JfifWriter encodes with libjpeg (the encoder of the thumbnails) instead of glycin: a RAW development's JPEG at
+# import, and saved edits and exports to JPEG
+origin/joe/jpeg-encode-libjpeg
+
 # Thumbnail: the list of tags made when the thumbnail is exposed (fork PR #71)
 origin/joe/gitlab/thumbnail-tags-on-expose
