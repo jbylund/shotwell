@@ -87,9 +87,11 @@ fi
 
 # glycin decodes images in a bubblewrap sandbox. bwrap needs to create user, mount and PID
 # namespaces and mount a fresh /proc. Docker's default seccomp profile blocks the namespace
-# syscalls and the masked /proc paths make the proc mount fail, so lift exactly those two.
-# No --privileged and no extra capabilities are needed.
-sandbox=(--security-opt seccomp=unconfined --security-opt systempaths=unconfined)
+# syscalls, the masked /proc paths make the proc mount fail, and on a host with AppArmor (rhonas)
+# Docker's default AppArmor profile denies bwrap's mounts ("Failed to make / slave"), so lift
+# exactly those three. Where the host has no AppArmor (the Docker VM on macOS) the third does
+# nothing. No --privileged and no extra capabilities are needed.
+sandbox=(--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined)
 
 mkdir -p "$out_dir"
 # docker takes a relative path for a volume name

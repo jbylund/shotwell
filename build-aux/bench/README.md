@@ -155,14 +155,18 @@ Things to know:
 glycin runs its image loaders in a bubblewrap sandbox. In a default container `bwrap` fails:
 Docker's seccomp profile blocks the namespace system calls, and with
 `seccomp=unconfined` alone it still fails with "Can't mount proc on /newroot/proc", because
-Docker masks paths under `/proc`. `run.sh` therefore passes
+Docker masks paths under `/proc`. On a Linux host with AppArmor (rhonas), Docker's default
+AppArmor profile then denies bwrap's mounts ("Failed to make / slave: Permission denied"), and
+Shotwell stops at its first image ("VideoReader can't load noninterpretable badge image").
+`run.sh` therefore passes
 
 ```
---security-opt seccomp=unconfined --security-opt systempaths=unconfined
+--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined
 ```
 
-and nothing else: no `--privileged` and no added capabilities. With these two options the
-sandbox works for root and for an unprivileged user in the container.
+and nothing else: no `--privileged` and no added capabilities. On a host without AppArmor (the
+Docker VM on macOS) the third option changes nothing. With these options the sandbox works for
+root and for an unprivileged user in the container.
 
 ## Corpus
 
@@ -196,8 +200,8 @@ hard links, each with a developed JPEG of the same name beside it), as `rawN.tmp
 CR3 sample's turn all the CR3 samples in turn; those other than the EOS R6 are marked
 `"shot_sets": false` and are left out of the `sSEED-nN` sets, which stay as they were. Each copy
 gets random bytes after its end (in a `free` box for CR3). The developed JPEG is the `scenes`
-set's `dev_STEM.JPG`, or one made once into `/corpus/derived` with `dcraw_emu` and
-`ppm2jpg.c`. `raw600` and `rawjpeg600` were made again this way on 2026-12-08: before, their 55
+set's `dev_STEM.JPG`, or one made once into `/corpus/derived/developed` with `dcraw_emu` and
+`ppm2jpg.c` (not into `/corpus/derived`, whose JPEGs `mk-real-corpus.py` takes for `real3k`). `raw600` and `rawjpeg600` were made again this way on 2026-12-08: before, their 55
 CR3 files had the random bytes without a box and could not be read, so 545 of 600 imported;
 all their other files are the same bytes.
 
