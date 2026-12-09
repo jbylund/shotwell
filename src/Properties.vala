@@ -273,8 +273,35 @@ private class BasicProperties : Properties {
 
         photo_count = 0;
         video_count = 0;
+        
+        // The photos of a library are compared by their exposure time as a number, and only the
+        // earliest and latest are asked for their DateTime at the end.
+        Photo? earliest = null;
+        Photo? latest = null;
+        int64 earliest_unix = int64.MAX;
+        int64 latest_unix = int64.MIN;
         foreach (DataView view in iter) {
             DataSource source = view.get_source();
+            
+            Photo? library_photo = source as Photo;
+            if (library_photo != null) {
+                int64 exposure_unix = library_photo.get_exposure_time_unix();
+                if (exposure_unix != int64.MIN) {
+                    if (exposure_unix < earliest_unix) {
+                        earliest_unix = exposure_unix;
+                        earliest = library_photo;
+                    }
+                    
+                    if (exposure_unix > latest_unix) {
+                        latest_unix = exposure_unix;
+                        latest = library_photo;
+                    }
+                }
+                
+                photo_count++;
+                
+                continue;
+            }
 
             if (source is PhotoSource || source is PhotoImportSource) {
                 var exposure_time = (source is PhotoSource) ?
@@ -330,6 +357,18 @@ private class BasicProperties : Properties {
 
                 video_count++;
             }
+        }
+        
+        if (earliest != null) {
+            DateTime time = earliest.get_exposure_time();
+            if (start_time == null || time.compare(start_time) < 0)
+                start_time = time;
+        }
+        
+        if (latest != null) {
+            DateTime time = latest.get_exposure_time();
+            if (end_time == null || time.compare(end_time) > 0)
+                end_time = time;
         }
     }
 
