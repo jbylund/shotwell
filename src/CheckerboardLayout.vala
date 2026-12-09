@@ -77,6 +77,399 @@ public class CheckerboardLayout : Gtk.Widget {
     private bool is_in_view = false;
     private bool reflow_needed = false;
     
+    // ---- Virtual layout ----
+    //
+    // A library with a great many items is not measured item by item.  Its columns are of a fixed
+    // width, so an item's place in its row is arithmetic, and a row is as tall as its tallest item.
+    // Only the rows near the viewport (the window) are measured and have their items positioned.
+    // The height of the whole page, and where a scroll position is in it, come from an estimate:
+    // the rows are split into strips, and a few rows of each strip, chosen by a fixed hash of the
+    // strip's number, are measured.  Between the strips the cumulative height is interpolated.
+    // The rows of the window are placed exactly, stacked from a reference row whose place does not
+    // change while it is in the window, so the items on screen never move for the estimate; the
+    // estimate is shifted by the difference at the window's two ends to meet them.
+    private const int VIRTUAL_MIN_ITEMS = 20000;   // fewer items than this are laid out exactly
+    private const int EXACT_ROWS = 4000;           // up to this many rows every row is measured
+    private const int STRIPS = 2000;
+    private const int ROWS_PER_STRIP = 2;
+    private const int WINDOW_MARGIN_ROWS = 12;
+    private const int WINDOW_MAX_ROWS = 400;
+    
+    private bool virtual_mode = false;
+    private bool in_realize = false;
+    private int v_items = 0;
+    private int v_cols = 0;
+    private int v_rows = 0;
+    private int v_col_width = 0;
+    private int v_gutter = 0;
+    private int v_width = 0;
+    private int v_height = 0;
+    private double[] est_cum = null;
+    private int est_k = 0;
+    private double est_stride = 1.0;
+    private int win_a = 0;
+    private int win_b = 0;
+    private int[] win_top = null;
+    private int[] win_height = null;
+    private int[] win_align = null;
+    private LayoutRow[] win_rows = null;
+    private int off_before = 0;
+    private int off_after = 0;
+    
+    private static double strip_hash(int k, int j) {
+        uint x = (uint) k * 2654435761u + (uint) j * 2246822507u + 668265263u;
+        x ^= x >> 15;
+        x *= 739982445u;
+        x ^= x >> 12;
+        x *= 695240758u;
+        x ^= x >> 15;
+        
+        return (double) x / 4294967296.0;
+    }
+    
+    // The height of row r and the alignment point of its items, measured from its items.
+    private void row_metrics(int r, out int height, out int row_align) {
+        int first = r * v_cols;
+        int last = int.min(first + v_cols, v_items);
+        
+        int align = 0;
+        for (int i = first; i < last; i++) {
+            int a = ((CheckerboardItem) view.get_at(i)).get_alignment_point();
+            if (a > align)
+                align = a;
+        }
+        
+        int tallest = 0;
+        for (int i = first; i < last; i++) {
+            CheckerboardItem item = (CheckerboardItem) view.get_at(i);
+            int h = item.requisition.height + (align - item.get_alignment_point());
+            if (h > tallest)
+                tallest = h;
+        }
+        
+        height = tallest;
+        row_align = align;
+    }
+    
+    private void build_estimate() {
+        est_k = int.max(1, int.min(STRIPS, v_rows / ROWS_PER_STRIP));
+        est_stride = (double) v_rows / est_k;
+        est_cum = new double[est_k + 1];
+        est_cum[0] = 0;
+        
+        for (int k = 0; k < est_k; k++) {
+            int lo = (int) (k * est_stride);
+            int hi = (k == est_k - 1) ? v_rows : int.max((int) ((k + 1) * est_stride), lo + 1);
+            int n = hi - lo;
+            
+            double sum = 0;
+            for (int j = 0; j < ROWS_PER_STRIP; j++) {
+                int pick = lo + int.min(n - 1, (int) ((j + strip_hash(k, j)) * n / ROWS_PER_STRIP));
+                int h, a;
+                row_metrics(pick, out h, out a);
+                sum += h + ROW_GUTTER_PADDING;
+            }
+            
+            est_cum[k + 1] = est_cum[k] + (sum / ROWS_PER_STRIP) * n;
+        }
+    }
+    
+    // The top of row r by the estimate alone.
+    private int est_y(int r) {
+        if (est_cum == null)
+            return 0;
+        
+        if (r >= v_rows)
+            return TOP_PADDING + (int) est_cum[est_k];
+        
+        int k = int.min((int) (r / est_stride), est_k - 1);
+        int lo = (int) (k * est_stride);
+        int hi = (k == est_k - 1) ? v_rows : int.max((int) ((k + 1) * est_stride), lo + 1);
+        double cum = est_cum[k] + (est_cum[k + 1] - est_cum[k]) * (r - lo) / (hi - lo);
+        
+        return TOP_PADDING + (int) cum;
+    }
+    
+    // The top of row r, 0 <= r <= v_rows: exact in the window, the estimate shifted to meet it
+    // outside.  Rows are in order by it.
+    private int row_top(int r) {
+        if (win_b > win_a) {
+            if (r >= win_a && r <= win_b)
+                return win_top[r - win_a];
+            
+            if (r < win_a)
+                return est_y(r) + off_before;
+        }
+        
+        return est_y(r) + off_after;
+    }
+    
+    // The last row whose top is at or above y.
+    private int row_at_y(int y) {
+        int lo = 0;
+        int hi = v_rows - 1;
+        while (lo < hi) {
+            int mid = lo + (hi - lo + 1) / 2;
+            if (row_top(mid) <= y)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        
+        return lo;
+    }
+    
+    private int virtual_height() {
+        return row_top(v_rows) - ROW_GUTTER_PADDING + BOTTOM_PADDING;
+    }
+    
+    private LayoutRow realize_row(int r, int top, int height, int row_align) {
+        LayoutRow layout_row = new LayoutRow(top, height, v_cols);
+        int first = r * v_cols;
+        for (int c = 0; c < v_cols; c++) {
+            int i = first + c;
+            if (i >= v_items)
+                break;
+            
+            CheckerboardItem item = (CheckerboardItem) view.get_at(i);
+            Dimensions req = item.requisition;
+            
+            item.allocation.x = v_gutter + c * (v_col_width + v_gutter) + (v_col_width - req.width) / 2;
+            item.allocation.y = top + (row_align - item.get_alignment_point());
+            item.allocation.width = req.width;
+            item.allocation.height = req.height;
+            item.set_grid_coordinates(c, r);
+            layout_row.items[c] = item;
+        }
+        
+        return layout_row;
+    }
+    
+    private void unrealize_row(LayoutRow layout_row) {
+        foreach (CheckerboardItem? item in layout_row.items) {
+            if (item == null)
+                continue;
+            
+            item.allocation = Gdk.Rectangle();
+            item.set_grid_coordinates(-1, -1);
+        }
+    }
+    
+    private void unrealize_window() {
+        if (win_rows != null) {
+            foreach (LayoutRow? layout_row in win_rows) {
+                if (layout_row != null)
+                    unrealize_row(layout_row);
+            }
+        }
+        
+        win_a = 0;
+        win_b = 0;
+        win_top = null;
+        win_height = null;
+        win_align = null;
+        win_rows = null;
+        off_before = 0;
+        off_after = 0;
+    }
+    
+    // Makes the rows [new_a, new_b) the window.  Rows that were in the window stay where they are.
+    private void realize_range(int new_a, int new_b) {
+        new_a = int.max(0, new_a);
+        new_b = int.min(v_rows, new_b);
+        if (new_b <= new_a)
+            return;
+        
+        bool overlap = (win_b > win_a) && new_a < win_b && new_b > win_a;
+        
+        // the reference row keeps its place; with no overlap the new first row is where the
+        // current mapping puts it
+        int ref_r;
+        int ref_t;
+        if (overlap) {
+            ref_r = int.max(new_a, win_a);
+            ref_t = win_top[ref_r - win_a];
+        } else {
+            ref_r = new_a;
+            ref_t = row_top(new_a);
+        }
+        
+        int n = new_b - new_a;
+        int[] h = new int[n];
+        int[] al = new int[n];
+        for (int i = 0; i < n; i++) {
+            int r = new_a + i;
+            if (overlap && r >= win_a && r < win_b) {
+                h[i] = win_height[r - win_a];
+                al[i] = win_align[r - win_a];
+            } else {
+                row_metrics(r, out h[i], out al[i]);
+            }
+        }
+        
+        int[] top = new int[n + 1];
+        int ri = ref_r - new_a;
+        top[ri] = ref_t;
+        for (int i = ri; i < n; i++)
+            top[i + 1] = top[i] + h[i] + ROW_GUTTER_PADDING;
+        for (int i = ri; i > 0; i--)
+            top[i - 1] = top[i] - h[i - 1] - ROW_GUTTER_PADDING;
+        
+        LayoutRow[] rows_now = new LayoutRow[n];
+        for (int r = win_a; r < win_b; r++) {
+            LayoutRow old_row = win_rows[r - win_a];
+            if (r >= new_a && r < new_b)
+                rows_now[r - new_a] = old_row;
+            else
+                unrealize_row(old_row);
+        }
+        
+        for (int i = 0; i < n; i++) {
+            if (rows_now[i] == null)
+                rows_now[i] = realize_row(new_a + i, top[i], h[i], al[i]);
+        }
+        
+        win_a = new_a;
+        win_b = new_b;
+        win_top = top;
+        win_height = h;
+        win_align = al;
+        win_rows = rows_now;
+        off_before = top[0] - est_y(new_a);
+        off_after = top[n] - est_y(new_b);
+    }
+    
+    // Makes sure the rows r0 to r1, with some margin, are in the window.
+    private void ensure_rows(int r0, int r1) {
+        if (!virtual_mode || in_realize || v_rows == 0)
+            return;
+        
+        r0 = r0.clamp(0, v_rows - 1);
+        r1 = r1.clamp(r0, v_rows - 1);
+        
+        // comfortably inside the window: nothing to do
+        if (r0 >= win_a && r1 < win_b
+            && (win_a == 0 || r0 - win_a >= WINDOW_MARGIN_ROWS / 2)
+            && (win_b == v_rows || win_b - 1 - r1 >= WINDOW_MARGIN_ROWS / 2))
+            return;
+        
+        in_realize = true;
+        
+        int want_a = r0 - WINDOW_MARGIN_ROWS;
+        int want_b = r1 + 1 + WINDOW_MARGIN_ROWS;
+        int new_a = want_a;
+        int new_b = want_b;
+        if (win_b > win_a && want_a < win_b && want_b > win_a) {
+            new_a = int.min(win_a, want_a);
+            new_b = int.max(win_b, want_b);
+            if (new_b - new_a > WINDOW_MAX_ROWS) {
+                new_a = want_a;
+                new_b = want_b;
+            }
+        }
+        
+        realize_range(new_a, new_b);
+        
+        // the shift at the window's ends may have changed the height of the page
+        int height_now = virtual_height();
+        if (height_now != v_height) {
+            v_height = height_now;
+            set_size_request(v_width, height_now);
+            size_allocate_due_to_reflow = true;
+        }
+        
+        in_realize = false;
+    }
+    
+    private void ensure_window(int y0, int y1) {
+        if (!virtual_mode || in_realize || v_rows == 0)
+            return;
+        
+        ensure_rows(row_at_y(y0), row_at_y(int.max(y0, y1)));
+    }
+    
+    // An item's column and row from its place in the view, valid whether or not it is in the window.
+    private void item_coordinates(CheckerboardItem item, out int col, out int row) {
+        int index = view.index_of(item);
+        if (index < 0 || v_cols == 0) {
+            col = -1;
+            row = -1;
+            return;
+        }
+        
+        col = index % v_cols;
+        row = index / v_cols;
+    }
+    
+    // Makes sure the item has a place (allocation) if the layout is virtual.
+    public void realize_item(CheckerboardItem item) {
+        if (!virtual_mode)
+            return;
+        
+        int col, row;
+        item_coordinates(item, out col, out row);
+        if (row >= 0)
+            ensure_rows(row, row);
+    }
+    
+    private void virtual_reflow(int visible_width, int total_items) {
+        if (anchor == null || !anchor.is_visible())
+            update_anchor();
+        
+        int anchor_index = (anchor != null) ? view.index_of(anchor) : -1;
+        
+        unrealize_window();
+        item_rows = null;
+        
+        virtual_mode = true;
+        v_items = total_items;
+        v_width = visible_width;
+        v_col_width = CheckerboardItem.get_max_width(scale) + (CheckerboardItem.BORDER_WIDTH * 2);
+        v_cols = int.max(1, (visible_width - COLUMN_GUTTER_PADDING) / (v_col_width + COLUMN_GUTTER_PADDING));
+        v_cols = int.min(v_cols, total_items);
+        v_gutter = (visible_width - (v_cols * v_col_width)) / (v_cols + 1);
+        v_rows = (total_items + v_cols - 1) / v_cols;
+        columns = v_cols;
+        rows = v_rows;
+        
+        if (v_rows <= EXACT_ROWS)
+            est_cum = null;
+        else
+            build_estimate();
+        
+        // the window is the whole layout if every row is measured, else around the anchor or the page
+        in_realize = true;
+        if (est_cum == null) {
+            realize_range(0, v_rows);
+        } else {
+            int focus = (anchor_index >= 0) ? anchor_index / v_cols : row_at_y(int.max(0, visible_page.y));
+            focus = focus.clamp(0, v_rows - 1);
+            realize_range(focus - WINDOW_MARGIN_ROWS, focus + 1 + WINDOW_MARGIN_ROWS);
+        }
+        in_realize = false;
+        
+        v_height = virtual_height();
+        if (visible_width != parent.get_width() || v_height != parent.get_height()) {
+            set_size_request(visible_width, v_height);
+            size_allocate_due_to_reflow = true;
+            
+            // when height changes, center on the anchor to minimize amount of visual change
+            center_on_anchor(v_height);
+        }
+        
+        update_visible_page();
+        ensure_window(visible_page.y, visible_page.y + visible_page.height);
+    }
+    
+    private void virtual_leave() {
+        if (!virtual_mode)
+            return;
+        
+        unrealize_window();
+        virtual_mode = false;
+        est_cum = null;
+    }
+    
     public CheckerboardLayout(ViewCollection view) {
         this.view = view;
         set_css_name("content-view");
@@ -187,6 +580,7 @@ public class CheckerboardLayout : Gtk.Widget {
     
     private void on_viewport_shifted() {
         update_visible_page();
+        ensure_window(visible_page.y, visible_page.y + visible_page.height);
         need_exposure("on_viewport_shift");
 
         clear_anchor();
@@ -352,7 +746,42 @@ public class CheckerboardLayout : Gtk.Widget {
             unexpose_items("set_in_view (false)");
     }
     
+    private CheckerboardItem? virtual_item_at_pixel(double xd, double yd) {
+        int x = (int) xd;
+        int y = (int) yd;
+        if (y < 0 || v_rows == 0)
+            return null;
+        
+        int r = row_at_y(y);
+        if (r < win_a || r >= win_b) {
+            ensure_rows(r, r);
+            if (r < win_a || r >= win_b)
+                return null;
+        }
+        
+        LayoutRow in_range = win_rows[r - win_a];
+        if (in_range == null || y > in_range.y + in_range.height)
+            return null;
+        
+        foreach (CheckerboardItem? item in in_range.items) {
+            if (item == null)
+                continue;
+            
+            if (x < item.allocation.x)
+                break;
+            
+            if (x <= (item.allocation.x + item.allocation.width) && y >= item.allocation.y 
+                && y <= (item.allocation.y + item.allocation.height))
+                return item;
+        }
+        
+        return null;
+    }
+    
     public CheckerboardItem? get_item_at_pixel(double xd, double yd) {
+        if (virtual_mode)
+            return virtual_item_at_pixel(xd, yd);
+        
         if (item_rows == null)
             return null;
             
@@ -483,7 +912,51 @@ public class CheckerboardLayout : Gtk.Widget {
         return intersection(visible_page);
     }
     
+    private Gee.List<CheckerboardItem> virtual_intersection(Gdk.Rectangle area) {
+        Gee.ArrayList<CheckerboardItem> intersects = new Gee.ArrayList<CheckerboardItem>();
+        if (v_rows == 0 || area.height < 0)
+            return intersects;
+        
+        int r0 = row_at_y(int.max(0, area.y));
+        int r1 = row_at_y(int.max(0, area.y + area.height));
+        ensure_rows(r0, r1);
+        
+        Gdk.Rectangle bitbucket = Gdk.Rectangle();
+        for (int r = int.max(r0, win_a); r <= r1 && r < win_b; r++) {
+            LayoutRow row = win_rows[r - win_a];
+            if (row == null)
+                continue;
+            
+            if ((area.y + area.height) < row.y)
+                break;
+            
+            if ((row.y + row.height) < area.y)
+                continue;
+            
+            Gdk.Rectangle row_rect = Gdk.Rectangle();
+            row_rect.x = 0;
+            row_rect.y = row.y;
+            row_rect.width = get_width();
+            row_rect.height = row.height;
+            
+            if (area.intersect(row_rect, out bitbucket)) {
+                foreach (CheckerboardItem? item in row.items) {
+                    if (item == null)
+                        continue;
+                    
+                    if (area.intersect(item.allocation, out bitbucket))
+                        intersects.add(item);
+                }
+            }
+        }
+        
+        return intersects;
+    }
+    
     public Gee.List<CheckerboardItem> intersection(Gdk.Rectangle area) {
+        if (virtual_mode)
+            return virtual_intersection(area);
+        
         Gee.ArrayList<CheckerboardItem> intersects = new Gee.ArrayList<CheckerboardItem>();
         
         Gdk.Rectangle bitbucket = Gdk.Rectangle();
@@ -532,6 +1005,8 @@ public class CheckerboardLayout : Gtk.Widget {
         
         int col = item.get_column();
         int row = item.get_row();
+        if (virtual_mode)
+            item_coordinates(item, out col, out row);
         
         if (col < 0 || row < 0) {
             critical("Attempting to locate item not placed in layout: %s", item.get_title());
@@ -576,12 +1051,19 @@ public class CheckerboardLayout : Gtk.Widget {
                 error("Bad compass point %d", (int) point);
         }
         
+        // the row the item is in, before it moves
+        int row_of_item = (virtual_mode) ? view.index_of(item) / v_cols : item.get_row();
         CheckerboardItem? new_item = get_item_at_coordinate(col, row);
         
         if (new_item == null && point == CompassPoint.SOUTH) {
             // nothing directly below, get last item on next row
             new_item = (CheckerboardItem?) view.get_last();
-            if (new_item.get_row() <= item.get_row())
+            int new_col = new_item.get_column();
+            int new_row = new_item.get_row();
+            if (virtual_mode)
+                item_coordinates(new_item, out new_col, out new_row);
+            
+            if (new_row <= row_of_item)
                 new_item = null;
         }
 
@@ -589,6 +1071,14 @@ public class CheckerboardLayout : Gtk.Widget {
     }
     
     public CheckerboardItem? get_item_at_coordinate(int col, int row) {
+        if (virtual_mode) {
+            int index = row * v_cols + col;
+            if (row < 0 || col < 0 || col >= v_cols || index >= v_items)
+                return null;
+            
+            return (CheckerboardItem?) view.get_at(index);
+        }
+        
         if (row >= item_rows.length)
             return null;
             
@@ -731,11 +1221,20 @@ public class CheckerboardLayout : Gtk.Widget {
         
         // need to set_size in case all items were removed and the viewport size has changed
         if (total_items == 0) {
+            virtual_leave();
             set_size_request(visible_width, 0);
             item_rows = new LayoutRow[0];
 
             return;
         }
+        
+        if (scale > 0 && total_items >= VIRTUAL_MIN_ITEMS) {
+            virtual_reflow(visible_width, total_items);
+            
+            return;
+        }
+        
+        virtual_leave();
         
 #if TRACE_REFLOW
         debug("reflow %s: %s (%d items)", page_name, caller, total_items);
@@ -1033,6 +1532,10 @@ public class CheckerboardLayout : Gtk.Widget {
             
             assert(view.contains(item));
             
+            // a virtual layout places only the items near the viewport: the others are not drawn
+            if (virtual_mode && (item.allocation.width <= 0 || item.allocation.height <= 0))
+                continue;
+            
             // if not allocated, need to reflow the entire layout; don't bother queueing a draw
             // for any of these, reflow will handle that
             if (item.allocation.width <= 0 || item.allocation.height <= 0) {
@@ -1105,6 +1608,8 @@ public class CheckerboardLayout : Gtk.Widget {
         debug("draw %s: %s", page_name, rectangle_to_string(visible_page));
 #endif
 
+        ensure_window(visible_page.y, visible_page.y + visible_page.height);
+        
         if (exposure_dirty)
             expose_items("draw");
 
