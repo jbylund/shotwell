@@ -36,3 +36,8 @@ test('natural-collate', natural_collate_test)
 test('jfif-support', jfif_support_test)
 test('regexp-replace', regexp_replace_test)
 test('asyncable-background-job', asyncable_background_job_test)
+
+sorted_list_remove_all_test = executable('sorted-list-remove-all-test',
+                                         ['SortedList-RemoveAll-Test.vala', 'SortedList.vala'],
+                                         dependencies : gee)
+test('sorted-list-remove-all', sorted_list_remove_all_test)

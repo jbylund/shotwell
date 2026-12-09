@@ -120,8 +120,48 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         return list.remove(item);
     }
     
+    // The fewest entries for which remove_all() makes one pass over the list.  Below it, finding each
+    // entry by a scan costs less than looking up every item of the list
+    private const int ONE_PASS_MIN = 16;
+    
+    // For each entry of the collection, removes the first item of the list that equals it, which is
+    // what remove() does for each of them.  The list finds an item by scanning from the start, and
+    // closes the gap by moving the items after it.  The scans alone add up to the distances of the
+    // items from the start: for entries in the list's order and spread through it, half the number
+    // removed times the number kept, and more in other orders.  With many entries this makes one pass
+    // over the list instead, and keeps the items that are not removed in their order.
     public bool remove_all(Gee.Collection<G> collection) {
-        return list.remove_all(collection);
+        if (collection.size < ONE_PASS_MIN || list.size == 0)
+            return list.remove_all(collection);
+        
+        // how many times each item is to go; read in full before the list changes, so the collection
+        // may be a view of this list
+        Gee.HashMap<G, int> wanted = new Gee.HashMap<G, int>();
+        foreach (G item in collection)
+            wanted[item] = wanted.has_key(item) ? wanted[item] + 1 : 1;
+        
+        Gee.ArrayList<G> kept = new Gee.ArrayList<G>();
+        int removed = 0;
+        foreach (G item in list) {
+            if (wanted.size > 0 && wanted.has_key(item)) {
+                int left = wanted[item] - 1;
+                if (left > 0)
+                    wanted[item] = left;
+                else
+                    wanted.unset(item);
+                
+                removed++;
+            } else {
+                kept.add(item);
+            }
+        }
+        
+        if (removed == 0)
+            return false;
+        
+        list = kept;
+        
+        return true;
     }
     
     public bool retain_all(Gee.Collection<G> collection) {
