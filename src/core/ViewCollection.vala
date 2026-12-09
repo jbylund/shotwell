@@ -1256,8 +1256,8 @@ public class ViewCollection : DataCollection {
     public DataSource? get_first_source_of_type(Type t) {
         assert(t.is_a(typeof(DataSource)));
         
-        foreach (DataObject object in get_all()) {
-            DataSource source = ((DataView) object).get_source();
+        foreach (DataObject data_object in get_all()) {
+            DataSource source = ((DataView) data_object).get_source();
             if (source.get_type().is_a(t))
                 return source;
         }
