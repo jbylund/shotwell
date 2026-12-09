@@ -458,6 +458,23 @@ private VerifyResult upgrade_database(int input_version) {
         version = 25;
     }
 
+    if (input_version < 26) {
+        // The tags become the rows of the Tag table (a tree) and of the TagMembership table, in place of the
+        // TagTable with a string of photo ids for each tag
+        message("upgrade_database: moving the tags to the Tag and TagMembership tables");
+        try {
+            int64 started = get_monotonic_time();
+            int dropped = TagTable.upgrade_to_rows();
+            stderr.printf("upgrade_database: the tags were moved to rows in %.2f s\n",
+                (get_monotonic_time() - started) / 1000000.0);
+            if (dropped > 0)
+                warning("upgrade_database: %d tag memberships had an id of an unknown type and were not kept", dropped);
+            version = 26;
+        } catch (DatabaseError err) {
+            critical("Failed to upgrade database to version 26: %s", err.message);
+        }
+    }
+
     assert(version == DatabaseTable.SCHEMA_VERSION);
     VersionTable.get_instance().update_version(version, Resources.APP_VERSION);
     

@@ -39,7 +39,7 @@ environment() {
     mkdir -p "$HOME/Pictures" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
     chmod 0700 "$XDG_RUNTIME_DIR"
     export GSETTINGS_BACKEND=memory GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1
-    export SHOTWELL_BENCHMARK_SETTLE_MS="${SETTLE_MS:-2000}"
+    export SHOTWELL_BENCHMARK_SETTLE_MS="${SETTLE_MS:-2000}" SHOTWELL_BENCHMARK_FINGERPRINT="${FINGERPRINT:-0}" SHOTWELL_BENCHMARK_TAGTEST="${TAGTEST:-0}"
     data_dir="$HOME_DIR/data"
 }
 
@@ -118,6 +118,7 @@ run)
         fi
         t3=$(date +%s.%N)
         stop_display
+        echo "DBSIZE build=$build snapshot=$name run=$i before=$(stat -c %s "$snap/data/data/photo.db") after=$(stat -c %s "$data_dir/data/photo.db")"
         if [ "${ROWS:-0}" = 1 ]; then
             python3 -I /scenario/rows-fingerprint.py "$snap/data/data/photo.db" "$data_dir/data/photo.db" \
                 | sed "s/^/ROWS build=$build run=$i /"
@@ -132,6 +133,10 @@ except Exception as e:
     start = float("nan")
 print("STARTUP build=%s snapshot=%s run=%s monitor=%s import_start_s=%.2f copy_s=%.1f process_s=%.1f" % (
     build, name, i, monitor, start, float(t1) - float(t0), float(t3) - float(t2)), flush=True)
+if d.get("tag_test"):
+    print("TAGTEST build=%s snapshot=%s run=%s %s" % (build, name, i, json.dumps(d["tag_test"], sort_keys=True)), flush=True)
+if d.get("startup_fingerprint"):
+    print("FINGERPRINT build=%s snapshot=%s run=%s %s" % (build, name, i, json.dumps(d["startup_fingerprint"], sort_keys=True)), flush=True)
 EOF
         rm -rf "$HOME_DIR"
     done

@@ -387,6 +387,7 @@ private void find_lazy_jobs(Gee.List<LazyCopyJob> jobs, File dir) {
 // "startup_fingerprint" of the result when SHOTWELL_BENCHMARK_FINGERPRINT is 1; it is computed
 // after the clock of the import is read, so it is not part of import_start_s.
 private string? startup_fingerprint_json = null;
+private string? tag_test_json = null;
 
 private uint64 fnv1a(uint64 hash, string text) {
     for (int ctr = 0; ctr < text.length; ctr++)
@@ -714,6 +715,8 @@ private void start_import() {
 
     if (Environment.get_variable("SHOTWELL_BENCHMARK_FINGERPRINT") == "1")
         startup_fingerprint_json = compute_startup_fingerprint((LibraryWindow) AppWindow.get_instance());
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGTEST") == "1")
+        tag_test_json = run_tag_test();
 
     lag_import = new LagStats();
     lag_settle = new LagStats();
@@ -1088,6 +1091,7 @@ private bool finish() {
     // the probes' first_start_s count from the same origin as this
     json.append_printf("  \"import_start_s\": %.6f,\n", start_us / 1e6);
     json.append_printf("  \"startup_fingerprint\": %s,\n", startup_fingerprint_json ?? "null");
+    json.append_printf("  \"tag_test\": %s,\n", tag_test_json ?? "null");
     json.append_printf("  \"first_imported_s\": %.6f,\n",
         first_imported_us >= 0 ? (first_imported_us - start_us) / 1e6 : -1.0);
     json.append_printf("  \"corpus_files\": %s,\n", corpus_files.to_string());
