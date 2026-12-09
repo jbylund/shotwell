@@ -427,7 +427,7 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
             new Gee.HashMap<int64?, Gee.ArrayList<MediaSource>>(int64_hash, int64_equal);
         try {
             rows = TagTable.get_instance().get_all_rows();
-            read_memberships(sources_of_tag);
+            read_memberships(rows, sources_of_tag);
         } catch (DatabaseError err) {
             AppWindow.database_error(err);
         }
@@ -583,32 +583,72 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         }
     }
     
-    // The photos and videos of every tag, as the rows of the memberships name them. A photo or a video that has no
-    // object (it is gone from its table) is left out.
-    private static void read_memberships(Gee.HashMap<int64?, Gee.ArrayList<MediaSource>> sources_of_tag)
-        throws DatabaseError {
+    // The photos and videos of every tag. The rows name the terminal tags of each photo or video, and a tag holds
+    // what its own rows and those of every tag below it name: each photo is added to its tags and their ancestors, the
+    // ones that it has once. A photo or video that has no object (it is gone from its table) is left out, and so is a
+    // row of a tag that has no row.
+    private static void read_memberships(Gee.List<TagRow?> rows,
+        Gee.HashMap<int64?, Gee.ArrayList<MediaSource>> sources_of_tag) throws DatabaseError {
+        int64 size = 1;
+        foreach (TagRow row in rows) {
+            if (row.tag_id.id >= size)
+                size = row.tag_id.id + 1;
+        }
+        int64[] parent_of = new int64[size];
+        Gee.ArrayList<MediaSource>?[] lists = new Gee.ArrayList<MediaSource>?[size];
+        foreach (TagRow row in rows) {
+            parent_of[row.tag_id.id] = row.parent_id.is_valid() ? row.parent_id.id : 0;
+            lists[row.tag_id.id] = new Gee.ArrayList<MediaSource>();
+        }
+        
         MediaSourceCollection? photos = MediaCollectionRegistry.get_instance().get_collection(Photo.TYPENAME);
         MediaSourceCollection? videos = MediaCollectionRegistry.get_instance().get_collection(Video.TYPENAME);
-        int64 current_tag = TagID.INVALID;
-        Gee.ArrayList<MediaSource>? current_list = null;
-        TagTable.get_instance().for_each_membership((tag_id, media_type, media_id) => {
-            MediaSourceCollection? collection = (media_type == TagTable.VIDEO) ? videos : photos;
-            MediaSource? source = (collection != null) ? collection.fetch_by_event_media_id(media_id) : null;
-            if (source == null)
+        int current_type = -1;
+        int64 current_id = 0;
+        MediaSource? current_source = null;
+        int64[] chain = new int64[64];
+        int chain_count = 0;
+        
+        TagTable.get_instance().for_each_membership_by_media((tag_id, media_type, media_id) => {
+            if (media_type != current_type || media_id != current_id) {
+                for (int i = 0; i < chain_count; i++)
+                    lists[chain[i]].add(current_source);
+                chain_count = 0;
+                
+                current_type = media_type;
+                current_id = media_id;
+                MediaSourceCollection? collection = (media_type == TagTable.VIDEO) ? videos : photos;
+                current_source = (collection != null) ? collection.fetch_by_event_media_id(media_id) : null;
+            }
+            if (current_source == null || tag_id.id >= size || lists[tag_id.id] == null)
                 return;
             
-            // the rows of a tag come together if the database reads them in the order of the primary key, which it may
-            // not do
-            if (tag_id.id != current_tag) {
-                current_tag = tag_id.id;
-                current_list = sources_of_tag.get(current_tag);
-                if (current_list == null) {
-                    current_list = new Gee.ArrayList<MediaSource>();
-                    sources_of_tag.set(current_tag, current_list);
+            // the tag and its ancestors, up to one that the photo has already
+            int64 tag = tag_id.id;
+            for (int depth = 0; tag != 0 && depth < 1000; depth++) {
+                bool seen = false;
+                for (int i = 0; i < chain_count; i++) {
+                    if (chain[i] == tag) {
+                        seen = true;
+                        break;
+                    }
                 }
+                if (seen)
+                    break;
+                
+                if (chain_count == chain.length)
+                    chain.resize(chain_count * 2);
+                chain[chain_count++] = tag;
+                tag = parent_of[tag];
             }
-            current_list.add(source);
         });
+        for (int i = 0; i < chain_count; i++)
+            lists[chain[i]].add(current_source);
+        
+        foreach (TagRow row in rows) {
+            if (lists[row.tag_id.id].size > 0)
+                sources_of_tag.set(row.tag_id.id, lists[row.tag_id.id]);
+        }
     }
     
     // The path of the tag of `row`, from its parents' rows; null if a parent has no row.
@@ -1320,18 +1360,69 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         return media;
     }
     
-    // Adds a row for each photo and video to the memberships of the tag.
+    // Whether a tag below this one holds the photo or video
+    private bool has_child_holding(MediaSource source) {
+        Gee.List<Tag>? children = global.fetch_children(get_tag_id());
+        if (children == null)
+            return false;
+        
+        foreach (Tag child in children) {
+            if (child.contains(source))
+                return true;
+        }
+        
+        return false;
+    }
+    
+    // The rows of the database are the terminal tags of each photo and video: a tag has a row for one when no tag below
+    // it holds it, and what a tag holds is its own rows and those of the tags below it. So a photo or video that this tag
+    // gains gets a row for the tag unless a child has it, and takes the row of the tag's parent away.
     private void store_memberships(Gee.Collection<MediaSource> sources) {
+        Tag? parent = get_hierarchical_parent();
+        Gee.ArrayList<MediaSource> own = new Gee.ArrayList<MediaSource>();
+        Gee.ArrayList<MediaSource> parents = new Gee.ArrayList<MediaSource>();
+        foreach (MediaSource source in sources) {
+            if (!has_child_holding(source))
+                own.add(source);
+            if (parent != null && parent.contains(source))
+                parents.add(source);
+        }
+        
         try {
-            TagTable.get_instance().add_memberships(row.tag_id, media_of_all(sources));
+            TagTable.get_instance().add_memberships(row.tag_id, media_of_all(own));
+            if (parent != null)
+                TagTable.get_instance().remove_memberships(parent.row.tag_id, media_of_all(parents));
         } catch (DatabaseError err) {
             AppWindow.database_error(err);
         }
     }
     
+    // A photo or video that this tag loses has no row for it, and the tag's parent, which still holds it, gets one unless
+    // another tag below the parent has it.
     private void forget_memberships(Gee.Collection<MediaSource> sources) {
         try {
             TagTable.get_instance().remove_memberships(row.tag_id, media_of_all(sources));
+        } catch (DatabaseError err) {
+            AppWindow.database_error(err);
+        }
+        
+        give_parent_rows(sources);
+    }
+    
+    // The tag's parent gets a row for each of the photos and videos that it holds and no tag below it holds.
+    private void give_parent_rows(Gee.Collection<MediaSource> sources) {
+        Tag? parent = get_hierarchical_parent();
+        if (parent == null)
+            return;
+        
+        Gee.ArrayList<MediaSource> parents = new Gee.ArrayList<MediaSource>();
+        foreach (MediaSource source in sources) {
+            if (parent.contains(source) && !parent.has_child_holding(source))
+                parents.add(source);
+        }
+        
+        try {
+            TagTable.get_instance().add_memberships(parent.row.tag_id, media_of_all(parents));
         } catch (DatabaseError err) {
             AppWindow.database_error(err);
         }
@@ -1345,10 +1436,10 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         // detach all remaining sources from the tag, so observers are informed ... need to detach
         // the contents_altered handler because it will destroy this object when sources is empty,
         // which is bad reentrancy mojo (but hook it back up for the dtor's sake)
+        Gee.ArrayList<MediaSource> removed = new Gee.ArrayList<MediaSource>();
         if (media_views.get_count() > 0) {
             media_views.contents_altered.disconnect(on_media_views_contents_altered);
             
-            Gee.ArrayList<MediaSource> removed = new Gee.ArrayList<MediaSource>();
             removed.add_all((Gee.Collection<MediaSource>) media_views.get_sources());
             
             media_views.clear();
@@ -1364,6 +1455,9 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         } catch (DatabaseError err) {
             AppWindow.database_error(err);
         }
+        
+        // the tag's parent holds what the tag did, and now it is the parent's own
+        give_parent_rows(removed);
         
         base.destroy();
     }

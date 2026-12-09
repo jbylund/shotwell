@@ -4,6 +4,8 @@
 #
 #   startup.sh snapshot BUILD NAME SIZE   make a library of SIZE photos with BUILD and keep it as NAME
 #   startup.sh run BUILD NAME [REPEAT]    start BUILD on a copy of snapshot NAME, REPEAT times
+#   startup.sh migrate BUILD NAME NEW     open snapshot NAME with BUILD once and keep the library, in the schema of
+#                                         BUILD, as snapshot NEW
 #
 # A snapshot is the library folder and the data directory (database, thumbnails) of a library that
 # one build made: a real import of 300 photos, so that the build writes its own rows, and then the
@@ -118,7 +120,18 @@ run)
         fi
         t3=$(date +%s.%N)
         stop_display
-        echo "DBSIZE build=$build snapshot=$name run=$i before=$(stat -c %s "$snap/data/data/photo.db") after=$(stat -c %s "$data_dir/data/photo.db")"
+        python3 -I - "$snap/data/data/photo.db" "$data_dir/data/photo.db" "$build" "$name" "$i" <<'EOF2'
+import os, sqlite3, sys
+def used(path):
+    c = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+    pages = c.execute("pragma page_count").fetchone()[0]
+    free = c.execute("pragma freelist_count").fetchone()[0]
+    size = c.execute("pragma page_size").fetchone()[0]
+    return os.path.getsize(path), (pages - free) * size
+before, after = used(sys.argv[1]), used(sys.argv[2])
+print("DBSIZE build=%s snapshot=%s run=%s file_before=%d used_before=%d file_after=%d used_after=%d" % (
+    sys.argv[3], sys.argv[4], sys.argv[5], before[0], before[1], after[0], after[1]), flush=True)
+EOF2
         if [ "${ROWS:-0}" = 1 ]; then
             python3 -I /scenario/rows-fingerprint.py "$snap/data/data/photo.db" "$data_dir/data/photo.db" \
                 | sed "s/^/ROWS build=$build run=$i /"
@@ -141,5 +154,30 @@ EOF
         rm -rf "$HOME_DIR"
     done
     ;;
-*) echo "usage: startup.sh snapshot BUILD NAME SIZE | run BUILD NAME [REPEAT]" >&2; exit 2 ;;
+migrate)
+    # a snapshot that BUILD has opened, which upgrades its database: the same library in the schema of BUILD, kept as
+    # snapshot DST; the one photo that the run imports is in it
+    dst="$4"
+    snap="$SNAPS/$name"
+    [ -d "$snap/Pictures" ] || { echo "no snapshot $name" >&2; exit 2; }
+    environment
+    cp -al "$snap/Pictures/." "$HOME/Pictures/"
+    cp -a "$snap/data" "$data_dir"
+    stage="$HOME_DIR/stage"; mkdir -p "$stage"
+    ( cd /corpus/sets && cp --parents "$(head -n 1 /tmp/test.list)" "$stage" )
+    python3 -I -c "import os,sys; open(sys.argv[1], 'ab').write(os.urandom(4096))" "$(find "$stage" -type f | head -n 1)"
+    start_display
+    dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress --no-runtime-monitoring \
+        --benchmark-import="$stage" > "$out/migrate-$dst.json" 2> "$out/migrate-$dst.log" || true
+    stop_display
+    sync
+    rm -rf "$SNAPS/$dst"; mkdir -p "$SNAPS/$dst"
+    mv "$HOME/Pictures" "$SNAPS/$dst/Pictures"
+    mv "$data_dir" "$SNAPS/$dst/data"
+    rows="$(python3 -I -c "import sqlite3,sys; print(sqlite3.connect('file:%s?mode=ro' % sys.argv[1], uri=True).execute('select count(*) from PhotoTable').fetchone()[0])" "$SNAPS/$dst/data/data/photo.db")"
+    printf 'build=%s\nsize=%s\nrows=%s\ndate=%s\nfrom=%s\n' "$build" "$(grep ^size= "$snap/info.txt" | cut -d= -f2)" "$rows" "$(date -u +%FT%TZ)" "$name" > "$SNAPS/$dst/info.txt"
+    rm -rf "$HOME_DIR"
+    echo "snapshot $dst: $rows photos, $name opened by $build" >&2
+    ;;
+*) echo "usage: startup.sh snapshot BUILD NAME SIZE | run BUILD NAME [REPEAT] | migrate BUILD NAME NEW" >&2; exit 2 ;;
 esac

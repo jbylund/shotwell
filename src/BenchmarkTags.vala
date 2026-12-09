@@ -12,7 +12,7 @@
 // The result is a JSON object, printed with the fingerprint: the number of checks, the failures with their labels.
 
 // Whether the database holds only the terminal tags of a photo (a tag and none of its descendants)
-private const bool TAGTEST_TERMINAL_ONLY = false;
+private const bool TAGTEST_TERMINAL_ONLY = true;
 
 private class TagTestRun {
     public int checks = 0;

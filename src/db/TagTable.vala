@@ -44,8 +44,10 @@ public struct TagMedia {
 }
 
 // The tags are a tree: Tag has a row for each tag, with the id of its parent, and TagMembership has a row for each
-// photo or video that a tag holds. A tag's photos are the rows of its tag_id (the primary key's order); a photo's tags
-// are the rows of its media_type and media_id (the second index).
+// photo or video and each of its terminal tags: the tags of a photo that have none of their descendants on it. The tags
+// above them (their ancestors) are implied. A tag's own rows are those of its tag_id (the primary key's order); a
+// photo's rows are those of its media_type and media_id (the second index); what a tag holds is its own rows and those
+// of every tag below it.
 public class TagTable : DatabaseTable {
     public const int PHOTO = 0;
     public const int VIDEO = 1;
@@ -126,6 +128,7 @@ public class TagTable : DatabaseTable {
         DatabaseError? failure = null;
         try {
             dropped = convert_legacy_rows();
+            drop_ancestor_memberships();
             exec_or_fatal("drop the old tag table", "DROP TABLE %s".printf(LEGACY_TABLE));
         } catch (DatabaseError err) {
             failure = err;
@@ -231,6 +234,86 @@ public class TagTable : DatabaseTable {
         }
 
         return dropped;
+    }
+
+    // Deletes the memberships of the tags that have a descendant on the same photo or video, which leaves each photo's
+    // terminal tags. Returns the number of rows deleted.
+    public static int64 drop_ancestor_memberships() throws DatabaseError {
+        // the parent of each tag, by the tag's id
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT COALESCE(MAX(id), 0) FROM Tag", -1, out stmt);
+        assert(res == Sqlite.OK);
+        res = stmt.step();
+        if (res != Sqlite.ROW)
+            throw_error("TagTable.drop_ancestor_memberships", res);
+        int64 size = stmt.column_int64(0) + 1;
+        int64[] parent_of = new int64[size];
+        res = db.prepare_v2("SELECT id, parent_id FROM Tag WHERE parent_id IS NOT NULL", -1, out stmt);
+        assert(res == Sqlite.OK);
+        while ((res = stmt.step()) == Sqlite.ROW)
+            parent_of[stmt.column_int64(0)] = stmt.column_int64(1);
+        if (res != Sqlite.DONE)
+            throw_error("TagTable.drop_ancestor_memberships", res);
+
+        // the rows of each photo or video together, from the index of the media; the rows to delete are kept until the
+        // scan is done
+        res = db.prepare_v2("SELECT media_type, media_id, tag_id FROM TagMembership INDEXED BY TagMembershipMedia "
+            + "ORDER BY media_type, media_id, tag_id", -1, out stmt);
+        assert(res == Sqlite.OK);
+        Gee.ArrayList<int64?> doomed = new Gee.ArrayList<int64?>();
+        int64[] tags = new int64[64];
+        int count = 0;
+        int current_type = -1;
+        int64 current_id = 0;
+        for (;;) {
+            res = stmt.step();
+            bool row = (res == Sqlite.ROW);
+            if (res != Sqlite.ROW && res != Sqlite.DONE)
+                throw_error("TagTable.drop_ancestor_memberships", res);
+            if (!row || stmt.column_int(0) != current_type || stmt.column_int64(1) != current_id) {
+                // the photo's rows are done: those whose tag is an ancestor of another of its tags
+                for (int i = 0; i < count; i++) {
+                    int64 ancestor = (tags[i] < size) ? parent_of[tags[i]] : 0;
+                    for (int depth = 0; ancestor != 0 && depth < 1000; depth++) {
+                        for (int j = 0; j < count; j++) {
+                            if (tags[j] == ancestor) {
+                                doomed.add(ancestor);
+                                doomed.add(current_type);
+                                doomed.add(current_id);
+                                break;
+                            }
+                        }
+                        ancestor = (ancestor < size) ? parent_of[ancestor] : 0;
+                    }
+                }
+                count = 0;
+                if (!row)
+                    break;
+                current_type = stmt.column_int(0);
+                current_id = stmt.column_int64(1);
+            }
+            if (count == tags.length)
+                tags.resize(count * 2);
+            tags[count++] = stmt.column_int64(2);
+        }
+
+        // a tag that is the ancestor of two of the photo's tags is in the list twice; the second delete finds no row
+        Sqlite.Statement remove;
+        res = db.prepare_v2("DELETE FROM TagMembership WHERE tag_id=? AND media_type=? AND media_id=?", -1, out remove);
+        assert(res == Sqlite.OK);
+        int64 deleted = 0;
+        for (int i = 0; i < doomed.size; i += 3) {
+            remove.reset();
+            remove.bind_int64(1, doomed[i]);
+            remove.bind_int(2, (int) doomed[i + 1]);
+            remove.bind_int64(3, doomed[i + 2]);
+            res = remove.step();
+            if (res != Sqlite.DONE)
+                throw_error("TagTable.drop_ancestor_memberships delete", res);
+            deleted += db.changes();
+        }
+
+        return deleted;
     }
 
     // Makes the row of the tag, after the rows of its parents, and returns its id.
@@ -419,6 +502,20 @@ public class TagTable : DatabaseTable {
             throw_error("TagTable.for_each_membership", res);
     }
 
+    // Calls `func` for every membership, the rows of a photo or video together (the photos, then the videos, each in the
+    // order of its id), and the tags of one in the order of their ids.
+    public void for_each_membership_by_media(MembershipFunc func) throws DatabaseError {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT tag_id, media_type, media_id FROM TagMembership INDEXED BY TagMembershipMedia "
+            + "ORDER BY media_type, media_id, tag_id", -1, out stmt);
+        assert(res == Sqlite.OK);
+        
+        while ((res = stmt.step()) == Sqlite.ROW)
+            func(TagID(stmt.column_int64(0)), stmt.column_int(1), stmt.column_int64(2));
+        if (res != Sqlite.DONE)
+            throw_error("TagTable.for_each_membership_by_media", res);
+    }
+
     public void add_memberships(TagID tag_id, TagMedia[] media) throws DatabaseError {
         run_memberships("INSERT OR IGNORE INTO TagMembership (tag_id, media_type, media_id) VALUES (?, ?, ?)", tag_id,
             media);
@@ -474,7 +571,19 @@ public class TagTable : DatabaseTable {
         return stmt.column_int64(0);
     }
 
-    // The number of photos and videos that the tag holds
+    // The number of rows of TagMembership
+    public int64 get_membership_total() throws DatabaseError {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("SELECT COUNT(*) FROM TagMembership", -1, out stmt);
+        assert(res == Sqlite.OK);
+        res = stmt.step();
+        if (res != Sqlite.ROW)
+            throw_error("TagTable.get_membership_total", res);
+
+        return stmt.column_int64(0);
+    }
+
+    // The number of rows of the tag
     public int64 get_membership_count(TagID tag_id) throws DatabaseError {
         Sqlite.Statement stmt;
         int res = db.prepare_v2("SELECT COUNT(*) FROM TagMembership WHERE tag_id=?", -1, out stmt);

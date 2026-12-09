@@ -540,6 +540,14 @@ private string compute_startup_fingerprint(LibraryWindow window) {
     json.append_printf("\"photos\": %d, \"videos\": %d, \"events\": %d, \"tags\": %d, ",
         LibraryPhoto.global.get_count(), Video.global.get_count(), Event.global.get_count(),
         Tag.global.get_count());
+    int64 tag_rows = 0, tag_strays = -1;
+    try {
+        tag_rows = TagTable.get_instance().get_membership_total();
+        tag_strays = TagTable.get_instance().count_memberships_with_a_descendant();
+    } catch (DatabaseError err) {
+        printerr("benchmark: tag rows: %s\n", err.message);
+    }
+    json.append_printf("\"tag_rows\": %s, \"tag_strays\": %s, ", tag_rows.to_string(), tag_strays.to_string());
     json.append_printf("\"tag_memberships\": %d, \"tag_hash\": \"%s\", \"tagged_media\": %d, "
         + "\"visible_memberships\": %d, \"visible_hash\": \"%s\", ", tag_memberships,
         tag_sum.to_string(hash_format), tagged_media, visible_memberships,

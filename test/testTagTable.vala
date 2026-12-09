@@ -89,10 +89,11 @@ void main(string[] args) {
         // parents of a path that had none have rows of their own, with new ids
         assert(tags_of(db) == "1::Flat 2::/Places 3:2:Oregon 4:3:Portland 5::Empty 6::/Alone 9:10:Leaf "
             + "10:11:Branch 11::/Lost");
-        // the memberships: 17 is a photo's plain number, the id of a photo and of a video are different rows
+        // the memberships of the terminal tags: 17 is a photo's plain number, the id of a photo and of a video are
+        // different rows, and photo 10 that was in /Places, /Places/Oregon and /Places/Oregon/Portland is in the last
         assert(text_of(db, "SELECT tag_id || '/' || media_type || '/' || media_id FROM TagMembership "
             + "ORDER BY tag_id, media_type, media_id") ==
-            "1/0/1 1/1/2 2/0/1 2/0/10 2/0/17 3/0/10 4/0/10 9/0/1");
+            "1/0/1 1/1/2 2/0/1 2/0/17 4/0/10 9/0/1");
 
         // a second time there is nothing to do
         try {
@@ -100,7 +101,7 @@ void main(string[] args) {
         } catch (DatabaseError err) {
             error("%s", err.message);
         }
-        assert(scalar(db, "SELECT COUNT(*) FROM TagMembership") == 8);
+        assert(scalar(db, "SELECT COUNT(*) FROM TagMembership") == 6);
     });
 
     Test.add_func("/tag-table/names-compare-as-bytes", () => {
@@ -171,6 +172,12 @@ void main(string[] args) {
             assert(table.count_memberships_with_a_descendant() == 1);
             table.add_memberships(places.tag_id, { TagMedia(TagTable.PHOTO, 1), TagMedia(TagTable.PHOTO, 2) });
             assert(table.count_memberships_with_a_descendant() == 4);
+
+            // the rows of the tags above a photo's tags are the ones that are dropped, and no others
+            assert(TagTable.drop_ancestor_memberships() == 3);
+            assert(table.count_memberships_with_a_descendant() == 0);
+            assert(table.get_membership_total() == 3);
+            assert(TagTable.drop_ancestor_memberships() == 0);
 
             table.remove_memberships(portland.tag_id, { TagMedia(TagTable.PHOTO, 1) });
             assert(table.get_membership_count(portland.tag_id) == 2);
