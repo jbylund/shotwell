@@ -73,6 +73,8 @@ public class TieredList<G> : Gee.AbstractList<G> {
     // where its position is
     private int stamp = 0;
     private Gee.EqualDataFunc<G> equal_func;
+    // false when the list was made with an equal function of its own, which no hash function goes with
+    private bool default_equal = false;
     
     public TieredList(owned Gee.EqualDataFunc<G>? equal_func = null) {
         this.with_layout(FLAT_BITS, SHORT_BITS, LEAF_BITS, START_BITS, (owned) equal_func);
@@ -99,8 +101,10 @@ public class TieredList<G> : Gee.AbstractList<G> {
         set_layout_for(1);
         this.root = new Node<G>();
         this.equal_func = (owned) equal_func;
-        if (this.equal_func == null)
+        if (this.equal_func == null) {
             this.equal_func = Gee.Functions.get_equal_func_for(typeof(G));
+            default_equal = true;
+        }
     }
     
     // The smallest layout of this list that holds needed items
@@ -676,6 +680,59 @@ public class TieredList<G> : Gee.AbstractList<G> {
             return false;
         
         remove_at(index);
+        
+        return true;
+    }
+    
+    // The fewest entries for which remove_all() makes one pass over the list.  Below it, a search for each
+    // entry costs less than looking up every item of the list
+    private const int ONE_PASS_MIN = 32;
+    
+    // For each item of the collection, removes the first item of the list that equals it, which is
+    // what remove() does for each of them.  remove() searches from the start of the list every time,
+    // so the cost is the sum of the distances of the items from the start: for items in the list's
+    // order and spread through it, half the number removed times the number kept; in the reverse
+    // order, half the number removed times the size of the list.  This finds every position in one
+    // pass over the list and removes them together.
+    public bool remove_all(Gee.Collection<G> collection) {
+        if (!default_equal || collection.size < ONE_PASS_MIN || count == 0) {
+            bool changed = false;
+            foreach (G item in collection)
+                changed = remove(item) || changed;
+            
+            return changed;
+        }
+        
+        // how many times each item is to go
+        Gee.HashMap<G, int> wanted = new Gee.HashMap<G, int>();
+        foreach (G item in collection)
+            wanted[item] = wanted.has_key(item) ? wanted[item] + 1 : 1;
+        
+        int[] indexes = new int[collection.size];
+        int found = 0;
+        int position = 0;
+        this.foreach((item) => {
+            if (wanted.has_key(item)) {
+                indexes[found++] = position;
+                int left = wanted[item] - 1;
+                if (left > 0)
+                    wanted[item] = left;
+                else
+                    wanted.unset(item);
+                
+                if (wanted.size == 0)
+                    return false;
+            }
+            position++;
+            
+            return true;
+        });
+        
+        if (found == 0)
+            return false;
+        
+        indexes.resize(found);
+        remove_indexes(indexes);
         
         return true;
     }
