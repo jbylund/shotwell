@@ -189,6 +189,12 @@ void library_exec(string[] mounts) {
 
     library_window.present();
 
+    string? bench_search = Environment.get_variable("SHOTWELL_BENCH_SEARCH");
+    if (bench_search != null) {
+        string? delay = Environment.get_variable("SHOTWELL_BENCH_SEARCH_DELAY_MS");
+        library_window.bench_search(bench_search.split("|"), (delay != null) ? int.parse(delay) : 60000);
+    }
+
     WelcomeServiceEntry[] selected_import_entries = new WelcomeServiceEntry[0];
 #if BENCHMARK
     if (CommandlineOptions.benchmark_import != null)

@@ -675,6 +675,38 @@ public class LibraryWindow : AppWindow {
         action.set_state (is_shown);
     }
     
+    // Benchmark hook, started by SHOTWELL_BENCH_SEARCH (texts separated by "|"; an empty text clears
+    // the box): after delay_ms, types each text into the search box as the user would and prints
+    // how long the filter took, and how long until the main loop was idle again.
+    public void bench_search(string[] texts, uint delay_ms) {
+        GLib.Timeout.add(delay_ms, () => {
+            show_search_bar(true);
+            bench_search_step(texts, 0);
+            return false;
+        });
+    }
+
+    private void bench_search_step(string[] texts, int index) {
+        if (index >= texts.length) {
+            stderr.printf("BENCH_SEARCH done\n");
+            GLib.Process.exit(0);
+        }
+
+        string? text = (texts[index] == "") ? null : texts[index];
+        ViewCollection view = get_current_page().get_view();
+        int64 t0 = GLib.get_monotonic_time();
+        search_actions.text.set_text(text);
+        int64 t1 = GLib.get_monotonic_time();
+        GLib.Idle.add_full(GLib.Priority.LOW, () => {
+            int64 t2 = GLib.get_monotonic_time();
+            stderr.printf("BENCH_SEARCH text=\"%s\" filter_ms=%.1f idle_ms=%.1f shown=%d page=%s\n",
+                texts[index], (t1 - t0) / 1000.0, (t2 - t0) / 1000.0, view.get_count(),
+                get_current_page().get_page_name());
+            bench_search_step(texts, index + 1);
+            return false;
+        });
+    }
+
     public void show_search_bar(bool display) {
         if (!(get_current_page() is CheckerboardPage))
             return;
