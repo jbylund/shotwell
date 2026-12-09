@@ -37,7 +37,8 @@ export WAYLAND_DISPLAY=wayland-bench GDK_BACKEND=wayland
 
 tag="layout-scroll-$name-$build${TAG_SUFFIX:-}"
 shots="$out/shots-$name-$build${TAG_SUFFIX:-}"; mkdir -p "$shots"
-export SHOTWELL_BENCH_SCROLL="$texts" SHOTWELL_BENCH_SEARCH_DELAY_MS="$delay" SHOTWELL_BENCH_SHOTS="$shots"
+if [ -n "${NAV:-}" ]; then export SHOTWELL_BENCH_NAV=1; else export SHOTWELL_BENCH_SCROLL="$texts"; fi   # NAV=1: the interaction checks instead of the steps
+export SHOTWELL_BENCH_SEARCH_DELAY_MS="$delay" SHOTWELL_BENCH_SHOTS="$shots"
 timeout "${TIMEOUT:-600}" dbus-run-session -- "$shotwell" --datadir="$data_dir" --no-startup-progress \
     --no-runtime-monitoring > "$out/$tag.json" 2> "$out/$tag.log" || echo "exit status $?" >&2
-grep -a "BENCH_SCROLL\|BENCH_SHOT\|BENCH_REFLOW" "$out/$tag.log" || { echo "no BENCH_SCROLL lines; see $out/$tag.log" >&2; exit 1; }
+grep -a "BENCH_NAV\|BENCH_SCROLL\|BENCH_SHOT\|BENCH_REFLOW" "$out/$tag.log" || { echo "no BENCH_SCROLL lines; see $out/$tag.log" >&2; exit 1; }
