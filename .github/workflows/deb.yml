@@ -1,14 +1,15 @@
 # Builds the shotwell-fork .deb (Ubuntu 26.04, x86_64) for a pull request, attaches it to a
 # pre-release named pr-<number> and keeps one comment on the pull request up to date.
 #
-# Fork only. It runs on pull_request_target, so this file and the scripts in .github/deb
-# come from the base branch (mainline) and work for every pull request against it, whatever
-# the branch contains. The pull request's code is built in a container and never gets the
-# token. Only pull requests from this repository are built.
+# Fork only. It runs on pull_request, for pull requests against mainline from this repository
+# only, which get a token with the permissions below. The build scripts in .github/deb are
+# checked out from the head of the base branch when the run starts, so they are the same for
+# every pull request, whatever its branch contains. The pull request's code is built in a container and never gets the token.
 name: deb
 
 on:
-  pull_request_target:
+  pull_request:
+    branches: [mainline]
     types: [opened, synchronize, reopened]
 
 concurrency:
@@ -28,6 +29,7 @@ jobs:
       - name: Check out the build scripts (base branch)
         uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.ref }}
           path: tools
           persist-credentials: false
 
@@ -42,7 +44,7 @@ jobs:
 
       # The builder image (valac 0.56.19, gexiv2 0.16, glycin 2.2 from source) takes about ten
       # minutes to build. Its layers are in the Actions cache, which the deb-builder-image
-      # workflow fills; this run may only read it (pull_request_target cannot write the cache).
+      # workflow fills; this run only reads it (a pull request's cache is seen by that pull request alone).
       - uses: docker/build-push-action@v7.4.0
         with:
           context: tools/.github/deb

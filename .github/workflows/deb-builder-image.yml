@@ -1,6 +1,7 @@
 # Fills the Actions cache with the layers of the deb builder image (valac, gexiv2 and glycin
-# from source: about 10 minutes). The deb workflow only reads that cache, because runs
-# triggered by pull_request_target may not write it. This one runs on mainline, which may.
+# from source: about 10 minutes). The deb workflow only reads that cache: what a pull request's
+# run writes is seen by that pull request alone. This one runs on mainline, whose cache every
+# pull request against it can read.
 #
 # Fork only. It runs when the Dockerfile changes, once a week (the cache is dropped after 7
 # days without use) and on demand.
