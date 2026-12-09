@@ -1015,16 +1015,24 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     public Gee.MultiMap<Tag, MediaSource>? detach_many(Gee.Collection<MediaSource> sources) {
         Gee.MultiMap<Tag, MediaSource>? detached_from = new Gee.HashMultiMap<Tag, MediaSource>();
         
+        // the children are looked up once, and the views each of them loses are removed together
+        Gee.Collection<Tag> children = get_hierarchical_children();
+        Gee.HashMap<Tag, Marker> child_markers = new Gee.HashMap<Tag, Marker>();
         Marker marker = media_views.start_marking();
         foreach (MediaSource source in sources) {
             DataView? view = media_views.get_view_for_source(source);
             if (view == null)
                 continue;
             
-            foreach (Tag child_tag in get_hierarchical_children()) {
+            foreach (Tag child_tag in children) {
                 DataView? child_view = child_tag.media_views.get_view_for_source(source);
                 if (child_view != null) {
-                    child_tag.media_views.remove_marked(child_tag.media_views.mark(child_view));
+                    Marker? child_marker = child_markers.get(child_tag);
+                    if (child_marker == null) {
+                        child_marker = child_tag.media_views.start_marking();
+                        child_markers.set(child_tag, child_marker);
+                    }
+                    child_marker.mark(child_view);
                     detached_from.set(child_tag, source);
                 }
             }
@@ -1033,6 +1041,8 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
             detached_from.set(this, source);
         }
         
+        foreach (Tag child_tag in child_markers.keys)
+            child_tag.media_views.remove_marked(child_markers.get(child_tag));
         media_views.remove_marked(marker);
         
         return (detached_from.size > 0) ? detached_from : null;
