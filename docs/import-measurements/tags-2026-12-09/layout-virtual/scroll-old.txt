@@ -1,0 +1,11 @@
+BENCH_REFLOW caller=do_reflow items=300000 virtual=false ms=0.0
+BENCH_REFLOW caller=do_reflow items=300000 virtual=false ms=77.6
+BENCH_SCROLL step=0 value=0 upper=10974405 page=661 scroll_ms=0.0 virtual=false rows=60001
+BENCH_SCROLL step=0.1 value=1097374 upper=10974405 page=661 scroll_ms=10.0 tracked_screen_dy=-1097374 virtual=false rows=60001
+BENCH_SCROLL step=0.25 value=2743436 upper=10974405 page=661 scroll_ms=0.0 tracked_screen_dy=-1646062 virtual=false rows=60001
+BENCH_SCROLL step=+200 value=2743636 upper=10974405 page=661 scroll_ms=5.1 tracked_screen_dy=-200 virtual=false rows=60001
+BENCH_SCROLL step=0.5 value=5486872 upper=10974405 page=661 scroll_ms=8.5 tracked_screen_dy=-2743236 virtual=false rows=60001
+BENCH_SCROLL step=0.75 value=8230308 upper=10974405 page=661 scroll_ms=9.5 tracked_screen_dy=-2743436 virtual=false rows=60001
+BENCH_SCROLL step=1 value=10973744 upper=10974405 page=661 scroll_ms=27.6 tracked_screen_dy=-2743436 virtual=false rows=60001
+BENCH_SCROLL step=-300 value=10973444 upper=10974405 page=661 scroll_ms=12.4 tracked_screen_dy=300 virtual=false rows=60001
+BENCH_SCROLL done
