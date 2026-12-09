@@ -508,7 +508,15 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
             raw[ctr] = (void *) item;
         }
         
-        if (add_count > 1)
+        // Items that arrive in order are not sorted again: n - 1 comparisons.
+        bool in_order = true;
+        for (int ctr = 1; ctr < add_count && in_order; ctr++) {
+            unowned G before = (G) raw[ctr - 1];
+            unowned G after = (G) raw[ctr];
+            in_order = (cmp(before, after) < 0);
+        }
+        
+        if (add_count > 1 && !in_order)
             _merge_sort(raw, new void*[add_count], 0, add_count - 1);
         
         G[] batch = new G[add_count];

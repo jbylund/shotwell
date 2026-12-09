@@ -1073,9 +1073,15 @@ public class ViewCollection : DataCollection {
     
     // Selects all items.
     public void select_all() {
-        Marker marker = start_marking();
-        marker.mark_all();
-        select_marked(marker);
+        // In view order, which is the order of the selection, so adding them takes no sorting.
+        Gee.ArrayList<DataView> selected = new Gee.ArrayList<DataView>();
+        foreach (DataObject object in get_all())
+            select_item(object, selected);
+        
+        if (selected.size > 0) {
+            add_many_selected(selected);
+            notify_items_selected_unselected(selected, null);
+        }
     }
     
     private bool select_item(DataObject object, Object? user) {
