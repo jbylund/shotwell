@@ -689,8 +689,9 @@ public class TieredList<G> : Gee.AbstractList<G> {
     private const int ONE_PASS_MIN = 32;
     
     // Adds the items after the last, in the order of the collection, all at once.  The default,
-    // add() for each, does the same one at a time.
-    public override bool add_all(Gee.Collection<G> collection) {
+    // add() for each, does the same one at a time; it is not virtual, so this is reached through a
+    // TieredList, not through Gee.Collection.
+    public new bool add_all(Gee.Collection<G> collection) {
         if (collection.size == 0)
             return false;
         
