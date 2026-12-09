@@ -97,9 +97,11 @@ public class ProgressDialog : Gtk.Window {
 
     // This can be used as a ProgressMonitor delegate.
     public bool monitor(uint64 count, uint64 total, bool do_event_loop = true) {
+        bool updated = false;
         if ((last_count == uint64.MAX) || (count - last_count) >= update_every) {
             set_percentage((double) count / (double) total);
             last_count = count;
+            updated = true;
         }
 
         bool keep_going = (cancellable != null) ? !cancellable.is_cancelled() : true;
@@ -110,7 +112,9 @@ public class ProgressDialog : Gtk.Window {
         // Important: Since it's possible the progress dialog might be destroyed inside this call,
         // avoid referring to "this" afterwards at all costs (in case all refs have been dropped)
 
-        if (do_event_loop)
+        // only when the display was updated, so that update_display_every() also sets how often the
+        // event loop runs: each pass runs what the work so far has queued
+        if (do_event_loop && updated)
             spin_event_loop();
 
         return keep_going;
