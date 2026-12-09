@@ -70,3 +70,15 @@ BENCH_NOTIFY hidden=147.9 visibility_changed=0.1
 # 'Hide nothing' search (s) at 300,000, filter_ms, 9 runs each, host quiet but noisy (old path median 306 here, 252 earlier)
 # one-pass as is: median 318 min 297 | no kept.add: 312 / 280 | no counting: 281 / 260 | old path: 306 / 253
 # so counting the shown views is ~35 ms of the regression, the appends ~15 ms, the rest ~7 ms
+# After the filter returns (clear the search at 300,000, one-pass refilter build): idle_ms - filter_ms ~ 260 ms
+# reflow (CheckerboardLayout.reflow) 79-89 ms: step2 25, step4 25, step5 30-34, others 0; need_exposure 0; size_allocate 0; snapshot 2; update_actions 0.1; view filter message 0
+# BasicProperties update (LibraryWindow.on_update_properties_now, panel visible by default) 158-173 ms; extended 0.5
+# BasicProperties.get_multiple_properties with parts removed (SHOTWELL_BENCH_PROP): full 146-160 | touch source only 68-73 | + get_exposure_time, no comparisons 144-152
+BENCH_REFLOW items=300000 anchor=0.0 step1=0.0 step2=25.8 step4=27.9 step5=31.8 step6=0.0 cols=5
+BENCH_PROPERTIES basic=true 172.6 ms extended=true 0.2 ms
+BENCH_REFLOW items=300000 anchor=0.0 step1=0.0 step2=25.0 step4=24.8 step5=37.6 step6=0.0 cols=5
+BENCH_PROPERTIES basic=true 162.3 ms extended=true 0.5 ms
+BENCH_REFLOW items=8787 anchor=0.0 step1=11.7 step2=0.7 step4=0.2 step5=0.7 step6=0.0 cols=5
+BENCH_PROPERTIES basic=true 4.7 ms extended=true 0.7 ms
+BENCH_REFLOW items=300000 anchor=0.0 step1=0.6 step2=25.2 step4=25.3 step5=32.0 step6=0.0 cols=5
+BENCH_PROPERTIES basic=true 159.9 ms extended=true 0.6 ms
