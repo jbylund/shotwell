@@ -152,6 +152,22 @@ S1, S2 and S3 are one schema version each if done separately; S2 and S3 can shar
 | **L2** | A tag is loaded when first used: at start-up only its name (the sidebar shows no counts); its view built when its page is opened or something asks for its photos | the 1.08 s of `Tag.init`, more with more tags | every caller of a tag's photos has to be found and made to build it or read the table; the first opening of a large tag costs (to be measured; target well under a second) | the first opening of a tag's page is slower |
 | **L3** | A photo's tags from the index, only for what is shown (with the virtual library page: the rows on screen); the search bar's tag filter the same | the rest of the per-photo tag work | needs S1 or later; fits the virtual page, which is separate work | none |
 
+
+### Where the 0.7 s of a search that hides everything goes (upstream + one-pass remove_all, 300,000 photos)
+
+Timers in the app (`docs/import-measurements/tags-2026-12-09/search-where-the-time-goes.txt`), typical of three runs of `zzz` (total 735-765 ms):
+
+| Step | ms | What it is |
+|---|---|---|
+| Text predicate over every photo | ~170 | keywords, event, tag and face lookups; measured alone over the photos, step by step: tags fetch +70, tags loop +60, the rest ~35 each |
+| Rest of the per-view loop | ~160 | the other filters' checks, `is_visible`, adding to the hide list (the loop is 330-370 ms in all) |
+| Mark each view not visible | ~55 | |
+| Copy of the full set (`get_dataset_copy`) | ~70 | made on the first hide, 300,000 items |
+| `remove_many` (the one-pass fix) | ~100 | |
+| Notifications (`notify_items_hidden`, `notify_items_visibility_changed`) | ~170 | handlers in the page |
+
+So the text predicate is under a quarter of the time; the removal is about 13%; the notifications are as large as the predicate. Clearing the search (`""`) takes about 520 ms: a 160 ms loop and 365 ms to show the items again.
+
 ## Decided (the owner, 2026-12-02)
 
 - **The end state is S3**: tags as a tree, only the terminal tags stored, a photo's ancestors implied. (When this was decided it was thought that S3 changes what removing a parent tag from photos does. It does not: removing a parent already removes its subtree today, see the facts. Corrected 2026-12-08.)

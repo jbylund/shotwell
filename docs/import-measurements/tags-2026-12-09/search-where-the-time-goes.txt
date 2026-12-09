@@ -1,0 +1,56 @@
+# Where the 0.7 s of a non-matching search goes (upstream + PR 82 one-pass remove_all, 300,000 photos, 2026-12-09)
+# BENCH_PART: the text predicate step by step over every photo, each line adds one step (hook in tags-search-bench style, bench/up-search-fix worktree, uncommitted)
+BENCH_PART photos=300000 iterate=60.3
+BENCH_PART step=1 (keywords) ms=34.9 hits=0
+BENCH_PART step=2 (keywords.contains) ms=33.4 hits=0
+BENCH_PART step=3 (get_event) ms=47.4 hits=0
+BENCH_PART step=4 (event keywords) ms=35.5 hits=0
+BENCH_PART step=5 (tags fetch) ms=106.7 hits=0
+BENCH_PART step=6 (tags loop) ms=167.6 hits=0
+BENCH_PART step=7 (faces fetch) ms=170.5 hits=0
+BENCH_PART photos=300000 iterate=34.1
+BENCH_PART step=1 (keywords) ms=31.8 hits=0
+BENCH_PART step=2 (keywords.contains) ms=34.0 hits=0
+BENCH_PART step=3 (get_event) ms=32.1 hits=0
+BENCH_PART step=4 (event keywords) ms=33.7 hits=0
+BENCH_PART step=5 (tags fetch) ms=123.7 hits=0
+BENCH_PART step=6 (tags loop) ms=173.9 hits=0
+BENCH_PART step=7 (faces fetch) ms=171.1 hits=0
+BENCH_PART photos=300000 iterate=33.4
+BENCH_PART step=1 (keywords) ms=32.3 hits=0
+BENCH_PART step=2 (keywords.contains) ms=34.2 hits=0
+BENCH_PART step=3 (get_event) ms=32.6 hits=0
+BENCH_PART step=4 (event keywords) ms=33.9 hits=0
+BENCH_PART step=5 (tags fetch) ms=105.4 hits=0
+BENCH_PART step=6 (tags loop) ms=162.5 hits=0
+BENCH_PART step=7 (faces fetch) ms=162.7 hits=0
+# BENCH_FILTER / BENCH_HIDE: timers inside ViewCollection.filter_altered_items / hide_items, 4 searches (zzz x3, 05-03), only the 300000-view lines
+BENCH_FILTER views=300000 loop=18.1 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=23.9 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=79.0 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=153.1 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=149.1 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=147.1 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=147.3 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=149.6 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=167.3 show=0.0 hide=0.0
+BENCH_FILTER views=300000 loop=156.6 show=0.0 hide=0.0
+BENCH_HIDE count=300000 flags=56.8 copy=68.7 remove_many=95.1 selected=0.0 notify=171.0
+BENCH_FILTER views=300000 loop=369.6 show=0.0 hide=391.7
+BENCH_SEARCH text="zzz" filter_ms=765.9 idle_ms=780.3 shown=0 page=Library
+BENCH_FILTER views=300000 loop=162.9 show=383.1 hide=0.0
+BENCH_SEARCH text="" filter_ms=551.6 idle_ms=794.1 shown=300000 page=Library
+BENCH_HIDE count=300000 flags=55.3 copy=81.5 remove_many=104.7 selected=0.0 notify=179.3
+BENCH_FILTER views=300000 loop=329.4 show=0.0 hide=420.9
+BENCH_SEARCH text="zzz" filter_ms=755.1 idle_ms=769.0 shown=0 page=Library
+BENCH_FILTER views=300000 loop=159.3 show=365.0 hide=0.0
+BENCH_SEARCH text="" filter_ms=528.7 idle_ms=755.7 shown=300000 page=Library
+BENCH_HIDE count=300000 flags=57.3 copy=69.4 remove_many=107.7 selected=0.0 notify=169.4
+BENCH_FILTER views=300000 loop=325.8 show=0.0 hide=403.9
+BENCH_SEARCH text="zzz" filter_ms=734.4 idle_ms=748.8 shown=0 page=Library
+BENCH_FILTER views=300000 loop=161.7 show=380.9 hide=0.0
+BENCH_SEARCH text="" filter_ms=547.1 idle_ms=774.1 shown=300000 page=Library
+BENCH_HIDE count=291213 flags=53.5 copy=68.4 remove_many=93.8 selected=0.0 notify=166.5
+BENCH_FILTER views=300000 loop=348.2 show=0.0 hide=382.4
+BENCH_SEARCH text="05-03" filter_ms=734.8 idle_ms=763.7 shown=8787 page=Library
+BENCH_SEARCH done
