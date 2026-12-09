@@ -389,12 +389,11 @@ public class LibraryWindow : AppWindow {
 
         // if a selection is present, use the first selected LibraryPhoto, otherwise do
         // nothing; if no selection present, use the first LibraryPhoto
-        Gee.List<DataSource>? sources = (view.get_selected_count() > 0)
-            ? view.get_selected_sources_of_type(typeof(LibraryPhoto))
-            : view.get_sources_of_type(typeof(LibraryPhoto));
+        DataSource? source = (view.get_selected_count() > 0)
+            ? view.get_first_selected_source_of_type(typeof(LibraryPhoto))
+            : view.get_first_source_of_type(typeof(LibraryPhoto));
 
-        return (sources != null && sources.size != 0)
-            ? (Photo) sources[0] : null;
+        return (Photo?) source;
     }
 
     private bool get_fullscreen_photo(Page page, out CollectionPage collection, out Photo start,

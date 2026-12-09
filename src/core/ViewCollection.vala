@@ -1228,6 +1228,31 @@ public class ViewCollection : DataCollection {
         return (object != null) ? ((DataView) object).get_source() : null;
     }
     
+    // The first source of the type in the view's order, or null.  Stops at the first one, where
+    // get_sources_of_type() lists them all.
+    public DataSource? get_first_source_of_type(Type t) {
+        assert(t.is_a(typeof(DataSource)));
+        
+        foreach (DataObject object in get_all()) {
+            DataSource source = ((DataView) object).get_source();
+            if (source.get_type().is_a(t))
+                return source;
+        }
+        
+        return null;
+    }
+    
+    // The first selected source of the type, or null.
+    public DataSource? get_first_selected_source_of_type(Type t) {
+        foreach (DataView view in get_selected()) {
+            DataSource source = view.get_source();
+            if (source.get_type().is_a(t))
+                return source;
+        }
+        
+        return null;
+    }
+    
     public Gee.List<DataSource>? get_selected_sources_of_type(Type t) {
         Gee.List<DataSource>? sources = null;
         foreach (DataView view in get_selected()) {
