@@ -125,10 +125,11 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
     private const int ONE_PASS_MIN = 16;
     
     // For each entry of the collection, removes the first item of the list that equals it, which is
-    // what remove() does for each of them.  The list finds an item by scanning from the start, past
-    // every item that stays, so removing most of a large list that way costs the number removed times
-    // the number kept.  With many entries this makes one pass over the list instead, and keeps the
-    // items that are not removed in their order.
+    // what remove() does for each of them.  The list finds an item by scanning from the start, and
+    // closes the gap by moving the items after it.  The scans alone add up to the distances of the
+    // items from the start: for entries in the list's order and spread through it, half the number
+    // removed times the number kept, and more in other orders.  With many entries this makes one pass
+    // over the list instead, and keeps the items that are not removed in their order.
     public bool remove_all(Gee.Collection<G> collection) {
         if (collection.size < ONE_PASS_MIN || list.size == 0)
             return list.remove_all(collection);
