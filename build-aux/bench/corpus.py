@@ -297,16 +297,18 @@ DEVELOP = ("dcraw_emu", "-w", "-a", "-W", "-o", "1", "-q", "2", "-g", "2.4", "12
 
 
 def developed_jpeg(sample_file):
-    """The developed JPEG of a sample: the scenes set's dev_STEM.JPG, or one made once into DERIVED."""
+    """The developed JPEG of a sample: the scenes set's dev_STEM.JPG, or one made once into DERIVED/developed (a folder
+    of its own: mk-real-corpus.py takes every JPEG of DERIVED itself)."""
     stem = os.path.splitext(sample_file)[0]
     scene = os.path.join(SETS, "scenes", "photos", "dev_%s.JPG" % stem)
     if os.path.exists(scene):
         return scene
-    dest = os.path.join(DERIVED, "dev_%s.JPG" % stem)
+    developed = os.path.join(DERIVED, "developed")
+    dest = os.path.join(developed, "dev_%s.JPG" % stem)
     if os.path.exists(dest):
         return dest
-    os.makedirs(DERIVED, exist_ok=True)
-    tool = os.path.join(DERIVED, "ppm2jpg")
+    os.makedirs(developed, exist_ok=True)
+    tool = os.path.join(developed, "ppm2jpg")
     if not os.path.exists(tool):
         run("gcc", "-O2", "-o", tool, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ppm2jpg.c"), "-ljpeg")
     tmp = dest + ".part"

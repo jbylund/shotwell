@@ -196,8 +196,8 @@ hard links, each with a developed JPEG of the same name beside it), as `rawN.tmp
 CR3 sample's turn all the CR3 samples in turn; those other than the EOS R6 are marked
 `"shot_sets": false` and are left out of the `sSEED-nN` sets, which stay as they were. Each copy
 gets random bytes after its end (in a `free` box for CR3). The developed JPEG is the `scenes`
-set's `dev_STEM.JPG`, or one made once into `/corpus/derived` with `dcraw_emu` and
-`ppm2jpg.c`. `raw600` and `rawjpeg600` were made again this way on 2026-12-08: before, their 55
+set's `dev_STEM.JPG`, or one made once into `/corpus/derived/developed` with `dcraw_emu` and
+`ppm2jpg.c` (not into `/corpus/derived`, whose JPEGs `mk-real-corpus.py` takes for `real3k`). `raw600` and `rawjpeg600` were made again this way on 2026-12-08: before, their 55
 CR3 files had the random bytes without a box and could not be read, so 545 of 600 imported;
 all their other files are the same bytes.
 
