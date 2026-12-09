@@ -54,3 +54,13 @@ BENCH_HIDE count=291213 flags=53.5 copy=68.4 remove_many=93.8 selected=0.0 notif
 BENCH_FILTER views=300000 loop=348.2 show=0.0 hide=382.4
 BENCH_SEARCH text="05-03" filter_ms=734.8 idle_ms=763.7 shown=8787 page=Library
 BENCH_SEARCH done
+# BENCH_NOTIFY / BENCH_HANDLER: the two signals of hide_items and their handlers (zzz x3)
+BENCH_HANDLER CheckerboardPage.on_items_hidden ms=8.9
+BENCH_HANDLER Tracker.on_items_hidden ms=134.7
+BENCH_NOTIFY hidden=143.9 visibility_changed=0.1
+BENCH_HANDLER CheckerboardPage.on_items_hidden ms=8.9
+BENCH_HANDLER Tracker.on_items_hidden ms=134.4
+BENCH_NOTIFY hidden=143.5 visibility_changed=0.0
+BENCH_HANDLER CheckerboardPage.on_items_hidden ms=9.0
+BENCH_HANDLER Tracker.on_items_hidden ms=138.7
+BENCH_NOTIFY hidden=147.9 visibility_changed=0.1

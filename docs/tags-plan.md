@@ -166,6 +166,8 @@ Timers in the app (`docs/import-measurements/tags-2026-12-09/search-where-the-ti
 | `remove_many` (the one-pass fix) | ~100 | |
 | Notifications (`notify_items_hidden`, `notify_items_visibility_changed`) | ~170 | handlers in the page |
 
+The notifications are one handler: `ViewTracker.on_items_hidden` (the media counts behind the search bar: a cast, two format lookups and a flag check per hidden view) takes ~135 ms; `CheckerboardPage.on_items_hidden` takes 9 ms and the visibility-changed signal 0.1 ms.
+
 So the text predicate is under a quarter of the time; the removal is about 13%; the notifications are as large as the predicate. Clearing the search (`""`) takes about 520 ms: a 160 ms loop and 365 ms to show the items again.
 
 ## Decided (the owner, 2026-12-02)
