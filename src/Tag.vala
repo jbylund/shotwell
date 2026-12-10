@@ -367,6 +367,7 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     private string? name_collation_key = null;
     private bool unlinking = false;
     private bool relinking = false;
+    private bool parent_is_losing_them = false;
     private string? indexable_keywords = null;
     
     // `path` is the whole path of the tag, `sources` the photos and videos it holds (if any).
@@ -1215,8 +1216,14 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
             detached_from.set(this, source);
         }
         
+        // every tag below this one loses its photos and videos together with this tag, so none of them hands its
+        // parent a row that the parent's own removal would take away again
         foreach (Tag child_tag in child_markers.keys)
+            child_tag.parent_is_losing_them = true;
+        foreach (Tag child_tag in child_markers.keys) {
             child_tag.media_views.remove_marked(child_markers.get(child_tag));
+            child_tag.parent_is_losing_them = false;
+        }
         media_views.remove_marked(marker);
         
         return (detached_from.size > 0) ? detached_from : null;
@@ -1412,7 +1419,7 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     // The tag's parent gets a row for each of the photos and videos that it holds and no tag below it holds.
     private void give_parent_rows(Gee.Collection<MediaSource> sources) {
         Tag? parent = get_hierarchical_parent();
-        if (parent == null)
+        if (parent == null || parent_is_losing_them)
             return;
         
         Gee.ArrayList<MediaSource> parents = new Gee.ArrayList<MediaSource>();
