@@ -717,6 +717,12 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     
     // Returns a Tag for the path, creating a new empty one if it does not already exist.
     // path should have already been prepared by prep_tag_name.
+#if BENCHMARK
+    public ViewCollection benchmark_media_views() {
+        return media_views;
+    }
+#endif
+    
     public static Tag for_path(string name) {
         Tag? tag = global.fetch_by_name(name, true);
         if (tag == null) {
