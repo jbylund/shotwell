@@ -271,6 +271,19 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
         return;
     }
     
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "tags") {
+        // only what is done to the biggest tag, each with its undo, and the same again
+        if (biggest != null) {
+            Tag victim = biggest;
+            for (int round = 0; round < 2; round++) {
+                time_tag_op("rename biggest tag", lines, () => { manager.execute(new RenameTagCommand(victim, "ScreenRenamed")); });
+                time_tag_op("undo rename biggest tag", lines, () => { manager.undo(); });
+            }
+        }
+        
+        return;
+    }
+    
     time_tag_op("rate 10k", lines, () => { manager.execute(new SetRatingCommand(views, Rating.FIVE)); });
     time_tag_op("undo rate 10k", lines, () => { manager.undo(); });
     time_tag_op("flag 10k", lines, () => { manager.execute(new FlagUnflagCommand(sources, true)); });
