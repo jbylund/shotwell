@@ -61,3 +61,21 @@ Profile after the tag-rows change (2.86 s): `tag_detach_many` 36% (of which the 
 ## Event batching, retested on a contiguous selection (`joe/trash/event-detach-many`)
 
 The spread selection (every 100th photo) gave no gain for `Event.detach_many` because each event loses one photo. A contiguous trash (`TAGSTRIDE=1`, the first 10,000 photos) empties whole events, so batching by event matters: `set_many_to_event` groups the media by the event they leave and calls `Event.detach_many` once for each. Trash 1.92 / 2.32 / 1.81 s without, 1.63 / 1.71 / 1.62 s with (three interleaved rounds; the 2.3 s runs are host noise on the base). It changes what the event's observers see: one `items_removed` for the photos leaving an event, where there was one for each photo; `set_many_to_event` is also what moving photos to another event calls.
+## Notifications per photo, and freezing the views (SIGCOUNT, `joe/trash/count-signals`)
+
+The probe prints, after each operation, what was notified (`BenchSignalCounts.vala`, `-Dbenchmark=true`). Trash of 10,000 photos at 1M heavy, before the freeze:
+
+| Per photo | |
+|---|---|
+| `notify_altered` on the photo: flags, event; on its event: `metadata:time, contents:removed` | 3 |
+| `unlinked` signal (nothing is connected to it) | 1 |
+| `UPDATE PhotoTable`: flags, event_id, backlinks | 3 |
+| live `items_altered` signals on view collections | 22.9: tag views 19.9 (about 10 tag views per photo, two alterations reach each), `Page Library` 2, the event's view 1 |
+
+Undo trash: the same three alterations, 3 live view signals per photo (`Page Library`, the event, `No Event`), and 14 calls per photo to views that are not in a collection yet (the new tag views of `attach_many`).
+
+`joe/trash/freeze-views`: the command freezes the views of the tags and events that hold the sources (`Tag.freeze_media_views`, `Event.freeze_view`) and thaws them after the commit; a frozen collection drops the held alteration of an object that leaves it, and does not send an empty map. The signals fall from 228,712 to 20,000, but the frozen path itself merges alterations (`Alteration.compress` builds a `HashMultiMap` each time: 5.5% of the trash, with 9.7% for freeing them), so the freeze alone gained about 0.1 s. `DataCollection.compress_cached` reuses the last merge of two equal alterations: trash 3.08-3.17 s to 2.69-2.71 s (two interleaved rounds, freeze + cache).
+
+With `joe/trash/tag-rows-per-photo`, the freeze and the cache together (the probe branch): **trash 3.08-3.34 s to 2.43 s, undo trash unchanged at about 2.1 s**. The 104 scripted checks and the 30 unit tests pass.
+
+Not frozen: `Page Library` (2 alterations per photo) and the library view itself.
