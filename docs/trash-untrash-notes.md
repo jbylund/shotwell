@@ -9,7 +9,7 @@ Probe: `TAGTEST=2 TAGSTRIDE=100 TAGN=10000 MONITOR=0`, snapshot `t26-tags-heavy-
 | `joe/trash/sidebar-search` (events skip + sidebar search of the tree + events sort by placed time) | 6.5-7.4 s | 2.6 s |
 | `joe/trash/master-replaced` (collection told by the source; Folders listens to the collection) | 5.3 s | 2.6-2.8 s (same) |
 | same branch, `CheckerboardLayout` ignores a flags-only alteration | 3.5-3.9 s | 2.6 s |
-| same branch, the progress dialog updates every half percent (was every 2-10 photos) | 3.5 s | 2.2 s |
+| same branch, the progress dialog updates every half percent (was every 2-10 photos) | 3.5 s (within the noise of the row above; the paired runs were 3.9-4.1 against 3.5) | 2.2 s |
 
 What each one was:
 
