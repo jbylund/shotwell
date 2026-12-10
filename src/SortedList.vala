@@ -416,7 +416,8 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         
         int new_index = get_sorted_insert_pos(item);
         
-        if (index == new_index)
+        // The item goes in before new_index and comes out of index: when it is the next place, it stays where it is.
+        if (index == new_index || index + 1 == new_index)
             return false;
         
         // insert in such a way to avoid index shift (performing the rightmost
@@ -436,6 +437,56 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
 #endif
         
         return true;
+    }
+    
+    // Puts items that have been altered, in such a way that their place by the Comparator is another, where it is now.
+    // Returns true if any item moved. One is looked for through the list and moved; more are taken
+    // out in one pass over the list, and put back together. The items of the list that are not in `altered` must be
+    // in order.
+    public bool resort_items(Gee.Collection<G> altered) {
+        int count = altered.size;
+        if (count == 0)
+            return false;
+        
+        // one item is looked for and moved; with more, the others would be out of place for the search of the first
+        if (count == 1) {
+            Gee.Iterator<G> iter = altered.iterator();
+            iter.next();
+            
+            return resort_item(iter.get());
+        }
+        
+        Gee.HashSet<G> set = new Gee.HashSet<G>();
+        set.add_all(altered);
+        
+        G[] before = list.to_array();
+        int[] indexes = new int[count];
+        int found = 0;
+        Gee.ArrayList<G> items = new Gee.ArrayList<G>();
+        for (int ctr = 0; ctr < before.length && found < count; ctr++) {
+            if (set.contains(before[ctr])) {
+                if (found == indexes.length)
+                    indexes.resize(found * 2);
+                
+                indexes[found++] = ctr;
+                items.add(before[ctr]);
+            }
+        }
+        
+        if (found == 0)
+            return false;
+        
+        indexes.resize(found);
+        list.remove_indexes(indexes);
+        add_sorted_batch(items);
+        
+        G[] after = list.to_array();
+        for (int ctr = 0; ctr < after.length; ctr++) {
+            if (after[ctr] != before[ctr])
+                return true;
+        }
+        
+        return false;
     }
     
     private int get_sorted_insert_pos(G? item) {

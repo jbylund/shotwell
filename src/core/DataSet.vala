@@ -33,6 +33,10 @@ public class DataSet {
     private unowned Comparator user_comparator = null;
     private unowned ComparatorPredicate? comparator_predicate = null;
     private bool descending = false;
+    // Objects altered in a way that moves them, whose place is looked for when the order is next used (see
+    // defer_resort()), and whether any of them moved when it was.
+    private Gee.HashSet<DataObject>? unsorted = null;
+    private bool moved_when_settled = false;
     
     public DataSet(bool keep_hash_set = true) {
         if (keep_hash_set)
@@ -87,7 +91,42 @@ public class DataSet {
         return list.get_count();
     }
     
+    // Puts the objects that defer_resort() has left where the comparator puts them. Everything that reads or changes
+    // the order does this first, so the order is never seen out of place.
+    private void settle() {
+        if (unsorted == null)
+            return;
+        
+        Gee.HashSet<DataObject> objects = unsorted;
+        unsorted = null;
+        if (list.resort_items(objects))
+            moved_when_settled = true;
+    }
+    
+    // Like resort_object(), but the object is put in its place when the order is next used, together with every other
+    // object deferred until then: one pass over the list instead of one for each object.
+    public void defer_resort(DataObject object, Alteration? alteration) {
+        if (comparator_predicate != null && alteration != null && !comparator_predicate(object, alteration))
+            return;
+        
+        if (unsorted == null)
+            unsorted = new Gee.HashSet<DataObject>();
+        
+        unsorted.add(object);
+    }
+    
+    // Settles what defer_resort() has left. Returns true if any object has moved since the last call.
+    public bool resort_deferred() {
+        settle();
+        
+        bool moved = moved_when_settled;
+        moved_when_settled = false;
+        
+        return moved;
+    }
+    
     public void reset_comparator() {
+        unsorted = null;
         user_comparator = null;
         comparator_predicate = order_added_predicate;
         descending = false;
@@ -114,6 +153,8 @@ public class DataSet {
     // the objects are sorted by it, which costs less than the comparisons of a merge sort.
     public bool set_comparator(Comparator user_comparator, ComparatorPredicate? comparator_predicate,
         bool descending = false, SortKey? sort_key = null) {
+        settle();
+        
         bool same_comparator = (this.user_comparator == user_comparator);
         bool same_direction = (this.descending == descending);
         
@@ -143,17 +184,22 @@ public class DataSet {
     }
     
     public Gee.List<DataObject> get_all() {
+        settle();
+        
         return list.read_only_view_as_list;
     }
     
     // Makes this set hold exactly these objects, which must already be in this set's order.
     public void replace_with_sorted(Gee.ArrayList<DataObject> sorted) {
+        unsorted = null;
         list.replace_with_sorted(sorted);
         hash_set.clear();
         hash_set.add_all(sorted);
     }
     
     public DataSet copy() {
+        settle();
+        
         DataSet clone = new DataSet();
         clone.list = list.copy();
         if (hash_set != null) {
@@ -169,15 +215,21 @@ public class DataSet {
     }
     
     public DataObject? get_at(int index) {
+        settle();
+        
         return list.get_at(index);
     }
     
     public int index_of(DataObject object) {
+        settle();
+        
         return list.locate(object, false);
     }
     
     // DataObject's ordinal should be set before adding.
     public bool add(DataObject object) {
+        settle();
+        
         if (!list.add(object))
             return false;
         
@@ -197,6 +249,8 @@ public class DataSet {
         if (count == 0)
             return true;
         
+        settle();
+        
         if (!list.add_all(objects))
             return false;
         
@@ -211,6 +265,8 @@ public class DataSet {
     }
     
     public bool remove(DataObject object) {
+        settle();
+        
         bool success = true;
         
         if (!list.remove(object))
@@ -223,11 +279,14 @@ public class DataSet {
     }
     
     public void clear() {
+        unsorted = null;
         list.clear();
         hash_set.clear();
     }
     
     public bool remove_many(Gee.Collection<DataObject> objects) {
+        settle();
+        
         bool success = true;
         
         if (!list.remove_all(objects))
@@ -241,6 +300,8 @@ public class DataSet {
     
     // Returns true if the item has moved.
     public bool resort_object(DataObject object, Alteration? alteration) {
+        settle();
+        
         if (comparator_predicate != null && alteration != null
             && !comparator_predicate(object, alteration)) {
             return false;
