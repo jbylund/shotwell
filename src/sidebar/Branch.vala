@@ -30,6 +30,8 @@ public class Sidebar.Branch : Object {
         }
     }
     
+    public delegate void KeyChange();
+    
     private class Node {
         public delegate void PruneCallback(Node node);
         
@@ -69,8 +71,26 @@ public class Sidebar.Branch : Object {
             assert(added);
         }
         
+        // Whether a search of the tree by the child's present entry ends at the child itself. The tree is then
+        // as the child's entry sorts it, as far as the search can tell: it is a search by comparator and so
+        // finds nothing when the entry has changed in a way that moves the child.
+        private bool is_found_by_search(Node child) {
+            return children.ceil(child) == child;
+        }
+        
         public void remove_child(Node child) {
             assert(children != null);
+            
+            if (is_found_by_search(child)) {
+                bool removed = children.remove(child);
+                assert(removed);
+                if (children.size == 0)
+                    children = null;
+                
+                child.parent = null;
+                
+                return;
+            }
             
             Gee.SortedSet<Node> new_children = new Gee.TreeSet<Node>(comparator_wrapper);
             
@@ -129,28 +149,60 @@ public class Sidebar.Branch : Object {
         }
         
         // Returns true if child moved when reordered.
+        // The siblings on either side of a child that is_found_by_search
+        private void neighbours_of(Node child, out Node? before, out Node? after) {
+            Gee.BidirIterator<Node> neighbours = (Gee.BidirIterator<Node>) children.iterator_at(child);
+            before = null;
+            if (neighbours.previous()) {
+                before = neighbours.get();
+                neighbours.next();
+            }
+            after = null;
+            if (neighbours.next())
+                after = neighbours.get();
+        }
+        
+        // Runs change, which alters the child in a way that decides its place among its siblings, and puts the
+        // child in its new place. The child is taken out of the set before the change, while the set is in the
+        // order of its old state, and put back after it. Returns true if the child moved.
+        public bool reorder_child_after(Node child, KeyChange change) {
+            assert(children != null);
+            
+            if (!is_found_by_search(child)) {
+                change();
+                
+                return reorder_child(child);
+            }
+            
+            Node? old_before;
+            Node? old_after;
+            neighbours_of(child, out old_before, out old_after);
+            
+            bool removed = children.remove(child);
+            assert(removed);
+            change();
+            bool added = children.add(child);
+            assert(added);
+            
+            Node? before;
+            Node? after;
+            neighbours_of(child, out before, out after);
+            
+            return (before != old_before || after != old_after);
+        }
+        
         public bool reorder_child(Node child) {
             assert(children != null);
             
             // A child still in order against its two neighbours leaves the set sorted, so the set stays as it is
-            Node? before = null;
-            Node? after = null;
-            bool found = false;
-            foreach (Node c in children) {
-                if (found) {
-                    after = c;
-                    
-                    break;
-                }
-                if (c == child)
-                    found = true;
-                else
-                    before = c;
+            if (is_found_by_search(child)) {
+                Node? before;
+                Node? after;
+                neighbours_of(child, out before, out after);
+                if ((before == null || comparator_wrapper(before, child) < 0)
+                    && (after == null || comparator_wrapper(child, after) < 0))
+                    return false;
             }
-            assert(found);
-            if ((before == null || comparator_wrapper(before, child) < 0)
-                && (after == null || comparator_wrapper(child, after) < 0))
-                return false;
             
             int old_index = index_of_by_reference(child);
             assert(old_index >= 0);
@@ -302,7 +354,9 @@ public class Sidebar.Branch : Object {
     }
     
     // Cannot reparent the root.
-    public void reparent(Sidebar.Entry new_parent, Sidebar.Entry entry) {
+    // change, if given, alters the entry in a way that decides its place among its siblings. It is run
+    // between taking the entry out of its old place and putting it in the new one.
+    public void reparent(Sidebar.Entry new_parent, Sidebar.Entry entry, KeyChange? change = null) {
         assert(entry != root.entry);
         assert(map.has_key(entry));
         assert(map.has_key(new_parent));
@@ -314,7 +368,9 @@ public class Sidebar.Branch : Object {
         
         // the same parent: the entry only takes its place among its siblings
         if (entry_node.parent == new_parent_node) {
-            if (new_parent_node.reorder_child(entry_node))
+            bool moved = (change != null) ? new_parent_node.reorder_child_after(entry_node, change)
+                : new_parent_node.reorder_child(entry_node);
+            if (moved)
                 entry_moved(entry);
             
             return;
@@ -323,6 +379,8 @@ public class Sidebar.Branch : Object {
         Sidebar.Entry old_parent = entry_node.parent.entry;
         
         entry_node.parent.remove_child(entry_node);
+        if (change != null)
+            change();
         new_parent_node.add_child(entry_node);
         
         entry_reparented(entry, old_parent);

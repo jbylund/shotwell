@@ -131,8 +131,10 @@ public class Events.Branch : Sidebar.Branch {
             b = swap;
         }
         
-        int64 result = nullsafe_date_time_comperator(((Events.EventEntry) a).get_event().get_start_time(),
-            ((Events.EventEntry) b).get_event().get_start_time());
+        // The start time that each entry was placed by, so that the order of the siblings only changes when
+        // an entry is moved
+        int64 result = nullsafe_date_time_comperator(((Events.EventEntry) a).placed_start_time,
+            ((Events.EventEntry) b).placed_start_time);
         
         // to stabilize sort (events with the same start time are allowed)
         if (result == 0) {
@@ -207,8 +209,6 @@ public class Events.Branch : Sidebar.Branch {
                 // can't merely re-sort the event because it might have moved to a new month or
                 // even a new year
                 move_event(event);
-                if (placed != null)
-                    placed.placed_start_time = start_time;
             } else if (alteration.has_detail("metadata", "name")) {
                 Events.EventEntry? entry = entry_map.get(event);
                 assert(entry != null);
@@ -367,7 +367,8 @@ public class Events.Branch : Sidebar.Branch {
         Sidebar.Entry? old_parent = get_parent(entry);
         assert(old_parent != null);
         
-        reparent(new_parent, entry);
+        DateTime? start_time = event.get_start_time();
+        reparent(new_parent, entry, () => { entry.placed_start_time = start_time; });
         
         while (get_child_count(old_parent) == 0 && old_parent != get_root()) {
             Sidebar.Entry? grandparent = get_parent(old_parent);
