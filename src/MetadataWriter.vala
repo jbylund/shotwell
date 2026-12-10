@@ -537,18 +537,37 @@ public class MetadataWriter : Object {
         
         // mark all the photos as dirty
         if (!already_marked) {
-            try {
-                LibraryPhoto.global.transaction_controller.begin();
+            // Only the photos that are not dirty already change, and each tells the collections that hold it (and
+            // views of it) that it is dirty: they hear of all the photos together, when the last has been marked.
+            Gee.ArrayList<LibraryPhoto> clean = new Gee.ArrayList<LibraryPhoto>();
+            foreach (LibraryPhoto photo in photos) {
+                if (!photo.is_master_metadata_dirty())
+                    clean.add(photo);
+            }
+            
+            if (clean.size > 0) {
+                Gee.Collection<DataCollection> collections = DataSource.view_collections_of(
+                    (Gee.Collection<DataSource>) clean);
+                collections.add(LibraryPhoto.global);
+                foreach (DataCollection collection in collections)
+                    collection.freeze_notifications();
                 
-                foreach (LibraryPhoto photo in photos)
-                    photo.set_master_metadata_dirty(true);
+                try {
+                    LibraryPhoto.global.transaction_controller.begin();
+                    
+                    foreach (LibraryPhoto photo in clean)
+                        photo.set_master_metadata_dirty(true);
+                    
+                    LibraryPhoto.global.transaction_controller.commit();
+                } catch (Error err) {
+                    if (err is DatabaseError)
+                        AppWindow.database_error((DatabaseError) err);
+                    else
+                        error("Unable to mark metadata as dirty: %s", err.message);
+                }
                 
-                LibraryPhoto.global.transaction_controller.commit();
-            } catch (Error err) {
-                if (err is DatabaseError)
-                    AppWindow.database_error((DatabaseError) err);
-                else
-                    error("Unable to mark metadata as dirty: %s", err.message);
+                foreach (DataCollection collection in collections)
+                    collection.thaw_notifications();
             }
         }
         
