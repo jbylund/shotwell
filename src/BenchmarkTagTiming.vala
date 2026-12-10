@@ -112,6 +112,18 @@ private Gee.ArrayList<DataView> screen_views_of(Gee.Collection<MediaSource> sour
     return views;
 }
 
+// How many photo-tag pairs there are, over all the tags.
+private int tag_memberships() {
+    int pairs = 0;
+    foreach (DataObject object in Tag.global.get_all()) {
+        Tag? tag = object as Tag;
+        if (tag != null)
+            pairs += tag.get_sources_count();
+    }
+    
+    return pairs;
+}
+
 // More of what a user does on a large library (SHOTWELL_BENCHMARK_TAGSCREEN=1), each with its undo, on the photos of the
 // tag operations: for finding what costs more as the library grows.
 private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSource> sources) {
@@ -287,8 +299,17 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
             break;
     }
     Gee.ArrayList<DataView> some_views = screen_views_of(some);
+    int photos_before = LibraryPhoto.global.get_count();
+    int tagged_before = tag_memberships();
+    int events_before = Event.global.get_count();
     time_tag_op("duplicate 1k", lines, () => { manager.execute(new DuplicateMultiplePhotosCommand(some_views)); });
+    int photos_after = LibraryPhoto.global.get_count();
+    int tagged_after = tag_memberships();
+    int events_after_dup = Event.global.get_count();
     time_tag_op("undo duplicate 1k", lines, () => { manager.undo(); });
+    lines.add("\"duplicate checks: photos before, with the duplicates, after undo; photo-tag pairs before, with, after undo; events before, with, after undo\": [%d, %d, %d, %d, %d, %d, %d, %d, %d]".printf(
+        photos_before, photos_after, LibraryPhoto.global.get_count(), tagged_before, tagged_after,
+        tag_memberships(), events_before, events_after_dup, Event.global.get_count()));
 }
 
 public string run_tag_timing() {
