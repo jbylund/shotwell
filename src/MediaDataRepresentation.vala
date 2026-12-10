@@ -287,11 +287,24 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
         
         controller.begin();
         
+        // each event is told once of the media that leave it, and not once for each of them
+        Gee.HashMap<Event, Gee.ArrayList<MediaSource>> leaving = new Gee.HashMap<Event, Gee.ArrayList<MediaSource>>();
         foreach (MediaSource media in media_sources) {
             Event? old_event = media.get_event();
-            if (old_event != null)
-                old_event.detach(media);
+            if (old_event == null)
+                continue;
             
+            Gee.ArrayList<MediaSource>? from_event = leaving.get(old_event);
+            if (from_event == null) {
+                from_event = new Gee.ArrayList<MediaSource>();
+                leaving.set(old_event, from_event);
+            }
+            from_event.add(media);
+        }
+        foreach (Event old_event in leaving.keys)
+            old_event.detach_many(leaving.get(old_event));
+        
+        foreach (MediaSource media in media_sources) {
             media.set_event_id(event_id);
             media.event = event;
         }
