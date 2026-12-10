@@ -187,3 +187,9 @@ Prediction before measuring: no change, the predicate over a photo's tags is the
 | clear the search | 300,000 (+1) | 280 | 335 | **+20%** |
 
 "s" and clear are slower by 150 ms and 55 ms, with three runs each not overlapping. Not found yet. Hypothesis (a guess): a photo's tag list (`Tag.global.fetch_for_source`) is built in a different order after the schema-26 load (by media, tags by id) than before, and the search stops at the first tag whose text matches, so the order changes how many tags are tested. To check: the same run with the list sorted as before, or the count of tags tested per photo. The snapshot of S3 also holds one more photo (the clear case shows 300,001).
+
+### Search: the +30% and +20% were the extra photo of the S3 snapshots (resolved)
+
+The S3 snapshots hold one more photo than the baseline ones (the harness imports `IMG_000000.JPG` when it migrates; `migrate` does it too, so a fresh migration does not remove it). The text "s" does not match that photo's name, so in S3 it hides one photo (the slower path: the shown list is built) while in base it hides nothing. The profile showed `memcpy` and `malloc` in S3 only. With a text that matches every photo of both libraries (`_`, 3 interleaved rounds, `compare-search-all.txt`, `filter_ms` median): `_` base 503, S3 499; `_0` base 454, S3 490 (runs 423-581 and 465-534: overlapping); clear the search base 298, S3 280. No difference. The numbers of the previous section stand as measured but are not a difference of the schema.
+
+Not unlocked yet: a search that SQLite resolves (the plan's "Search under S3", 25-257 ms for the tag part at 1M offline). The type checks (`g_type_check_instance_is_a`, `g_type_interface_peek`, `..._fundamentally_a`: about 40% of the samples of a search in both builds, from the casts and the generic Gee calls in `view_filter_predicate` and the predicate) are in base too.

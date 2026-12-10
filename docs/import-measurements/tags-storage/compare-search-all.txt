@@ -1,0 +1,24 @@
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="_" filter_ms=502.9 idle_ms=507.9 shown=300000 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="_0" filter_ms=423.3 idle_ms=429.4 shown=300000 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=295.2 idle_ms=299.8 shown=300000 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH done
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="_" filter_ms=499.4 idle_ms=504.0 shown=300001 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="_0" filter_ms=490.3 idle_ms=496.5 shown=300001 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=280.2 idle_ms=284.9 shown=300001 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH done
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="_" filter_ms=492.1 idle_ms=496.6 shown=300000 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="_0" filter_ms=454.0 idle_ms=461.6 shown=300000 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=298.5 idle_ms=303.3 shown=300000 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH done
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="_" filter_ms=474.4 idle_ms=478.9 shown=300001 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="_0" filter_ms=465.0 idle_ms=471.5 shown=300001 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=286.3 idle_ms=290.9 shown=300001 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH done
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="_" filter_ms=514.5 idle_ms=519.2 shown=300000 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="_0" filter_ms=581.2 idle_ms=588.8 shown=300000 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=314.4 idle_ms=319.2 shown=300000 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH done
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="_" filter_ms=550.4 idle_ms=555.0 shown=300001 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="_0" filter_ms=534.3 idle_ms=541.8 shown=300001 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=279.8 idle_ms=284.6 shown=300001 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH done
