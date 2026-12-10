@@ -2380,7 +2380,8 @@ public class TrashUntrashPhotosCommand : PageCommand {
         
         ProgressDialog dialog = new ProgressDialog(AppWindow.get_instance(),
             to_trash ? _("Moving Photos to Trash") : _("Restoring Photos From Trash"));
-        dialog.update_display_every((sources.size / 5).clamp(2, 10));
+        // every half percent: a smooth bar, and the event loop runs about 200 times however many photos there are
+        dialog.update_display_every(int.max(1, sources.size / 200));
         
         return dialog;
     }
