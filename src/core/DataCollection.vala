@@ -109,6 +109,11 @@ public class DataCollection {
     private int64 object_ordinal_generator = 0;
     private int notifies_frozen = 0;
     private Gee.HashMap<DataObject, Alteration> frozen_items_altered = null;
+    // The last merge of two alterations of an object while frozen. Alterations are immutable, and the objects of a
+    // collection are mostly altered in the same way one after the other, so the same merge comes again.
+    private Alteration? merged_from = null;
+    private Alteration? merged_with = null;
+    private Alteration? merged_to = null;
     private bool fire_ordering_changed = false;
     
     // When this signal has been fired, the added items are part of the collection
@@ -519,7 +524,7 @@ public class DataCollection {
             // new one, otherwise set the supplied one
             Alteration? current = frozen_items_altered.get(object);
             if (current != null)
-                current = current.compress(alteration);
+                current = compress_cached(current, alteration);
             else
                 current = alteration;
             
@@ -534,6 +539,18 @@ public class DataCollection {
             notify_ordering_changed();
         
         notify_items_altered(get_alteration_singleton(object, alteration));
+    }
+    
+    private Alteration compress_cached(Alteration current, Alteration alteration) {
+        if (merged_to != null && (merged_from == current || merged_from.equals(current))
+            && (merged_with == alteration || merged_with.equals(alteration)))
+            return merged_to;
+        
+        merged_to = current.compress(alteration);
+        merged_from = current;
+        merged_with = alteration;
+        
+        return merged_to;
     }
     
     public Value? get_property(string name) {
