@@ -107,10 +107,23 @@ public class TagSourceCollection : ContainerSourceCollection {
     
     // Returns a sorted set of all Tags associated with the media source (ascending by name).
     //
-    // NOTE: As an optimization, this returns the list that is maintained by Tags.global.
-    // Do NOT modify this list.
+    // NOTE: The set is built when it is asked for and kept until the tags of the source or a name change, so that
+    // a photo that is added to or removed from a tag does not have its set sorted again each time.
+    // Do NOT modify this set.
     public Gee.SortedSet<Tag>? fetch_sorted_for_source(MediaSource photo) {
-        return sorted_source_map.get(photo);
+        Gee.SortedSet<Tag>? sorted_tags = sorted_source_map.get(photo);
+        if (sorted_tags != null)
+            return sorted_tags;
+        
+        Gee.List<Tag>? tags = source_map.get(photo);
+        if (tags == null)
+            return null;
+        
+        sorted_tags = new Gee.TreeSet<Tag>(Tag.compare_names);
+        sorted_tags.add_all(tags);
+        sorted_source_map.set(photo, sorted_tags);
+        
+        return sorted_tags;
     }
     
     // Returns null if not Tag with name exists.
@@ -245,14 +258,7 @@ public class TagSourceCollection : ContainerSourceCollection {
             bool is_added = tags.add(tag);
             assert(is_added);
             
-            Gee.SortedSet<Tag>? sorted_tags = sorted_source_map.get(source);
-            if (sorted_tags == null) {
-                sorted_tags = new Gee.TreeSet<Tag>(Tag.compare_names);
-                sorted_source_map.set(source, sorted_tags);
-            }
-            
-            is_added = sorted_tags.add(tag);
-            assert(is_added);
+            sorted_source_map.unset(source);
         }
         
         base.notify_container_contents_added(container, added, relinking);
@@ -273,14 +279,7 @@ public class TagSourceCollection : ContainerSourceCollection {
             if (tags.size == 0)
                 source_map.unset(source);
             
-            Gee.SortedSet<Tag>? sorted_tags = sorted_source_map.get(source);
-            assert(sorted_tags != null);
-            
-            is_removed = sorted_tags.remove(tag);
-            assert(is_removed);
-            
-            if (sorted_tags.size == 0)
-                sorted_source_map.unset(source);
+            sorted_source_map.unset(source);
         }
         
         base.notify_container_contents_removed(container, removed, unlinking);
