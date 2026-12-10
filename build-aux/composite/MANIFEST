@@ -61,3 +61,7 @@ origin/joe/trash/remove-batch
 # puts every photo back in its event (fork PR #97 for upstream; this is the composite copy with the operations screen of the
 # timing probe, fork PR #98)
 origin/joe/adjust-date-composite
+
+# Moving photos to an event: one proxy for each event the photos leave, not one for each photo (merge events after an undone
+# new event 13-19 s -> 1.2 s; fork PR #99 for upstream, composite copy with the merge modes of the screen, fork PR #100)
+origin/joe/merge-events-work
