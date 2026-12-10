@@ -453,8 +453,13 @@ private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, o
 // tags the user sees on it (Tag.make_user_visible_tag_list: the terminal tags, one for each visible
 // name, in the order they are shown), summed over the media. The first says what each tag holds,
 // the second what each photo shows.
+private uint64 keywords_sum = 0;
+private uint64 keywords_sorted_sum = 0;
+
 private void fingerprint_tags(out uint64 tag_sum, out int tag_memberships, out uint64 visible_sum,
     out int tagged_media, out int visible_memberships) {
+    keywords_sum = 0;
+    keywords_sorted_sum = 0;
     string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
     tag_sum = 0;
     tag_memberships = 0;
@@ -481,6 +486,22 @@ private void fingerprint_tags(out uint64 tag_sum, out int tag_memberships, out u
         media_list.add((MediaSource) object);
     foreach (MediaSource media in media_list) {
         // the tags in the order of their names, as a thumbnail has them
+        // the keywords that are written into the file: the names of the photo's tags in the order that it has them
+        Gee.List<Tag>? written = Tag.global.fetch_for_source(media);
+        if (written != null && written.size > 0) {
+            StringBuilder keywords = new StringBuilder(media.get_source_id());
+            Gee.ArrayList<string> names = new Gee.ArrayList<string>();
+            foreach (Tag tag in written) {
+                keywords.append("|");
+                keywords.append(tag.get_name());
+                names.add(tag.get_name());
+            }
+            keywords_sum += fnv1a((uint64) 0xcbf29ce484222325, keywords.str);
+            names.sort((x, y) => strcmp(x, y));
+            keywords_sorted_sum += fnv1a((uint64) 0xcbf29ce484222325,
+                media.get_source_id() + "|" + string.joinv("|", names.to_array()));
+        }
+
         Gee.SortedSet<Tag>? tags = Tag.global.fetch_sorted_for_source(media);
         if (tags == null || tags.size == 0)
             continue;
@@ -552,6 +573,8 @@ private string compute_startup_fingerprint(LibraryWindow window) {
         + "\"visible_memberships\": %d, \"visible_hash\": \"%s\", ", tag_memberships,
         tag_sum.to_string(hash_format), tagged_media, visible_memberships,
         visible_sum.to_string(hash_format));
+    json.append_printf("\"keywords_hash\": \"%s\", \"keywords_sorted_hash\": \"%s\", ",
+        keywords_sum.to_string(hash_format), keywords_sorted_sum.to_string(hash_format));
     json.append_printf("\"photo_fields_hash\": \"%s\", \"photo_order_hash\": \"%s\", ",
         photo_sum.to_string(hash_format), photo_order.to_string(hash_format));
     json.append_printf("\"event_fields_hash\": \"%s\", \"event_order_hash\": \"%s\", \"event_media\": %d, ",
@@ -571,6 +594,7 @@ public void start(string dir) {
     File library_dir = AppDirs.get_import_dir();
 
     BenchCounters.set_directories(source_dir, library_dir);
+    watch_discovery();
     walk(source_dir);
 
     if (AppDirs.is_in_import_dir(source_dir))

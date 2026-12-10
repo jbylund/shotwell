@@ -19,8 +19,39 @@ private string time_tag_op(string name, Gee.ArrayList<string> lines, VoidFunc fn
 
 public delegate void VoidFunc();
 
+private bool library_discovery_done = false;
+private int64 library_discovery_done_at = 0;
+private int64 library_discovery_watch_at = 0;
+
+private void on_library_discovery_completed() {
+    library_discovery_done = true;
+    library_discovery_done_at = get_monotonic_time();
+}
+
+private void watch_monitor(LibraryMonitor monitor) {
+    monitor.discovery_completed.connect(on_library_discovery_completed);
+}
+
+// Called before the main loop starts: notes when the library monitor's first sweep of the library is done.
+public void watch_discovery() {
+    library_discovery_watch_at = get_monotonic_time();
+    LibraryMonitorPool pool = LibraryMonitorPool.get_instance();
+    LibraryMonitor? monitor = pool.get_monitor();
+    if (monitor != null)
+        watch_monitor(monitor);
+    pool.monitor_installed.connect(watch_monitor);
+}
+
+
 public string run_tag_timing() {
     Gee.ArrayList<string> lines = new Gee.ArrayList<string>();
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_WAIT_DISCOVERY") == "1") {
+        int64 wait_from = get_monotonic_time();
+        while (!library_discovery_done && get_monotonic_time() - wait_from < 300 * 1000000)
+            MainContext.default().iteration(true);
+        lines.add("\"discovery wait ms\": [%.0f, %.0f]".printf((get_monotonic_time() - wait_from) / 1000.0,
+            library_discovery_done ? (library_discovery_done_at - library_discovery_watch_at) / 1000.0 : -1.0));
+    }
     CommandManager manager = AppWindow.get_command_manager();
     int limit = int.parse(Environment.get_variable("SHOTWELL_BENCHMARK_TAGN") ?? "10000");
     Gee.ArrayList<MediaSource> ten_k = new Gee.ArrayList<MediaSource>();

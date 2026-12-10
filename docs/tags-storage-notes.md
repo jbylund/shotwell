@@ -132,3 +132,36 @@ docs/import-measurements/tags-storage/compare.sh 3                              
 ```
 
 Use `/usr/bin/grep` in scripts (grep here is an rtk wrapper). Results: docs/import-measurements/tags-storage/compare-startup.txt, compare-ops.txt.
+
+## Where `tags-plan.md` is wrong or needs a number (the file is on `joe/startup2/tags`, not edited from this branch)
+
+- "Undo of the trash takes 3.5 to 4.0 s, and 2.27 s of it is rewriting the tags' id lists" (300,000 photos, 10,000 restored): measured here at 300k heavy with 3,000 photos and the monitor off, base 2.3-2.8 s and S3 0.7 s for undo trash; at 1,000,000 heavy and 10,000 photos base 11.0-12.2 s and S3 2.5-2.9 s. The prediction (undo stops rewriting the lists) held, and the larger part of the base time at 1M is also the list rewrite.
+- The plan says S3 keeps "about a third of the rows" and the offline experiment found 34.4%: the real migration gives `tag_rows` = `visible_memberships` = 2,375,965 of 6,904,803 memberships at 1M heavy, 34.4%. Agrees.
+- Not in the plan: runs with the directory monitor on make trash and undo trash vary 3-7x from run to run on one build (base too), so the timing probe must run with `MONITOR=0`.
+- Not in the plan: the migration time (11.05 s at 1M heavy for S3, 6.9 s for S2) and that the database file does not shrink until a VACUUM.
+
+## Start-up, 4 interleaved runs each (monitor on, `import_start_s` median; peak RSS before import in MB, median)
+
+Prediction before measuring: heavy faster (no string splitting, no `fetch_media` per membership) and lighter (the id strings are gone); light and untagged unchanged. The host was loaded and then on battery; the runs alternate with the baseline, so the change is relative.
+
+| Snapshot | base s | S3 s | Change | RSS base | RSS S3 |
+|---|---|---|---|---|---|
+| 100k untagged | 1.33 | 1.31 | -2% | 516 | 522 |
+| 1M untagged | 12.38 | 12.84 | **+4%** | 4,421 | 4,417 |
+| light 100k | 1.50 | 1.48 | -1% | 582 | 575 |
+| light 1M | 14.53 | 14.22 | -2% | 5,023 | 4,982 |
+| heavy 100k | 2.88 | 2.30 | -20% | 852 | 807 |
+| heavy 300k | 8.42 | 6.88 | -18% | 2,341 | 2,205 |
+| heavy 1M | 30.32 | 24.16 | -20% | 7,609 | 7,152 |
+
+Agreed with the prediction, except **1M untagged: +4% (0.45 s), in every pair of runs (base 12.16-12.48, S3 12.55-13.18)**. The libraries have no tags, so the cost is in what the schema-26 code does with none (the read of an empty `TagMembership`, the empty tree arrays, the larger schema upgrade check); not found yet. It breaks "nothing slower at 1,000,000 photos" by a small amount and is open. The 100k untagged library does not show it.
+
+## Keywords written into the files
+
+`FINGERPRINT=1` now also hashes, for every photo, the keywords that `set_user_metadata_for_export` hands to the file: the names of its tags in the order it has them (`keywords_hash`) and sorted (`keywords_sorted_hash`). Equal between base (`tags-base-kw`, schema 25 snapshot) and S3 (`tags-s3-kw`, migrated snapshot): heavy 100k `d59c87e8d1df4c82` (both hashes), light 100k `986950f805718906` (both). `src/Photo.vala` and `src/MetadataWriter.vala` are unchanged from the composite. Not tested: the bytes of a file written by Exiv2 (the test would have to write files); the case of two photos with different tags of one name and a photo whose parent is also tagged is covered by the scripted test (`TAGTEST=1`) for the database and the fingerprint, not for the file.
+
+## Separate problem: trash and undo trash with the directory monitor on (not caused by tags)
+
+With the monitor on (the default), the same build takes 3-30x different times for the same trash or undo trash, on base too. Base at 300k heavy, 3,000 photos, monitor on, interleaved, undo trash: 40.6 s, 19.8 s, 119.3 s against 2.3-2.8 s with `MONITOR=0`. The profile (monitor on, S3 build): about half of the time is `progress_dialog_monitor` -> `spin_event_loop` -> `g_main_context_iteration`, in `g_source_iter_next` and `g_source_unref_internal`, plus `directory_monitor_notify_directory_files_co` at about 5%.
+
+Trash itself moves no file and `LibraryMonitor.vala` does not react to it, so the cause is the monitor's own work, which is running when the probe starts. The probe can wait for the end of the monitor's first sweep (`WAIT_DISCOVERY=1`; it connects `discovery_completed`, `watch_discovery()` in `src/BenchmarkTagTiming.vala`): at 300k the sweep takes **28-36 s**. Waiting does not give a quiet library: with the wait, trash of 3,000 took **58 s** in both runs (5 s without the wait) and undo trash 2.3-2.8 s; the next tag operation needed 4.4 s to be idle (0.2 s with the monitor off). So work runs after `discovery_completed` too (the comment at `LibraryMonitor.vala:514-519` says a scan of the tombstoned files is launched, and the verifies of the monitorable files follow). Not found yet: what that work is and how long it lasts; whichever operation overlaps it pays. The open questions: the same profile for the 58 s trash; whether a coarse "moving files" lock (an import takes it, the monitor takes it for a sweep) would help; trash and undo moves no files, so such a lock would not touch this case. To be followed up apart from the tags work.
