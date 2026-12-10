@@ -173,3 +173,17 @@ Profile of undo untag (monitor off, 3,000 photos) and timers in `attach_many`: `
 ## Trash: where the 3,000-photo trash goes (monitor off, 300k heavy, perf fp)
 
 Trash is 2.1 s for 3,000 photos and 10.9 s for 10,000 at 1,000,000 heavy (base 14.2 s). Of the samples under the trash command: about 28% is the layout reflow run by the progress dialog's event loop (`checkerboard_layout_build_estimate` -> `row_metrics` -> `g_object_unref`); about 40% is the handler of the unlinking container collections, and of that about half is the event's `break_link_many` (`media_source_set_many_to_event` -> `Event.detach` -> `events_branch_reparent_event`, the events branch of the sidebar and its comparator `event_get_start_time`) and about 41% is the tags (`Tag.detach_many`; its database writes are 7% of the handler). So the tags are around 15% of a trash, the events branch and the layout most of the rest. Undo trash (0.7 s for 3,000, 2.7 s for 10,000 at 1M) is `source_collection_relink_many` -> `Tag.attach_many` and `convert_backlink_to_container`.
+
+## Search with tag text (300k heavy, 3 interleaved rounds, `filter_ms` median; the hook of `joe/tags-search-bench` on both builds; `compare-search.txt`)
+
+Prediction before measuring: no change, the predicate over a photo's tags is the in-memory one in both. **Not borne out.**
+
+| Text | shown | base ms | S3 ms | Change |
+|---|---|---|---|---|
+| "Seed 03-04" | 4,322 | 670 | 732 | +9% |
+| "00-01-19" | 28,511 | 578 | 554 | -4% |
+| "zzzz" | 0 | 528 | 525 | -1% |
+| "s" (hides nothing) | 300,000 | 515 | 668 | **+30%** |
+| clear the search | 300,000 (+1) | 280 | 335 | **+20%** |
+
+"s" and clear are slower by 150 ms and 55 ms, with three runs each not overlapping. Not found yet. Hypothesis (a guess): a photo's tag list (`Tag.global.fetch_for_source`) is built in a different order after the schema-26 load (by media, tags by id) than before, and the search stops at the first tag whose text matches, so the order changes how many tags are tested. To check: the same run with the list sorted as before, or the count of tags tested per photo. The snapshot of S3 also holds one more photo (the clear case shows 300,001).
