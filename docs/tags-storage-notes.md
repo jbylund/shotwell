@@ -193,3 +193,23 @@ Prediction before measuring: no change, the predicate over a photo's tags is the
 The S3 snapshots hold one more photo than the baseline ones (the harness imports `IMG_000000.JPG` when it migrates; `migrate` does it too, so a fresh migration does not remove it). The text "s" does not match that photo's name, so in S3 it hides one photo (the slower path: the shown list is built) while in base it hides nothing. The profile showed `memcpy` and `malloc` in S3 only. With a text that matches every photo of both libraries (`_`, 3 interleaved rounds, `compare-search-all.txt`, `filter_ms` median): `_` base 503, S3 499; `_0` base 454, S3 490 (runs 423-581 and 465-534: overlapping); clear the search base 298, S3 280. No difference. The numbers of the previous section stand as measured but are not a difference of the schema.
 
 Not unlocked yet: a search that SQLite resolves (the plan's "Search under S3", 25-257 ms for the tag part at 1M offline). The type checks (`g_type_check_instance_is_a`, `g_type_interface_peek`, `..._fundamentally_a`: about 40% of the samples of a search in both builds, from the casts and the generic Gee calls in `view_filter_predicate` and the predicate) are in base too.
+
+## What start-up still builds for tags (definition 3 of the work; the owner decides, nothing is changed)
+
+Source: `perf` (fp, main thread, 499 Hz) of the S3 build on the heavy 300,000 snapshot, monitor off (`startup-t26-tags-heavy-300000-tags-s3w-1.perf.data`; the same run also does the 3,000-photo operations, which `tag_init` does not overlap). Start-up of this library takes 6.9 s; **`Tag.init` is 2.80 s of it (about 40%)**, and under S3 the reading of the memberships is 6% of that:
+
+| Part of `Tag.init` | s | share |
+|---|---|---|
+| `TagSourceCollection.notify_container_contents_added`: the maps by photo, `source_map` (list of tags) and `sorted_source_map` (a `TreeSet` ordered by name, with `compare_names`) for each photo of each tag | 1.31 | 47% |
+| the views of each tag: a `ThumbnailView` and `ViewCollection.add_many` / `DataCollection.add_many` / `SortedList` batch, for each photo of each tag | 0.76 + 0.30 notify | 27% + 11% |
+| `Tag.compare_names` (inside the sorted sets) | 0.32 | 11% |
+| reading the rows (`read_memberships`, SQL, the arrays) | 0.16 | 6% |
+| everything else (subscribe, object construction, sqlite) | the rest | |
+
+What that says about the two options of `tags-plan.md` (both change what is built when, so both are the owner's):
+
+- **L2, a tag's views made on first use** (a slower first opening of a tag): removes the second row (about 1.1 s of 2.8 s at 300k heavy, the `ThumbnailView` objects and their collections), and the notifications to the maps would still run.
+- **L3, a photo's tags looked up for what is shown** (the tag list of a photo from the rows, with the virtual page, instead of `source_map` and `sorted_source_map` for every photo): removes the first and third rows (about 1.6 s), and `Tag.get_sources()` / counts of a tag would come from the index.
+- Both together leave about 0.2 s of the 2.8 s (the row read), at 300k heavy; start-up would be about 4.3 s instead of 6.9 s. A guess: the numbers at 1,000,000 heavy scale with the 6.9 million memberships (24.2 s now; `Tag.init` would be about 40% of that too). The `Thumbnail` objects, the per-photo signal connects and the events/folders branches stay out of this round.
+
+Asked of the owner: do L2, L3, both, or neither; and if L3, whether the search predicate and the metadata writer (the other users of `fetch_for_source`) should read the index too.
