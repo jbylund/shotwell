@@ -672,8 +672,16 @@ public class CheckerboardLayout : Gtk.Widget {
         need_reflow("on_contents_altered");
     }
     
-    private void on_items_altered() {
-        need_reflow("on_items_altered");
+    private void on_items_altered(Gee.Map<DataObject, Alteration> items) {
+        // a change of the flags of a photo (trashing it, for one) changes neither the size nor the place of its
+        // item: the sizes have geometries_altered, the places ordering_changed and items_visibility_changed
+        foreach (Alteration alteration in items.values) {
+            if (alteration.to_string() != "metadata:flags") {
+                need_reflow("on_items_altered");
+                
+                return;
+            }
+        }
     }
     
     private void on_items_state_changed(Gee.Iterable<DataView> changed) {
