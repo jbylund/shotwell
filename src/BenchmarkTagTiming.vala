@@ -55,9 +55,12 @@ public string run_tag_timing() {
     CommandManager manager = AppWindow.get_command_manager();
     int limit = int.parse(Environment.get_variable("SHOTWELL_BENCHMARK_TAGN") ?? "10000");
     Gee.ArrayList<MediaSource> ten_k = new Gee.ArrayList<MediaSource>();
+    // the photos: the first ones, or every stride-th one (SHOTWELL_BENCHMARK_TAGSTRIDE) over the whole library
+    int stride = int.parse(Environment.get_variable("SHOTWELL_BENCHMARK_TAGSTRIDE") ?? "1");
+    int seen = 0;
     foreach (DataObject object in LibraryPhoto.global.get_all()) {
         LibraryPhoto photo = (LibraryPhoto) object;
-        if (!photo.is_trashed())
+        if (!photo.is_trashed() && (seen++ % stride) == 0)
             ten_k.add(photo);
         if (ten_k.size == limit)
             break;
