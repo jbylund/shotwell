@@ -213,3 +213,22 @@ What that says about the two options of `tags-plan.md` (both change what is buil
 - Both together leave about 0.2 s of the 2.8 s (the row read), at 300k heavy; start-up would be about 4.3 s instead of 6.9 s. A guess: the numbers at 1,000,000 heavy scale with the 6.9 million memberships (24.2 s now; `Tag.init` would be about 40% of that too). The `Thumbnail` objects, the per-photo signal connects and the events/folders branches stay out of this round.
 
 Asked of the owner: do L2, L3, both, or neither; and if L3, whether the search predicate and the metadata writer (the other users of `fetch_for_source`) should read the index too.
+
+## Final report (2026-12-09), branch `joe/tags/rows`
+
+Third round at 1,000,000 heavy, 10,000 photos, monitor off, base against S3 with the undo fix (ms until idle): tag 607 / 571; trash 13,562 / 11,158; undo trash 13,036 / 2,417; undo untag 28,412 / 74; untag 86 / 84. With rounds 1 and 2 (above) the three agree: trash -18% to -20%, undo trash -77% to -81%, undo untag the fix (28 s -> 0.07 s, also valid on schema 25), untag +0 to +36 ms, tag within noise.
+
+**Definition of done, point by point**
+
+1. Checks before any change: fingerprints on cv2t heavy and light, 100k and 1M, equal across migration (tables above); `FINGERPRINT=1` also hashes the keywords that are written (equal).
+2. Migration: one transaction, one way; times and sizes above (11.05 s and 622 -> 539 MB used / 811 MB file at 1M heavy); legacy plain-number ids and two spellings of one name tested in `tag-table` (30 unit tests pass). Name matching is by bytes, as the old UNIQUE: **provisional, the owner's decision**.
+3. Writers: the scripted test (`TAGTEST=1`, 94 checks, 0 failures; the database equals memory and is terminal after each step; the integrity query is 0). Readers tolerate a stray row (S2-form snapshot opens with 2,115,195 strays). **Not tested: reading tags from metadata on import and reimport**, and looking at remove-and-undo in the running app.
+4. No visible change: sidebar and visible tags (fingerprint) and the keyword lists given to the writer (`keywords_hash`, equal) are the same. **Not tested: the bytes of a file written by Exiv2** (`Photo.vala` and `MetadataWriter.vala` are unchanged from the composite).
+5. Numbers: start-up (4 interleaved runs, medians), peak RSS before import, tag / untag / undo untag / trash / undo trash (3 rounds at 1M heavy, 2-3 at 300k), search with tag text (3 rounds): all in the sections above, with the prediction before each. Disagreements with the prediction: search "s" and clear looked slower and were the extra photo of the snapshots (resolved); the trash and undo-trash slowdown of the first runs was the directory monitor (also in base); the 4% at 1M untagged was the snapshot's layout. **Peak memory is RSS before import only**, one run per cell of the comparison (the earlier runs overwrite the JSON); not the peak during the operations.
+6. One structural change per commit: e4783bdd (S1+S2), 819ab0b8 (S3), 0aad68c0 (undo untag fix, independent); the rest are measurement hooks and notes. The numbers of each step are in this file, not all in the commit messages.
+7. No new hang: one run hung (the S2 ops probe, 40 min, killed); trash with the monitor on takes up to 119 s in base too.
+8. Notes: this file. `tags-plan.md` is on `joe/startup2/tags`, not edited from this branch; its corrections are in "Where `tags-plan.md` is wrong".
+
+**Not done or not checked**: import and reimport tag reading; bytes of written files; the S2 build against the baseline on the stray-row snapshot (run killed, exit 137); peak memory during operations; the 100k and light operation tables; `tags-plan.md` edits; the SQL-resolved search and the type-check experiment (`-DG_DISABLE_CAST_CHECKS`), both optional; the monitor's work after `discovery_completed` (58 s trash) is not profiled.
+
+**Owner's decisions**: name matching (bytes now); the migration synthesises missing parent rows with new ids and drops unknown legacy tokens (counted); the database file stays at its old size until a VACUUM; L2 / L3 (above); whether the undo-untag fix goes upstream (it is independent of the schema).
