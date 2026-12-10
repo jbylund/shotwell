@@ -5203,7 +5203,18 @@ public class LibraryPhoto : Photo, Flaggable, Monitorable {
         return dupe;
     }
     
+    // The copy of a file lets the main loop run so that the window does not freeze, but not at each call: each run
+    // handles all that has been queued (the layout of the page, for the photo added before this one), so one
+    // for every photo of a command that duplicates a thousand costs far more than the copies.
+    private static ulong last_duplicate_spin_msec = 0;
+    private const ulong DUPLICATE_SPIN_INTERVAL_MSEC = 100;
+    
     private void on_duplicate_progress(int64 current, int64 total) {
+        ulong now = now_ms();
+        if (now - last_duplicate_spin_msec < DUPLICATE_SPIN_INTERVAL_MSEC)
+            return;
+        
+        last_duplicate_spin_msec = now;
         spin_event_loop();
     }
     
