@@ -553,6 +553,32 @@ public class TagTable : DatabaseTable {
         run_memberships("DELETE FROM TagMembership WHERE tag_id=? AND media_type=? AND media_id=?", tag_id, media);
     }
 
+    // Every row of each of the photos and videos, whatever the tag: one statement for each of them, by the index of the media.
+    public void remove_all_memberships_of(TagMedia[] media) throws DatabaseError {
+        if (media.length == 0)
+            return;
+        
+        begin_transaction();
+        DatabaseError? failure = null;
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of("DELETE FROM TagMembership WHERE media_type=? AND media_id=?", out own);
+        try {
+            foreach (TagMedia item in media) {
+                stmt.bind_int(1, item.media_type);
+                stmt.bind_int64(2, item.media_id);
+                int res = stmt.step();
+                stmt.reset();
+                if (res != Sqlite.DONE)
+                    throw_error("TagTable.remove_all_memberships_of", res);
+            }
+        } catch (DatabaseError err) {
+            failure = err;
+        }
+        commit_transaction();
+        if (failure != null)
+            throw failure;
+    }
+
     // One statement for all the rows, in one transaction.
     private void run_memberships(string sql, TagID tag_id, TagMedia[] media) throws DatabaseError {
         if (media.length == 0)

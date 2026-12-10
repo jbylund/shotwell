@@ -39,6 +39,21 @@ public class TagSourceCollection : ContainerSourceCollection {
         return fetch_for_source((MediaSource) source);
     }
     
+    // The photos and videos that leave the library have left every tag: their rows go together, one statement for each
+    // of them, whatever the number of tags that held them. (The tags do not remove the rows of sources they unlink.)
+    protected override void sources_unlinked(Gee.Collection<DataSource> held) {
+        TagMedia[] media = new TagMedia[held.size];
+        int index = 0;
+        foreach (DataSource source in held)
+            media[index++] = Tag.media_of((MediaSource) source);
+        
+        try {
+            TagTable.get_instance().remove_all_memberships_of(media);
+        } catch (DatabaseError err) {
+            AppWindow.database_error(err);
+        }
+    }
+    
     public override ContainerSource? convert_backlink_to_container(SourceBacklink backlink) {
         TagID tag_id = TagID(backlink.instance_id);
         Tag? result = null;
@@ -1355,7 +1370,7 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         in_contents_altered = false;
     }
     
-    private static TagMedia media_of(MediaSource source) {
+    internal static TagMedia media_of(MediaSource source) {
         return TagMedia((source.get_typename() == Video.TYPENAME) ? TagTable.VIDEO : TagTable.PHOTO,
             source.get_instance_id());
     }
@@ -1409,6 +1424,11 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     // A photo or video that this tag loses has no row for it, and the tag's parent, which still holds it, gets one unless
     // another tag below the parent has it.
     private void forget_memberships(Gee.Collection<MediaSource> sources) {
+        // sources that leave the library leave every tag, and the rows of all of them are removed together
+        // (TagSourceCollection.sources_unlinking)
+        if (unlinking)
+            return;
+        
         try {
             TagTable.get_instance().remove_memberships(row.tag_id, media_of_all(sources));
         } catch (DatabaseError err) {

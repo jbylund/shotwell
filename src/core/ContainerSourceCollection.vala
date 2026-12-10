@@ -118,17 +118,23 @@ public abstract class ContainerSourceCollection : DatabaseSourceCollection {
         return true;
     }
     
+    // Called once the containers have lost the sources that leave the library and that they held, all of them in one call
+    protected virtual void sources_unlinked(Gee.Collection<DataSource> held) {
+    }
+    
     private void on_contained_sources_unlinking(Gee.Collection<DataSource> unlinking) {
         freeze_attached_notifications();
         
         Gee.HashMultiMap<ContainerSource, DataSource> map =
             new Gee.HashMultiMap<ContainerSource, DataSource>();
         
+        Gee.ArrayList<DataSource> held = new Gee.ArrayList<DataSource>();
         foreach (DataSource source in unlinking) {
             Gee.Collection<ContainerSource>? containers = get_containers_holding_source(source);
             if (containers == null || containers.size == 0)
                 continue;
             
+            held.add(source);
             foreach (ContainerSource container in containers) {
                 map.set(container, source);
                 source.set_backlink(container.get_backlink());
@@ -137,6 +143,8 @@ public abstract class ContainerSourceCollection : DatabaseSourceCollection {
         
         foreach (ContainerSource container in map.get_keys())
             container.break_link_many(map.get(container));
+        
+        sources_unlinked(held);
         
         thaw_attached_notifications();
     }
