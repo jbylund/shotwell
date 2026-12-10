@@ -80,6 +80,10 @@ database_transaction_test = executable('database-transaction-test',
                                  ['testDatabaseTransaction.vala', 'DatabaseTable.vala'],
                                  dependencies: [gee, gio, sqlite])
 
+tag_table_test = executable('tag-table-test',
+                            ['testTagTable.vala', 'TagTable.vala', 'DatabaseTable.vala'],
+                            dependencies: [gee, gio, sqlite])
+
 asyncable_background_job_test = executable('asyncable-background-job-test',
   ['testAsyncableBackgroundJob.vala'],
   dependencies: [gee, gio, threads_lib_dep])
@@ -108,6 +112,7 @@ test('tiered-list', tiered_list_test)
 test('data-collection', data_collection_test)
 test('regexp-replace', regexp_replace_test)
 test('database-transaction', database_transaction_test)
+test('tag-table', tag_table_test)
 test('asyncable-background-job', asyncable_background_job_test)
 
 byte_budget_test = executable('byte-budget-test',

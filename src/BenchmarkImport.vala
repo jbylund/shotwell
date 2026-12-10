@@ -387,6 +387,7 @@ private void find_lazy_jobs(Gee.List<LazyCopyJob> jobs, File dir) {
 // "startup_fingerprint" of the result when SHOTWELL_BENCHMARK_FINGERPRINT is 1; it is computed
 // after the clock of the import is read, so it is not part of import_start_s.
 private string? startup_fingerprint_json = null;
+private string? tag_test_json = null;
 
 private uint64 fnv1a(uint64 hash, string text) {
     for (int ctr = 0; ctr < text.length; ctr++)
@@ -447,6 +448,129 @@ private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, o
     }
 }
 
+// The tags: for each tag its path, its number of photos and a hash of their source ids (a sum, so
+// independent of the order), summed over the tags; and, for each photo or video that has tags, the
+// tags the user sees on it (Tag.make_user_visible_tag_list: the terminal tags, one for each visible
+// name, in the order they are shown), summed over the media. The first says what each tag holds,
+// the second what each photo shows.
+
+// The tags that an export writes into a file: for the first photos that have tags, the file is exported and the three
+// fields that carry the tags are read back (Xmp.dc.subject, Iptc.Application2.Keywords, Xmp.lr.hierarchicalSubject, each
+// as the list of the file, in its order). One hash over all, and the number of photos and of values.
+private string? exported_tags_hash = null;
+private int exported_tags_photos = 0;
+private int exported_tags_values = 0;
+
+private void fingerprint_exported_tags() {
+    string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
+    string[] fields = { "Xmp.dc.subject", "Iptc.Application2.Keywords", "Xmp.lr.hierarchicalSubject" };
+    uint64 sum = (uint64) 0xcbf29ce484222325;
+    string dir;
+    try {
+        dir = DirUtils.make_tmp("shotwell-export-XXXXXX");
+    } catch (FileError err) {
+        printerr("benchmark: exported tags: %s\n", err.message);
+        return;
+    }
+    Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
+    foreach (DataObject object in LibraryPhoto.global.get_all())
+        photos.add((LibraryPhoto) object);
+    photos.sort((a, b) => (int) (a.get_instance_id() - b.get_instance_id()));
+    foreach (LibraryPhoto photo in photos) {
+        if (exported_tags_photos >= 150)
+            break;
+        if (Tag.global.fetch_for_source(photo) == null || photo.get_file_format() != PhotoFileFormat.JFIF)
+            continue;
+        string path = Path.build_filename(dir, "%s.jpg".printf(photo.get_source_id()));
+        try {
+            photo.export(File.new_for_path(path), Scaling.for_original(), Jpeg.Quality.HIGH, PhotoFileFormat.JFIF);
+            PhotoMetadata? metadata = PhotoFileFormat.JFIF.create_reader(path).read_metadata();
+            StringBuilder line = new StringBuilder(photo.get_source_id());
+            foreach (string field in fields) {
+                line.append("#" + field);
+                Gee.List<string>? values = (metadata != null) ? metadata.get_string_multiple(field) : null;
+                if (values != null) {
+                    foreach (string value in values) {
+                        line.append("|" + value);
+                        exported_tags_values++;
+                    }
+                }
+            }
+            sum = fnv1a(sum, line.str);
+            exported_tags_photos++;
+        } catch (Error err) {
+            printerr("benchmark: exported tags of %s: %s\n", photo.get_source_id(), err.message);
+        }
+        FileUtils.unlink(path);
+    }
+    DirUtils.remove(dir);
+    exported_tags_hash = sum.to_string(hash_format);
+}
+
+private uint64 keywords_sum = 0;
+private uint64 keywords_sorted_sum = 0;
+
+private void fingerprint_tags(out uint64 tag_sum, out int tag_memberships, out uint64 visible_sum,
+    out int tagged_media, out int visible_memberships) {
+    keywords_sum = 0;
+    keywords_sorted_sum = 0;
+    string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
+    tag_sum = 0;
+    tag_memberships = 0;
+    foreach (DataObject object in Tag.global.get_all()) {
+        Tag tag = (Tag) object;
+        uint64 members = 0;
+        int count = 0;
+        foreach (MediaSource media in tag.get_sources()) {
+            members += fnv1a((uint64) 0xcbf29ce484222325, media.get_source_id());
+            count++;
+        }
+        tag_memberships += count;
+        tag_sum += fnv1a((uint64) 0xcbf29ce484222325, ("%s|%d|" + hash_format).printf(tag.get_path(),
+            count, members));
+    }
+
+    visible_sum = 0;
+    tagged_media = 0;
+    visible_memberships = 0;
+    Gee.ArrayList<MediaSource> media_list = new Gee.ArrayList<MediaSource>();
+    foreach (DataObject object in LibraryPhoto.global.get_all())
+        media_list.add((MediaSource) object);
+    foreach (DataObject object in Video.global.get_all())
+        media_list.add((MediaSource) object);
+    foreach (MediaSource media in media_list) {
+        // the tags in the order of their names, as a thumbnail has them
+        // the keywords that are written into the file: the names of the photo's tags in the order that it has them
+        Gee.List<Tag>? written = Tag.global.fetch_for_source(media);
+        if (written != null && written.size > 0) {
+            StringBuilder keywords = new StringBuilder(media.get_source_id());
+            Gee.ArrayList<string> names = new Gee.ArrayList<string>();
+            foreach (Tag tag in written) {
+                keywords.append("|");
+                keywords.append(tag.get_name());
+                names.add(tag.get_name());
+            }
+            keywords_sum += fnv1a((uint64) 0xcbf29ce484222325, keywords.str);
+            names.sort((x, y) => strcmp(x, y));
+            keywords_sorted_sum += fnv1a((uint64) 0xcbf29ce484222325,
+                media.get_source_id() + "|" + string.joinv("|", names.to_array()));
+        }
+
+        Gee.SortedSet<Tag>? tags = Tag.global.fetch_sorted_for_source(media);
+        if (tags == null || tags.size == 0)
+            continue;
+
+        StringBuilder line = new StringBuilder(media.get_source_id());
+        foreach (Tag tag in Tag.make_user_visible_tag_list(tags)) {
+            line.append("|");
+            line.append(tag.get_path());
+            visible_memberships++;
+        }
+        visible_sum += fnv1a((uint64) 0xcbf29ce484222325, line.str);
+        tagged_media++;
+    }
+}
+
 private string compute_startup_fingerprint(LibraryWindow window) {
     uint64 sidebar_hash = (uint64) 0xcbf29ce484222325;
     int sidebar_rows = 0;
@@ -483,10 +607,31 @@ private string compute_startup_fingerprint(LibraryWindow window) {
     uint64 photo_sum, photo_order, event_sum, event_order;
     int event_media;
     fingerprint_objects(out photo_sum, out photo_order, out event_sum, out event_order, out event_media);
+    uint64 tag_sum, visible_sum;
+    int tag_memberships, tagged_media, visible_memberships;
+    fingerprint_exported_tags();
+    fingerprint_tags(out tag_sum, out tag_memberships, out visible_sum, out tagged_media,
+        out visible_memberships);
     StringBuilder json = new StringBuilder("{ ");
     json.append_printf("\"photos\": %d, \"videos\": %d, \"events\": %d, \"tags\": %d, ",
         LibraryPhoto.global.get_count(), Video.global.get_count(), Event.global.get_count(),
         Tag.global.get_count());
+    int64 tag_rows = 0, tag_strays = -1;
+    try {
+        tag_rows = TagTable.get_instance().get_membership_total();
+        tag_strays = TagTable.get_instance().count_memberships_with_a_descendant();
+    } catch (DatabaseError err) {
+        printerr("benchmark: tag rows: %s\n", err.message);
+    }
+    json.append_printf("\"tag_rows\": %s, \"tag_strays\": %s, ", tag_rows.to_string(), tag_strays.to_string());
+    json.append_printf("\"tag_memberships\": %d, \"tag_hash\": \"%s\", \"tagged_media\": %d, "
+        + "\"visible_memberships\": %d, \"visible_hash\": \"%s\", ", tag_memberships,
+        tag_sum.to_string(hash_format), tagged_media, visible_memberships,
+        visible_sum.to_string(hash_format));
+    json.append_printf("\"exported_tags_hash\": \"%s\", \"exported_tags_photos\": %d, \"exported_tags_values\": %d, ",
+        exported_tags_hash, exported_tags_photos, exported_tags_values);
+    json.append_printf("\"keywords_hash\": \"%s\", \"keywords_sorted_hash\": \"%s\", ",
+        keywords_sum.to_string(hash_format), keywords_sorted_sum.to_string(hash_format));
     json.append_printf("\"photo_fields_hash\": \"%s\", \"photo_order_hash\": \"%s\", ",
         photo_sum.to_string(hash_format), photo_order.to_string(hash_format));
     json.append_printf("\"event_fields_hash\": \"%s\", \"event_order_hash\": \"%s\", \"event_media\": %d, ",
@@ -506,6 +651,7 @@ public void start(string dir) {
     File library_dir = AppDirs.get_import_dir();
 
     BenchCounters.set_directories(source_dir, library_dir);
+    watch_discovery();
     walk(source_dir);
 
     if (AppDirs.is_in_import_dir(source_dir))
@@ -658,6 +804,10 @@ private void start_import() {
 
     if (Environment.get_variable("SHOTWELL_BENCHMARK_FINGERPRINT") == "1")
         startup_fingerprint_json = compute_startup_fingerprint((LibraryWindow) AppWindow.get_instance());
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGTEST") == "1")
+        tag_test_json = run_tag_test();
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGTEST") == "2")
+        tag_test_json = run_tag_timing();
 
     lag_import = new LagStats();
     lag_settle = new LagStats();
@@ -1032,6 +1182,7 @@ private bool finish() {
     // the probes' first_start_s count from the same origin as this
     json.append_printf("  \"import_start_s\": %.6f,\n", start_us / 1e6);
     json.append_printf("  \"startup_fingerprint\": %s,\n", startup_fingerprint_json ?? "null");
+    json.append_printf("  \"tag_test\": %s,\n", tag_test_json ?? "null");
     json.append_printf("  \"first_imported_s\": %.6f,\n",
         first_imported_us >= 0 ? (first_imported_us - start_us) / 1e6 : -1.0);
     json.append_printf("  \"corpus_files\": %s,\n", corpus_files.to_string());

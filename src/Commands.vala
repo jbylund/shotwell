@@ -2273,8 +2273,8 @@ public class TagUntagPhotosCommand : SimpleProxyableCommand {
             return;
         }
         
-        // reattach
-        foreach (Tag detached_tag in detached_from.get_all_keys())
+        // reattach; get_all_keys() lists a key once for each of its values, get_keys() once
+        foreach (Tag detached_tag in detached_from.get_keys())
             detached_tag.attach_many(detached_from.get(detached_tag));
         
         detached_from = null;
