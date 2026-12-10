@@ -87,6 +87,12 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
 
     protected virtual void notify_master_replaced(File old_file, File new_file) {
         master_replaced(old_file, new_file);
+        
+        // The collection that holds the source is told directly: a signal connection of the collection to each
+        // of its members costs a closure that takes the collection's whole list to disconnect again
+        MediaSourceCollection? collection = get_membership() as MediaSourceCollection;
+        if (collection != null)
+            collection.internal_master_replaced(this, old_file, new_file);
     }
     
     protected override void notify_altered(Alteration alteration) {
@@ -622,8 +628,6 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
             foreach (DataObject object in added) {
                 MediaSource media = (MediaSource) object;
                 
-                media.master_replaced.connect(on_master_replaced);
-                
                 ImportID import_id = media.get_import_id();
                 if (import_id.is_valid()) {
                     sorted_import_ids.add(import_id);
@@ -651,8 +655,6 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
                 
                 bool is_removed = by_master_file.unset(media.get_master_file());
                 assert(is_removed);
-                media.master_replaced.disconnect(on_master_replaced);
-                
                 ImportID import_id = media.get_import_id();
                 if (import_id.is_valid()) {
                     is_removed = import_rolls.remove(import_id, media);
@@ -676,7 +678,7 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
         base.notify_contents_altered(added, removed);
     }
     
-    private void on_master_replaced(MediaSource media, File old_file, File new_file) {
+    public void internal_master_replaced(MediaSource media, File old_file, File new_file) {
         bool is_removed = by_master_file.unset(old_file);
         assert(is_removed);
         
