@@ -1374,6 +1374,7 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
     private DateTime? new_time = null;
     private Gee.HashMap<Dateable, DateTime?> old_times;
     private Gee.ArrayList<Dateable> error_list;
+    private Gee.Collection<DataCollection>? view_collections = null;
 
     public AdjustDateTimePhotosCommand(Gee.Iterable<DataView> iter, int64 time_shift,
         bool keep_relativity, bool modify_originals) {
@@ -1436,9 +1437,27 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
         }
     }
 
+    // The collections that hold views of the photos hear of the changes of all the photos together, when the last is
+    // changed, and put the photos in their places in one pass; each change told on its own would look for its photo
+    // through the whole collection.
+    private void freeze_views() {
+        view_collections = DataSource.view_collections_of(source_list);
+        foreach (DataCollection collection in view_collections)
+            collection.freeze_notifications();
+    }
+    
+    private void thaw_views() {
+        foreach (DataCollection collection in view_collections)
+            collection.thaw_notifications();
+        
+        view_collections = null;
+    }
+    
     public override void execute() {
         error_list = new Gee.ArrayList<Dateable>();
+        freeze_views();
         base.execute();
+        thaw_views();
         
         if (error_list.size > 0) {
             multiple_object_error_dialog.begin(error_list, 
@@ -1455,7 +1474,9 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
 
     public override void undo() {
         error_list = new Gee.ArrayList<Dateable>();
+        freeze_views();
         base.undo();
+        thaw_views();
         restore_events();
 
         if (error_list.size > 0) {
