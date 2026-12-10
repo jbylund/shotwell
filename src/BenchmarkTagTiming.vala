@@ -130,10 +130,38 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
         event_views.size, (biggest != null) ? biggest.get_sources_count() : 0));
     
     if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "date") {
+        Gee.HashMap<MediaSource, Event?> events_before = new Gee.HashMap<MediaSource, Event?>();
+        foreach (MediaSource source in sources)
+            events_before.set(source, source.get_event());
+        Gee.HashMap<MediaSource, DateTime?> times_before = new Gee.HashMap<MediaSource, DateTime?>();
+        foreach (MediaSource source in sources)
+            times_before.set(source, source.get_exposure_time());
         time_tag_op("adjust date", lines, () => {
             manager.execute(new AdjustDateTimePhotosCommand(views, 3600, true, false));
         });
+        int time_moved = 0;
+        int event_changed_by_do = 0;
+        foreach (MediaSource source in sources) {
+            if (source.get_event() != events_before.get(source))
+                event_changed_by_do++;
+            DateTime? now = source.get_exposure_time();
+            DateTime? was = times_before.get(source);
+            if (now != null && was != null && now.to_unix() - was.to_unix() == 3600)
+                time_moved++;
+        }
         time_tag_op("undo adjust date", lines, () => { manager.undo(); });
+        int event_lost = 0;
+        int time_restored = 0;
+        foreach (MediaSource source in sources) {
+            if (source.get_event() != events_before.get(source))
+                event_lost++;
+            DateTime? now = source.get_exposure_time();
+            DateTime? was = times_before.get(source);
+            if (now != null && was != null && now.to_unix() == was.to_unix())
+                time_restored++;
+        }
+        lines.add("\"adjust date checks: shifted by an hour, events changed by do, times restored, events not restored after undo\": [%d, %d, %d, %d]".printf(
+            time_moved, event_changed_by_do, time_restored, event_lost));
         
         return;
     }
