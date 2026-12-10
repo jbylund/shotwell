@@ -316,9 +316,8 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
 #endif
         }
         
-        Alteration alteration = new Alteration("metadata", "event");
-        foreach (MediaSource media in media_sources)
-            media.notify_altered(alteration);
+        DataSource.notify_altered_many((Gee.Collection<DataSource>) media_sources,
+            new Alteration("metadata", "event"));
         
         controller.commit();
     }

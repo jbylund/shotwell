@@ -146,10 +146,38 @@ public class SortedList<G> : Object, Gee.Traversable<G>, Gee.Iterable<G>, Gee.Co
         if (cmp == null)
             return list.remove_all(collection);
         
-        // Not with a copy of the collection: it may be this list's own view
+        // Not with a copy of the collection: it may be this list's own view. The positions of all the items are found
+        // first and the items are taken out together, which costs one pass over the list and not one move of the items
+        // behind each of them. An item that is not where the Comparator puts it is looked for by the slow way afterwards.
+        G[] items = collection.to_array();
+        int[] indexes = new int[items.length];
+        int found = 0;
+        Gee.ArrayList<G> elsewhere = new Gee.ArrayList<G>();
+        foreach (G item in items) {
+            int index = (item != null) ? find_sorted(item) : -1;
+            if (index >= 0)
+                indexes[found++] = index;
+            else
+                elsewhere.add(item);
+        }
+        
         bool changed = false;
-        foreach (G item in collection.to_array()) {
-            if (remove(item))
+        if (found > 0) {
+            indexes.resize(found);
+            qsort_with_data<int>(indexes, sizeof(int), (a, b) => { return (a > b) ? 1 : ((a < b) ? -1 : 0); });
+            // an item given twice is found at one position
+            int kept = 0;
+            for (int ctr = 0; ctr < found; ctr++) {
+                if (kept == 0 || indexes[kept - 1] != indexes[ctr])
+                    indexes[kept++] = indexes[ctr];
+            }
+            indexes.resize(kept);
+            list.remove_indexes(indexes);
+            changed = true;
+        }
+        
+        foreach (G item in elsewhere) {
+            if (list.remove(item))
                 changed = true;
         }
         

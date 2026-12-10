@@ -321,6 +321,22 @@ public class DataCollection {
         object.internal_clear_membership();
     }
     
+    private void internal_remove_many(Gee.Collection<DataObject> objects) {
+        if (objects.size == 0)
+            return;
+        
+        bool removed = dataset.remove_many(objects);
+        assert(removed);
+        
+        foreach (DataObject object in objects) {
+            // an alteration of an object that has left is of no use to the observers when the collection thaws
+            if (frozen_items_altered != null)
+                frozen_items_altered.unset(object);
+            
+            object.internal_clear_membership();
+        }
+    }
+    
     // Returns false if item is already part of the collection.
     public virtual bool add(DataObject object) {
         if (internal_contains(object)) {
@@ -440,8 +456,9 @@ public class DataCollection {
         // freeze the marker before signalling, so it doesn't remove all its items
         marker.freeze();
         
-        // remove everything in the marked list
+        // remove everything in the marked list, all of it from the set in one call
         Gee.ArrayList<DataObject> skipped = null;
+        Gee.ArrayList<DataObject> present = new Gee.ArrayList<DataObject>();
         foreach (DataObject object in marker.marked) {
             // although marker should track items already removed, catch it here as well
             if (!internal_contains(object)) {
@@ -455,8 +472,10 @@ public class DataCollection {
                 continue;
             }
             
-            internal_remove(object);
+            present.add(object);
         }
+        
+        internal_remove_many(present);
         
         if (skipped != null)
             marker.marked.remove_all(skipped);
