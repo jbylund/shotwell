@@ -400,10 +400,17 @@ public abstract class MultipleDataSourceCommand : PageCommand {
             }
         }
         
+        sources_done(exec);
+        
         if (progress != null)
             progress.close();
         
         AppWindow.get_instance().set_normal_cursor();
+    }
+    
+    // Called when execute_on_source() (or undo_on_source()) has been called for every source, for a command that
+    // gathers the sources in them and acts on them together.
+    protected virtual void sources_done(bool executing) {
     }
 }
 
@@ -1077,6 +1084,7 @@ public class MergeEventsCommand : MovePhotosCommand {
 public class DuplicateMultiplePhotosCommand : MultipleDataSourceCommand {
     private Gee.HashMap<LibraryPhoto, LibraryPhoto> dupes = new Gee.HashMap<LibraryPhoto, LibraryPhoto>();
     private int failed = 0;
+    private Gee.ArrayList<DataObject> to_destroy = new Gee.ArrayList<DataObject>();
     
     public DuplicateMultiplePhotosCommand(Gee.Iterable<DataView> iter) {
         base (iter, _("Duplicating photos"), _("Removing duplicated photos"), 
@@ -1134,10 +1142,20 @@ public class DuplicateMultiplePhotosCommand : MultipleDataSourceCommand {
         LibraryPhoto.global.item_destroyed.connect(on_photo_destroyed);
     }
     
+    // The duplicates are gathered here, and destroyed together when every photo has been looked at: each destroyed
+    // on its own would tell the tags, events and views of it alone.
     public override void undo_on_source(DataSource source) {
-        LibraryPhoto photo = (LibraryPhoto) source;
+        LibraryPhoto? dupe = dupes.get((LibraryPhoto) source);
+        if (dupe != null)
+            to_destroy.add(dupe);
+    }
+    
+    protected override void sources_done(bool executing) {
+        if (executing || to_destroy.size == 0)
+            return;
         
-        Marker marker = LibraryPhoto.global.mark(dupes.get(photo));
+        Marker marker = LibraryPhoto.global.mark_many(to_destroy);
+        to_destroy.clear();
         LibraryPhoto.global.destroy_marked(marker, true);
     }
 }
