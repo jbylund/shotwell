@@ -158,7 +158,7 @@ Agreed with the prediction, except **1M untagged: +4% (0.45 s), in every pair of
 
 ## Keywords written into the files
 
-`FINGERPRINT=1` now also hashes, for every photo, the keywords that `set_user_metadata_for_export` hands to the file: the names of its tags in the order it has them (`keywords_hash`) and sorted (`keywords_sorted_hash`). Equal between base (`tags-base-kw`, schema 25 snapshot) and S3 (`tags-s3-kw`, migrated snapshot): heavy 100k `d59c87e8d1df4c82` (both hashes), light 100k `986950f805718906` (both). `src/Photo.vala` and `src/MetadataWriter.vala` are unchanged from the composite. Not tested: the bytes of a file written by Exiv2 (the test would have to write files); the case of two photos with different tags of one name and a photo whose parent is also tagged is covered by the scripted test (`TAGTEST=1`) for the database and the fingerprint, not for the file.
+`FINGERPRINT=1` now also hashes, for every photo, the keywords that `set_user_metadata_for_export` hands to the file: the names of its tags in the order it has them (`keywords_hash`) and sorted (`keywords_sorted_hash`). Equal between base (`tags-base-kw`, schema 25 snapshot) and S3 (`tags-s3-kw`, migrated snapshot): heavy 100k `d59c87e8d1df4c82` (both hashes), light 100k `986950f805718906` (both). `src/Photo.vala` and `src/MetadataWriter.vala` are unchanged from the composite. The tags of exported files are compared in "Final report" point 4 (an export of 150 tagged photos, read back: equal).
 
 ## Separate problem: trash and undo trash with the directory monitor on (not caused by tags)
 
