@@ -22,12 +22,13 @@ public delegate void VoidFunc();
 public string run_tag_timing() {
     Gee.ArrayList<string> lines = new Gee.ArrayList<string>();
     CommandManager manager = AppWindow.get_command_manager();
+    int limit = int.parse(Environment.get_variable("SHOTWELL_BENCHMARK_TAGN") ?? "10000");
     Gee.ArrayList<MediaSource> ten_k = new Gee.ArrayList<MediaSource>();
     foreach (DataObject object in LibraryPhoto.global.get_all()) {
         LibraryPhoto photo = (LibraryPhoto) object;
         if (!photo.is_trashed())
             ten_k.add(photo);
-        if (ten_k.size == 10000)
+        if (ten_k.size == limit)
             break;
     }
     time_tag_op("tag 10k", lines, () => { manager.execute(new AddTagsCommand({ "/BenchTag/Level1/Level2" }, ten_k)); });

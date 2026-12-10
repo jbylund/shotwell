@@ -725,6 +725,8 @@ private void start_import() {
         startup_fingerprint_json = compute_startup_fingerprint((LibraryWindow) AppWindow.get_instance());
     if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGTEST") == "1")
         tag_test_json = run_tag_test();
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGTEST") == "2")
+        tag_test_json = run_tag_timing();
 
     lag_import = new LagStats();
     lag_settle = new LagStats();

@@ -57,33 +57,29 @@ Median `import_start_s`, base vs S3:
 
 Predicted: heavy faster (no string split, no per-membership fetch), light and untagged unchanged. Matches.
 
-## Open problem: trash and undo trash are slower (stop condition)
+## Trash and undo trash: not a regression of the structure (2026-12-09, later)
 
-300k heavy, TAGTEST=2, single run, ms until idle:
+The first single runs (300k heavy, 10k photos) looked 5-10x slower than base. Taken apart:
 
-| Operation | base | S2 | S3 |
-|---|---|---|---|
-| tag 10k | 545 | 568 | 570 |
-| untag 10k | 40 | 48 | 70 |
-| undo untag 10k | 28,538 | 27,583 | 28,321 |
-| trash 10k | 12,571 | 59,898 | 18,784 |
-| undo trash 10k | 13,362 | 76,077 | 126,591 |
+- **Writers are not the cost.** Counters in the S3 handlers (temporary, removed): at 10k photos a trash makes 1,446 handler calls and 155,612 rows, and the scan of children plus all SQL took 0.3 s of 60 s; at 6k, 0.19 s of 12 s. One transaction and one statement per call, as designed.
+- **The time is the progress dialog spinning the main loop.** `perf` (fp, 3k and 6k photos): `progress_dialog_monitor` -> `spin_event_loop` -> `g_main_context_iteration`, with `g_source_iter_next` / `g_source_unref_internal` at the top. The benchmark's own idle wait in `time_tag_op` adds to it. Base has the same path.
+- **The numbers move 3-7x from run to run on one build.** S3 trash 10k: 18.8 s and 59.7 s; S3 undo trash 10k: 126.6 s and 72.5 s. Base at 6,000 photos, two runs: trash 19.0 s and 8.4 s, undo trash 45.2 s and 6.7 s. Cause of the variance not found (the main loop and what is pending in it, not tags). It is not averaged away.
+- **Interleaved, 6,000 photos, 300k heavy** (load 4-6; ms until idle):
 
-(Undo untag at about 28 s is the same in base: not from this change.)
+| Run | Build | trash | undo trash | untag | undo untag |
+|---|---|---|---|---|---|
+| 1 | base | 18,970 | 45,205 | 38 | 10,084 |
+| 1 | S3 | 9,123 | 10,460 | 59 | 9,699 |
+| 2 | base | 8,444 | 6,662 | 40 | 9,881 |
+| 2 | S3 | 8,375 | 20,722 | 57 | 9,367 |
 
-docs/tags-goal.md stop condition: a step makes start-up, undo or search slower at 1,000,000 heavy photos. Undo trash is 6-10x slower at 300k. Not yet measured at 1M.
+Ranges overlap. This does not show S3 slower than base for trash or undo trash, and does not show it faster. What did measurably change: untag is +20 ms at 6k (+30 ms at 10k) because it now deletes rows (about 3 ms per 1,000 rows); it is 40-60 ms against 10 s for undo untag, which is the same in base (about 10 s at 6k, 28 s at 10k: pre-existing, outside this change).
 
-Not yet found. The handler writes once per batch per tag (`run_memberships` is one transaction, one prepared statement), so per-row autocommit is not the cause. Suspects, to profile first rather than guess:
-1. `has_child_holding` / `parent.contains(source)` per source, for every ancestor tag, per batch (loops over children).
-2. The reconcile moves rows to and from the parent per tag, so one trash of 10k touches many tags and each does DELETE + INSERT of 10k rows.
-3. `give_parent_rows` called from `destroy()` and `forget_memberships`, repeated per tag.
-4. Host load (was 18 at start, 3.4 now): rerun on a quiet host before concluding.
-
-Next: rerun TAGTEST=2 quiet (containers paused), profile the S3 build with perf on the trash step, fix, re-run at 300k and 1M.
+Still to do for definition 5: trash and undo at 10,000 and at 1,000,000 heavy need a way to cut the variance first (a quiet loop: the monitor off, `MONITOR=0`, is the first thing to try) and 3 interleaved runs; until then the claim for trash/undo is "no difference seen, variance too large to say". The stop condition is therefore not shown to hold, and not shown not to.
 
 ## Not done yet
 
-- Fix the trash / undo trash slowdown; rerun ops, then 1M heavy.
+- Trash / undo trash at 10k and 1M heavy with the variance cut (see above); `TAGN=n` sets the number of photos of the probe.
 - Finish compare.sh (3 rounds; 28 of 42 start-up lines; 4 ops lines at the time of writing); medians with base in every comparison; peak memory.
 - Search with tag text (composite-search-before-after.md cases): predicted no change, not measured.
 - Report on what start-up still builds for tags (L2/L3) and ASK the owner before changing it.
