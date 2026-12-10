@@ -29,3 +29,14 @@ Checks for each: 30 unit tests, the 104 scripted checks (`TAGTEST=1`), on the 10
 - Undo trash: `Tag.attach_many` 27% (`store_memberships` SQL 18%), events `establish_link_many` 18%, `metadata_writer_on_tag_contents_altered` marking each photo dirty.
 - Every one of these is a per-row statement inside one transaction; the next step is batching them (one multi-row statement per tag, one UPDATE for the flags and the event ids), not removing work.
 - The monitor's work after the first sweep (58 s trash with the monitor on) is not profiled.
+
+## The four items of the profile (spread trash of 10,000 at 1M heavy, monitor off, interleaved pairs)
+
+| Item | Result | Kept |
+|---|---|---|
+| Tag rows: one `DELETE` for each photo (by the index of the media) instead of one for each (tag, photo); `joe/trash/tag-rows-per-photo` | trash 3.25-3.32 s to 2.99-3.04 s (-8%, both pairs); undo the same | yes |
+| Event step: `Event.detach_many` for each old event instead of `Event.detach` for each photo | trash 3.28-3.49 s against 3.37-3.44 s, undo the same | no (noise, and it changes the signals an event sends) |
+| Tag views: remove the views of a tag in one pass | not done: `sorted_list_real_remove` is 8% of the trash over all the collections (`find_sorted` 4.8%) and each removal is already a binary search and a `TieredList` remove; at most 0.1 s | no |
+| Alteration singleton: `get_alteration_singleton` builds a `Gee.HashMap` for each altered item that is not frozen (3.8% of the trash, 0.1 s); a singleton map class needs the whole `Gee.AbstractMap` surface | not done | no |
+
+Profile after the tag-rows change (2.86 s): `tag_detach_many` 36% (of which the handler 12%, SQL `DELETE`s of the child tags 5%), events `break_link_many` 22%, `photo_add_flags` 15% (`notify_flags_altered` 12%), SQLite 14% in all, progress dialog 6%.
