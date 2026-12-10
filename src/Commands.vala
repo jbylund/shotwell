@@ -890,15 +890,24 @@ public abstract class MovePhotosCommand : Command {
             string progress_text, string undo_progress_text, string name, string explanation) {
             base(source_views, progress_text, undo_progress_text, name, explanation);
             
-            // get proxies for each media source's event
+            // get a proxy for each event the media sources are in, one for all the sources of an event: each proxy
+            // listens to the collection of events, so a proxy for each source would make a handler for each source
+            // in it
+            Gee.HashMap<Event, SourceProxy> event_proxies = new Gee.HashMap<Event, SourceProxy>();
             foreach (DataSource source in source_list) {
                 MediaSource current_media = (MediaSource) source;
                 Event? old_event = current_media.get_event();
-                SourceProxy? old_event_proxy = (old_event != null) ? old_event.get_proxy() : null;
-                
-                // if any of the proxies break, the show's off
-                if (old_event_proxy != null)
-                    old_event_proxy.broken.connect(on_proxy_broken);
+                SourceProxy? old_event_proxy = null;
+                if (old_event != null) {
+                    old_event_proxy = event_proxies.get(old_event);
+                    if (old_event_proxy == null) {
+                        old_event_proxy = old_event.get_proxy();
+                        
+                        // if any of the proxies break, the show's off
+                        old_event_proxy.broken.connect(on_proxy_broken);
+                        event_proxies.set(old_event, old_event_proxy);
+                    }
+                }
                 
                 old_events.set(current_media, old_event_proxy);
             }
@@ -911,8 +920,9 @@ public abstract class MovePhotosCommand : Command {
         ~RealMovePhotosCommand() {
             new_event_proxy.broken.disconnect(on_proxy_broken);
             
+            Gee.HashSet<SourceProxy> disconnected = new Gee.HashSet<SourceProxy>();
             foreach (SourceProxy? proxy in old_events.values) {
-                if (proxy != null)
+                if (proxy != null && disconnected.add(proxy))
                     proxy.broken.disconnect(on_proxy_broken);
             }
         }
