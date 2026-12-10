@@ -79,3 +79,28 @@ Undo trash: the same three alterations, 3 live view signals per photo (`Page Lib
 With `joe/trash/tag-rows-per-photo`, the freeze and the cache together (the probe branch): **trash 3.08-3.34 s to 2.43 s, undo trash unchanged at about 2.1 s**. The 104 scripted checks and the 30 unit tests pass.
 
 Not frozen: `Page Library` (2 alterations per photo) and the library view itself.
+
+## What `detach_many` has to do, its floor, and the rewrite (`joe/trash/detach-rewrite`)
+
+Probe: `TAGTEST=2 TAGSTRIDE=1 TAGN=10000 MONITOR=0` on `t26-tags-heavy-1000000` (the first 10,000 photos: 100,658 pairs of tag and photo, 1,391 tags), builds interleaved, three runs each. The host was quieter than for the earlier tables, so compare only within a table. The branch is on the stack of `event-detach-many`, `freeze-views` and `tag-rows-per-photo`, plus the lazy sorted set.
+
+**Profile before the rewrite** (fp, 1,282 samples, about 2.6 s): `tag_detach_many` 49% (`remove_marked` of the tag views 21%, the lookup and mark loop and the child scan 28%, mostly frames `perf` cannot resolve), events 11%, the rest (photo views, source collection, commit) about 40%. In the removal handler: `notify_container_contents_removed` 7.6% (of which `compare_names` of the sorted set 4.2%), `give_parent_rows` 3.7% and `forget_memberships` 2.5% (both ran for the child tags, which were not unlinking), `internal_remove` 2.9%.
+
+**The floor** (`time_detach_floor` in `BenchmarkTagTiming.vala`, changes nothing): the plan (the pairs, grouped by tag, from `fetch_for_source`) 7-8 ms, finding and marking each pair's view on the real tag views 32-37 ms, `remove_marked` of the marked views on scratch collections nobody listens to 61-65 ms: about 0.1 s for the 100k pairs, against about 1 s measured in `detach_many`. (The scratch collections hold only the photos removed, and have no comparator, so the sorted-list share is underestimated.)
+
+**What the function was doing that trash does not need:** a tag removed its own views, then looked in every descendant for the same photos and removed those as well, built a `HashMultiMap` of the pairs for a result that only the "remove tag" command reads, and the descendants' handlers did row work (`forget_memberships`, `give_parent_rows`) for rows the unlink deletes anyway. But `on_contained_sources_unlinking` already calls `break_link_many` on every tag that holds the photo (`get_containers_holding_source` is `fetch_for_source`, which includes the ancestors and descendants), so each tag only has to remove its own views.
+
+| Build | Trash 10k | Undo trash 10k |
+|---|---|---|
+| base (stack before the rewrite) | 1.69, 1.77, 1.74 s | 1.55, 1.49, 1.52 s |
+| lazy sorted set alone (on the older stack, three runs each) | 2.41, 2.47, 2.35 s vs 2.52, 2.42, 2.55 s | same |
+| `break_link_many` removes only its own views (`tags-rw`) | 1.09, 1.07, 1.15 s | 1.47, 1.58, 1.51 s |
+| relink: containers looked up once, rows stored together (`tags-at`) | 1.09, 1.16, 1.18 s | 0.91, 0.88, 0.91 s |
+
+- Lazy sorted set (`joe/tags/sorted-tags-lazy`): `fetch_sorted_for_source` builds the `TreeSet` of a photo when asked and `notify_container_contents_added/removed` only drop it. Alone it gave about 3%, inside the noise (the comparator with its `strdup` was 4% of trash); kept on this branch because the handler no longer hides it. Its readers are the thumbnail tag list and publishing.
+- Trash `break_link_many`: no child scan, no result map, no row work. Behaviour: the descendants now report `unlinking` as the tag does (`MetadataWriter` skips marking a photo dirty for a tag it loses while it leaves the library, as it already did for the tag the photo was in).
+- Undo: the profile (713 samples) had `convert_backlink_to_container` at 24%, `HierarchicalTagUtilities.enumerate_parent_paths` parsing the path of the tag for every pair of photo and backlink. `on_contained_sources_relinked` now converts each backlink value once per call (tags and events). `store_memberships` does nothing while relinking; `TagSourceCollection.sources_relinked` stores the rows of all the relinked photos in one transaction (`TagTable.add_memberships_of`): a tag gets a row unless it is the parent of another tag the photo has. `attach_many` gives the tags above the `relinking` flag of the tag it runs for, so their handlers skip the row work too (behaviour: their `container_contents_added` carries `relinking=true`).
+
+Checks for each step: 30 unit tests, 104 scripted checks (`TAGTEST=1`, the 100,000 heavy snapshot; trash and undo of a photo in a hierarchical tag with the rows compared).
+
+Profile after the trash rewrite (551 samples, about 1.1 s): tags 17%, events 19%, source collection `remove_marked` 39% (photo views' `on_sources_removed` 10%), the progress dialog's loop 12%.
