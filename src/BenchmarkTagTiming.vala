@@ -43,6 +43,80 @@ public void watch_discovery() {
 }
 
 
+private Gee.ArrayList<DataView> screen_views_of(Gee.Collection<MediaSource> sources) {
+    Gee.ArrayList<DataView> views = new Gee.ArrayList<DataView>();
+    foreach (MediaSource source in sources)
+        views.add(new ThumbnailView(source));
+    
+    return views;
+}
+
+// More of what a user does on a large library (SHOTWELL_BENCHMARK_TAGSCREEN=1), each with its undo, on the photos of the
+// tag operations: for finding what costs more as the library grows.
+private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSource> sources) {
+    CommandManager manager = AppWindow.get_command_manager();
+    Gee.ArrayList<DataView> views = screen_views_of(sources);
+    
+    // the events the photos are in, and the tag that holds the most photos
+    Gee.ArrayList<DataView> event_views = new Gee.ArrayList<DataView>();
+    Gee.HashSet<Event> seen_events = new Gee.HashSet<Event>();
+    foreach (MediaSource source in sources) {
+        Event? event = source.get_event();
+        if (event != null && seen_events.add(event))
+            event_views.add(new EventView(event));
+    }
+    Tag? biggest = null;
+    foreach (DataObject object in Tag.global.get_all()) {
+        Tag candidate = (Tag) object;
+        if (candidate.get_path().has_prefix("/BenchTag") || candidate.get_path().has_prefix("BenchTag"))
+            continue;
+        if (biggest == null || candidate.get_sources_count() > biggest.get_sources_count())
+            biggest = candidate;
+    }
+    lines.add("\"screen: photos, events of them, photos in the biggest tag\": [%d, %d, %d]".printf(sources.size,
+        event_views.size, (biggest != null) ? biggest.get_sources_count() : 0));
+    
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "date") {
+        time_tag_op("adjust date", lines, () => {
+            manager.execute(new AdjustDateTimePhotosCommand(views, 3600, true, false));
+        });
+        time_tag_op("undo adjust date", lines, () => { manager.undo(); });
+        
+        return;
+    }
+    
+    time_tag_op("rate 10k", lines, () => { manager.execute(new SetRatingCommand(views, Rating.FIVE)); });
+    time_tag_op("undo rate 10k", lines, () => { manager.undo(); });
+    time_tag_op("flag 10k", lines, () => { manager.execute(new FlagUnflagCommand(sources, true)); });
+    time_tag_op("undo flag 10k", lines, () => { manager.undo(); });
+    time_tag_op("adjust date 10k", lines, () => {
+        manager.execute(new AdjustDateTimePhotosCommand(views, 3600, true, false));
+    });
+    time_tag_op("undo adjust date 10k", lines, () => { manager.undo(); });
+    time_tag_op("new event 10k", lines, () => { manager.execute(new NewEventCommand(views)); });
+    time_tag_op("undo new event 10k", lines, () => { manager.undo(); });
+    if (event_views.size > 1) {
+        time_tag_op("merge events", lines, () => { manager.execute(new MergeEventsCommand(event_views)); });
+        time_tag_op("undo merge events", lines, () => { manager.undo(); });
+    }
+    if (biggest != null) {
+        Tag victim = biggest;
+        time_tag_op("rename biggest tag", lines, () => { manager.execute(new RenameTagCommand(victim, "ScreenRenamed")); });
+        time_tag_op("undo rename biggest tag", lines, () => { manager.undo(); });
+        time_tag_op("delete biggest tag", lines, () => { manager.execute(new DeleteTagCommand(victim)); });
+        time_tag_op("undo delete biggest tag", lines, () => { manager.undo(); });
+    }
+    Gee.ArrayList<MediaSource> some = new Gee.ArrayList<MediaSource>();
+    foreach (MediaSource source in sources) {
+        some.add(source);
+        if (some.size == 1000)
+            break;
+    }
+    Gee.ArrayList<DataView> some_views = screen_views_of(some);
+    time_tag_op("duplicate 1k", lines, () => { manager.execute(new DuplicateMultiplePhotosCommand(some_views)); });
+    time_tag_op("undo duplicate 1k", lines, () => { manager.undo(); });
+}
+
 public string run_tag_timing() {
     Gee.ArrayList<string> lines = new Gee.ArrayList<string>();
     if (Environment.get_variable("SHOTWELL_BENCHMARK_WAIT_DISCOVERY") == "1") {
@@ -71,6 +145,8 @@ public string run_tag_timing() {
     time_tag_op("undo untag 10k", lines, () => { manager.undo(); });
     time_tag_op("trash 10k", lines, () => { manager.execute(new TrashUntrashPhotosCommand(ten_k, true)); });
     time_tag_op("undo trash 10k", lines, () => { manager.undo(); });
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") != null && Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") != "0")
+        run_ops_screen(lines, ten_k);
 
     return "{ " + string.joinv(", ", lines.to_array()) + " }";
 }
