@@ -81,3 +81,6 @@ origin/joe/duplicate-undo-batch
 
 # Duplicate: the file copy lets the main loop run every 100 ms, not at each progress call (1k at 100k 10.6 s -> 6.8 s; fork PR #107 for upstream, composite copy #108)
 origin/joe/duplicate-spin-throttle
+
+# Marking photos dirty for the metadata writer tells the collections once (rename of the biggest tag, 85k photos at 200k: 3.5 s -> 1.6 s; fork PR #109)
+origin/joe/metadata-dirty-freeze
