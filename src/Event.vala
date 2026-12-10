@@ -580,7 +580,7 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     }
     
     // Puts each of `media` into `event`, or into none: the photos in one call, the videos in another
-    private static void set_many_to(Gee.Collection<MediaSource> media, Event? event) {
+    public static void set_many_to(Gee.Collection<MediaSource> media, Event? event) {
         Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
         Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
         MediaSourceCollection.filter_media(media, photos, videos);
