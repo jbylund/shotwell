@@ -78,3 +78,6 @@ origin/joe/resort-altered
 
 # Undo of duplicate destroys the duplicates together (1k at 50k: 17.4-18.0 s -> 0.87 s; fork PR for upstream, composite copy with the screen checks)
 origin/joe/duplicate-undo-batch
+
+# Duplicate: the file copy lets the main loop run every 100 ms, not at each progress call (1k at 100k 10.6 s -> 6.8 s; fork PR #107 for upstream, composite copy #108)
+origin/joe/duplicate-spin-throttle
