@@ -244,3 +244,19 @@ Third round at 1,000,000 heavy, 10,000 photos, monitor off, base against S3 with
 | light 1M | 482 MB | 498 MB | 498 MB (not run: under a tenth free) | none | 0.9 s |
 
 The file is 20% smaller than before the migration at heavy 1M (the terminal-only rows and the integer keys cost less than the strings). VACUUM needs free disk of about the size of the database while it runs. 30 unit tests pass.
+
+## Run-time checks (issue #96): what they cost, as an investigation only
+
+Same code, built with `-Dc_args=-DG_DISABLE_CAST_CHECKS` (`tags-s3nc`) and with `-DG_DISABLE_CAST_CHECKS -DG_DISABLE_CHECKS` (`tags-s3nk`); the checks are not to be turned off in a real build. 300k heavy, 3 interleaved rounds of the search, medians of `filter_ms` against the same code with the checks (`tags-s3h`):
+
+| Search | cast checks off | cast checks and `g_return_if_fail` off |
+|---|---|---|
+| "Seed 03-04" | -4% | -11% |
+| "00-01-19" | -2% | -12% |
+| "zzzz" | -1% | -12% |
+| "_" (shows all) | -6% | -13% |
+| clear | -4% | -7% |
+
+1M heavy, 10,000 photos, monitor off, 2 rounds: trash 12.3 / 11.6 s with the checks, 9.9 / 9.5 s without (-19%); undo trash 2.9 / 2.5 s and 2.3 / 2.3 s (-15%); tag, untag and undo untag the same.
+
+So the type checks are worth 12 to 20% of a search or a trash, not 40%: the casts alone are 1 to 6%, the `g_return_if_fail(GEE_IS_...)` at the top of every Vala method and generic Gee call are the rest. In the profile without the checks `g_type_check_instance_is_a` is 0.3% (from 15.8%), and the time that remains is the real work: `g_object_ref` / `unref` (about 10%, with the `pthread_mutex_unlock` of the toggle refs), `gee_abstract_map_get` and the interface dispatch (`g_type_interface_peek`, 4%). Fixing hot call sites would need the loops of `view_filter_predicate`, `ViewTracker.count_visible` and the sorted lists to avoid generic Gee calls and the casts in the per-photo path; the sampled percentages of the checks overstate their cost because the functions are small and the samples shift to the code around them when they go.
