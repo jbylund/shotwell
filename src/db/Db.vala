@@ -469,6 +469,12 @@ private VerifyResult upgrade_database(int input_version) {
                 (get_monotonic_time() - started) / 1000000.0);
             if (dropped > 0)
                 warning("upgrade_database: %d tag memberships had an id of an unknown type and were not kept", dropped);
+            
+            // the table that held the tags as strings is gone: the file gives its pages back
+            started = get_monotonic_time();
+            if (TagTable.compact_after_upgrade())
+                stderr.printf("upgrade_database: the database file was compacted in %.2f s\n",
+                    (get_monotonic_time() - started) / 1000000.0);
             version = 26;
         } catch (DatabaseError err) {
             critical("Failed to upgrade database to version 26: %s", err.message);

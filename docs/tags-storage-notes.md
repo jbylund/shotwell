@@ -232,3 +232,15 @@ Third round at 1,000,000 heavy, 10,000 photos, monitor off, base against S3 with
 **Not done or not checked**: the S2 build against the baseline on the stray-row snapshot (run killed, exit 137); peak memory during operations; the 100k and light operation tables; `tags-plan.md` edits; the SQL-resolved search and the type-check experiment (`-DG_DISABLE_CAST_CHECKS`), both optional; the monitor's work after `discovery_completed` (58 s trash) is not profiled.
 
 **Owner's decisions**: name matching (bytes now); the migration synthesises missing parent rows with new ids and drops unknown legacy tokens (counted); the database file stays at its old size until a VACUUM; L2 / L3 (above); whether the undo-untag fix goes upstream (it is independent of the schema).
+
+## Compaction at the end of the migration (the owner's choice, 2026-12-09)
+
+`TagTable.compact_after_upgrade()` runs `VACUUM` after the migration's transaction when the free pages are a tenth of the file or more (a library with few tags would otherwise rewrite the whole file for nothing). Measured by `migrate` with the build `tags-s3v` (a loaded host; the file sizes are exact):
+
+| Library | schema 25 file | schema 26, no VACUUM | schema 26, with VACUUM | VACUUM time | migration time |
+|---|---|---|---|---|---|
+| heavy 300k | 183 MB | 238 MB | **144 MB** | 0.6 s | 5.1 s |
+| heavy 1M | 622 MB | 811 MB | **495 MB** | 2.1 s | 17.8 s (11 s on a quiet host) |
+| light 1M | 482 MB | 498 MB | 498 MB (not run: under a tenth free) | none | 0.9 s |
+
+The file is 20% smaller than before the migration at heavy 1M (the terminal-only rows and the integer keys cost less than the strings). VACUUM needs free disk of about the size of the database while it runs. 30 unit tests pass.

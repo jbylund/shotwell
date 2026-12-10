@@ -113,6 +113,34 @@ public class TagTable : DatabaseTable {
             .printf(LEGACY_TABLE, PATH_SEPARATOR));
     }
 
+    // Gives the file back the pages that the migration freed (the legacy table and what the tags no longer need), when
+    // they are a tenth of the file or more: a library with few tags would rewrite the whole file for nothing. Not inside
+    // a transaction: VACUUM rewrites the file. Returns whether the file was compacted.
+    public static bool compact_after_upgrade() throws DatabaseError {
+        int64 free_pages = pragma_value("freelist_count");
+        int64 pages = pragma_value("page_count");
+        if (pages == 0 || free_pages * 10 < pages)
+            return false;
+        
+        int res = db.exec("VACUUM");
+        if (res != Sqlite.OK)
+            throw_error("TagTable.compact_after_upgrade", res);
+        
+        return true;
+    }
+    
+    private static int64 pragma_value(string name) throws DatabaseError {
+        Sqlite.Statement stmt;
+        int res = db.prepare_v2("PRAGMA " + name, -1, out stmt);
+        if (res != Sqlite.OK)
+            throw_error("TagTable.pragma_value", res);
+        res = stmt.step();
+        if (res != Sqlite.ROW)
+            throw_error("TagTable.pragma_value", res);
+        
+        return stmt.column_int64(0);
+    }
+
     // Schema 26: the tags of the old TagTable (a path and the list of its photos in one string, for each tag) become
     // the rows of Tag and TagMembership, in one transaction, and the old table is dropped. The ids of the tags are kept.
     // A path whose parent has no row gets rows for its parents (empty tags), because every row of the tree has its
