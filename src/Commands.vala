@@ -1520,8 +1520,19 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
         
         foreach (Event event in back.keys)
             event.establish_link_many((Gee.Collection<DataSource>) back.get(event));
-        if (to_none.size > 0)
-            Event.set_many_to(to_none, null);
+        
+        if (to_none.size > 0) {
+            Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
+            Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
+            MediaSourceCollection.filter_media(to_none, photos, videos);
+            
+            try {
+                MediaSource.set_many_to_event(photos, null, LibraryPhoto.global.transaction_controller);
+                MediaSource.set_many_to_event(videos, null, Video.global.transaction_controller);
+            } catch (Error err) {
+                AppWindow.error_message("%s".printf(err.message));
+            }
+        }
     }
 }
 

@@ -77,6 +77,17 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
         event_views.size, (biggest != null) ? biggest.get_sources_count() : 0));
     
     if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "date") {
+        // the first 100 photos have no event, so the command makes one for them and the undo takes them out of it
+        Gee.ArrayList<LibraryPhoto> without = new Gee.ArrayList<LibraryPhoto>();
+        foreach (MediaSource source in sources) {
+            if (without.size < 100 && source is LibraryPhoto)
+                without.add((LibraryPhoto) source);
+        }
+        try {
+            MediaSource.set_many_to_event(without, null, LibraryPhoto.global.transaction_controller);
+        } catch (Error err) {
+            AppWindow.error_message("%s".printf(err.message));
+        }
         Gee.HashMap<MediaSource, Event?> events_before = new Gee.HashMap<MediaSource, Event?>();
         foreach (MediaSource source in sources)
             events_before.set(source, source.get_event());
@@ -107,7 +118,7 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
             if (now != null && was != null && now.to_unix() == was.to_unix())
                 time_restored++;
         }
-        lines.add("\"adjust date checks: shifted by an hour, events changed by do, times restored, events not restored after undo\": [%d, %d, %d, %d]".printf(
+        lines.add("\"adjust date checks: shifted by an hour, photos with an event changed by do (the 100 without one get one), times restored, events not restored after undo\": [%d, %d, %d, %d]".printf(
             time_moved, event_changed_by_do, time_restored, event_lost));
         
         return;
