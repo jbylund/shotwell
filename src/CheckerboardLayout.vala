@@ -132,21 +132,22 @@ public class CheckerboardLayout : Gtk.Widget {
         int first = r * v_cols;
         int last = int.min(first + v_cols, v_items);
         
+        // An item is as tall as its height plus what its alignment point is short of the row's, so the row is as tall as the
+        // row's alignment point plus the most an item's height exceeds its own alignment point: one look at each item.
         int align = 0;
-        for (int i = first; i < last; i++) {
-            int a = ((CheckerboardItem) view.get_at(i)).get_alignment_point();
-            if (a > align)
-                align = a;
-        }
-        
-        int tallest = 0;
+        int rise = 0;
         for (int i = first; i < last; i++) {
             CheckerboardItem item = (CheckerboardItem) view.get_at(i);
-            int h = item.requisition.height + (align - item.get_alignment_point());
-            if (h > tallest)
-                tallest = h;
+            int a = item.get_alignment_point();
+            if (a > align)
+                align = a;
+            
+            int over = item.requisition.height - a;
+            if (over > rise || i == first)
+                rise = over;
         }
         
+        int tallest = (last > first) ? align + rise : 0;
         height = tallest;
         row_align = align;
     }
