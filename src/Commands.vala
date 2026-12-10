@@ -2566,13 +2566,16 @@ public class FlagUnflagCommand : MultipleDataSourceAtOnceCommand {
     
     public override void execute_on_all(Gee.Collection<DataSource> sources) {
         int num_processed = 0;
+        int progress_step = int.max(1, sources.size / 100);
         
         foreach (DataSource source in sources) {
             flag_unflag(source, flag);
             
             num_processed++;
             
-            if (progress_dialog != null) {
+            // the dialog is brought up to date a hundred times, not once for each source: running the main loop is
+            // what costs (each time it handles what the sources told so far), and the bar does not move that finely
+            if (progress_dialog != null && (num_processed % progress_step) == 0) {
                 progress_dialog.set_fraction(num_processed, sources.size);
                 progress_dialog.queue_draw();
                 spin_event_loop();
