@@ -40,3 +40,20 @@ Checks for each: 30 unit tests, the 104 scripted checks (`TAGTEST=1`), on the 10
 | Alteration singleton: `get_alteration_singleton` builds a `Gee.HashMap` for each altered item that is not frozen (3.8% of the trash, 0.1 s); a singleton map class needs the whole `Gee.AbstractMap` surface | not done | no |
 
 Profile after the tag-rows change (2.86 s): `tag_detach_many` 36% (of which the handler 12%, SQL `DELETE`s of the child tags 5%), events `break_link_many` 22%, `photo_add_flags` 15% (`notify_flags_altered` 12%), SQLite 14% in all, progress dialog 6%.
+
+## The SQL floor of a trash (10,000 photos, every 100th, copy of `t26-tags-heavy-1000000`, python sqlite3, warm cache, rolled back, 3 repeats; `docs/import-measurements/trash-sql-floor.py`)
+
+| Write | Prepared, one row at a time | One batched statement |
+|---|---|---|
+| `flags` (set the trash bit) | 111-173 ms | 129-150 ms (20 `IN` chunks 112-163 ms) |
+| `event_id` | 140-150 ms | 144-146 ms |
+| `TagMembership` rows | 203-263 ms (a `DELETE` for each photo) | 267-304 ms (one `DELETE`, `json_each`) |
+| three `UPDATE`s of one photo row (flags, event_id, backlinks) | 249-279 ms | |
+| one combined `UPDATE` (the three columns) | 148-155 ms | |
+
+- A statement over 10,000 rows spread over a 1M-row table costs about 0.12 s however it is batched: the cost is the pages it touches, not preparing and stepping. (The first run without a warm cache was 450-490 ms for the same flags statement.) The spread selection is the worst case for pages; a contiguous selection is not measured.
+- What the app writes for a trashed photo: `replace_flags` (flags), `set_event_id` (event_id), `commit_backlinks` at the end of the unlink (backlinks), all three `UPDATE PhotoTable ... WHERE id=?`, from three code paths (`Photo`, `Event`/`MediaSource`, `DataSource`); undo writes the backlinks again (cleared). Plus the tag rows. Videos: `VideoTable`.
+- The floor of the three writes of the photo row and the tag rows is about 0.4-0.5 s; the app's SQLite share of the 2.86 s trash is 14% (0.4 s). So SQL is already near its floor; the other 2.3-2.4 s is the in-memory model (signals and observers for each photo, `g_object_new` 15%, unlinking from the tag, event, folder and view collections).
+- A combined `UPDATE` of the three columns would save about 0.11 s (4%) of the trash; not done: it needs one place that knows the three values, and today they are committed by three code paths.
+- Not done, decided against for now by the owner: trash as a flag only (trashed photos stay linked to tags and events and are hidden by the views' filters). Schema ideas discussed: one `Media` table with a lifecycle (`live`/`trashed`/`gone`) column and offline, hidden, flagged and favorite as separate flags, tombstones as `gone` rows, photo and video as common table plus extension tables; the content hash is not a key (metadata written into the file changes it, `master_replaced` changes it, Duplicate copies it). See #92 (SQL-resolved search) for what a lifecycle filter would give.
+- Next, per the owner: the signals and observers.
