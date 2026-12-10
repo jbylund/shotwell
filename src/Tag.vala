@@ -54,6 +54,47 @@ public class TagSourceCollection : ContainerSourceCollection {
         }
     }
     
+    // The photos and videos that return to the library return to every tag that held them: the rows of each of them are
+    // stored together, one for each tag that no tag below it holds. (The tags do not store the rows of sources they relink.)
+    protected override void sources_relinked(Gee.Collection<DataSource> held) {
+        Gee.ArrayList<TagID?> tag_ids = new Gee.ArrayList<TagID?>();
+        Gee.ArrayList<TagMedia?> media = new Gee.ArrayList<TagMedia?>();
+        foreach (DataSource source in held) {
+            Gee.List<Tag>? tags = fetch_for_source((MediaSource) source);
+            if (tags == null)
+                continue;
+            
+            // a tag whose parent holds the photo too is terminal; the parent is not
+            Gee.HashSet<Tag> parents = new Gee.HashSet<Tag>();
+            foreach (Tag tag in tags) {
+                Tag? parent = tag.get_hierarchical_parent();
+                if (parent != null)
+                    parents.add(parent);
+            }
+            
+            TagMedia item = Tag.media_of((MediaSource) source);
+            foreach (Tag tag in tags) {
+                if (!parents.contains(tag)) {
+                    tag_ids.add(tag.get_tag_id());
+                    media.add(item);
+                }
+            }
+        }
+        
+        TagID[] ids = new TagID[tag_ids.size];
+        TagMedia[] items = new TagMedia[media.size];
+        for (int index = 0; index < ids.length; index++) {
+            ids[index] = tag_ids.get(index);
+            items[index] = media.get(index);
+        }
+        
+        try {
+            TagTable.get_instance().add_memberships_of(ids, items);
+        } catch (DatabaseError err) {
+            AppWindow.database_error(err);
+        }
+    }
+    
     public override ContainerSource? convert_backlink_to_container(SourceBacklink backlink) {
         TagID tag_id = TagID(backlink.instance_id);
         Tag? result = null;
@@ -1182,8 +1223,13 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
                     view_list.add(new ThumbnailView(source));
             }
             
-            if (view_list.size > 0)
+            if (view_list.size > 0) {
+                // the tags above gain the sources the way this tag does
+                bool was_relinking = attach_to.relinking;
+                attach_to.relinking = relinking;
                 attach_to.media_views.add_many(view_list);
+                attach_to.relinking = was_relinking;
+            }
 
             attach_to = attach_to.get_hierarchical_parent();
         }
@@ -1417,6 +1463,11 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     // it holds it, and what a tag holds is its own rows and those of the tags below it. So a photo or video that this tag
     // gains gets a row for the tag unless a child has it, and takes the row of the tag's parent away.
     private void store_memberships(Gee.Collection<MediaSource> sources) {
+        // sources that return to the library return to every tag that held them, and their rows are stored together
+        // (TagSourceCollection.sources_relinked)
+        if (relinking)
+            return;
+        
         Tag? parent = get_hierarchical_parent();
         Gee.ArrayList<MediaSource> own = new Gee.ArrayList<MediaSource>();
         Gee.ArrayList<MediaSource> parents = new Gee.ArrayList<MediaSource>();

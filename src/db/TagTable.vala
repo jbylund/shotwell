@@ -549,6 +549,34 @@ public class TagTable : DatabaseTable {
             media);
     }
 
+    // The rows of a number of photos and videos for a number of tags (tags[i] holds media[i]), in one transaction.
+    public void add_memberships_of(TagID[] tags, TagMedia[] media) throws DatabaseError {
+        assert(tags.length == media.length);
+        if (media.length == 0)
+            return;
+        
+        begin_transaction();
+        DatabaseError? failure = null;
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of("INSERT OR IGNORE INTO TagMembership (tag_id, media_type, media_id) VALUES (?, ?, ?)", out own);
+        try {
+            for (int index = 0; index < media.length; index++) {
+                stmt.bind_int64(1, tags[index].id);
+                stmt.bind_int(2, media[index].media_type);
+                stmt.bind_int64(3, media[index].media_id);
+                int res = stmt.step();
+                stmt.reset();
+                if (res != Sqlite.DONE)
+                    throw_error("TagTable.add_memberships_of", res);
+            }
+        } catch (DatabaseError err) {
+            failure = err;
+        }
+        commit_transaction();
+        if (failure != null)
+            throw failure;
+    }
+    
     public void remove_memberships(TagID tag_id, TagMedia[] media) throws DatabaseError {
         run_memberships("DELETE FROM TagMembership WHERE tag_id=? AND media_type=? AND media_id=?", tag_id, media);
     }

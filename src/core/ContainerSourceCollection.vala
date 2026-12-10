@@ -149,19 +149,34 @@ public abstract class ContainerSourceCollection : DatabaseSourceCollection {
         thaw_attached_notifications();
     }
     
+    // Called once the containers have gained the sources that return to the library and that they held, all of them in one call
+    protected virtual void sources_relinked(Gee.Collection<DataSource> held) {
+    }
+    
     private void on_contained_sources_relinked(Gee.Collection<DataSource> relinked) {
         freeze_attached_notifications();
         
         Gee.HashMultiMap<ContainerSource, DataSource> map =
             new Gee.HashMultiMap<ContainerSource, DataSource>();
         
+        // a container is looked up once, whatever the number of sources that were in it
+        Gee.HashMap<string, ContainerSource?> converted = new Gee.HashMap<string, ContainerSource?>();
+        Gee.ArrayList<DataSource> held = new Gee.ArrayList<DataSource>();
         foreach (DataSource source in relinked) {
             Gee.List<SourceBacklink>? backlinks = source.get_backlinks(backlink_name);
             if (backlinks == null || backlinks.size == 0)
                 continue;
             
+            held.add(source);
             foreach (SourceBacklink backlink in backlinks) {
-                ContainerSource? container = convert_backlink_to_container(backlink);
+                ContainerSource? container = null;
+                if (converted.has_key(backlink.value)) {
+                    container = converted.get(backlink.value);
+                } else {
+                    container = convert_backlink_to_container(backlink);
+                    converted.set(backlink.value, container);
+                }
+                
                 if (container != null) {
                     map.set(container, source);
                 } else {
@@ -173,6 +188,8 @@ public abstract class ContainerSourceCollection : DatabaseSourceCollection {
         
         foreach (ContainerSource container in map.get_keys())
             container.establish_link_many(map.get(container));
+        
+        sources_relinked(held);
         
         thaw_attached_notifications();
     }
