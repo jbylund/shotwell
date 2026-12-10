@@ -3,7 +3,15 @@
 
 // Times what a user does with tags on 10,000 photos (SHOTWELL_BENCHMARK_TAGTEST=2): for each, the milliseconds of the call
 // and until the main loop is idle again.
+private double process_cpu_ms() {
+    Posix.timespec now;
+    Posix.clock_gettime(Posix.CLOCK_PROCESS_CPUTIME_ID, out now);
+    
+    return now.tv_sec * 1000.0 + now.tv_nsec / 1000000.0;
+}
+
 private string time_tag_op(string name, Gee.ArrayList<string> lines, VoidFunc fn) {
+    double cpu0 = process_cpu_ms();
     int64 t0 = get_monotonic_time();
     fn();
     int64 t1 = get_monotonic_time();
@@ -12,7 +20,7 @@ private string time_tag_op(string name, Gee.ArrayList<string> lines, VoidFunc fn
     while (!done)
         MainContext.default().iteration(true);
     int64 t2 = get_monotonic_time();
-    lines.add("\"%s\": [%.1f, %.1f]".printf(name, (t1 - t0) / 1000.0, (t2 - t0) / 1000.0));
+    lines.add("\"%s\": [%.1f, %.1f, %.1f]".printf(name, (t1 - t0) / 1000.0, (t2 - t0) / 1000.0, process_cpu_ms() - cpu0));
 
     return name;
 }
@@ -128,6 +136,72 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
     }
     lines.add("\"screen: photos, events of them, photos in the biggest tag\": [%d, %d, %d]".printf(sources.size,
         event_views.size, (biggest != null) ? biggest.get_sources_count() : 0));
+    
+    string screen_mode = Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN");
+    if (screen_mode != null && screen_mode.has_prefix("merge+")) {
+        // one of the other operations, with its undo, before the merge
+        string before_it = screen_mode.substring(6);
+        if (before_it == "rate") {
+            manager.execute(new SetRatingCommand(views, Rating.FIVE));
+        } else if (before_it == "flag") {
+            manager.execute(new FlagUnflagCommand(sources, true));
+        } else if (before_it == "date") {
+            manager.execute(new AdjustDateTimePhotosCommand(views, 3600, true, false));
+        } else if (before_it == "newevent") {
+            manager.execute(new NewEventCommand(views));
+        }
+        manager.undo();
+        screen_mode = "merge";
+        
+        // the events the photos are in now
+        event_views.clear();
+        seen_events.clear();
+        foreach (MediaSource source in sources) {
+            Event? event = source.get_event();
+            if (event != null && seen_events.add(event))
+                event_views.add(new EventView(event));
+        }
+    }
+    if (screen_mode == "merge") {
+        if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGPAGE") == "library") {
+            time_tag_op("switch to the library page", lines, () => { LibraryWindow.get_app().switch_to_library_page(); });
+        }
+        Page? page = LibraryWindow.get_app().get_current_page();
+        lines.add("\"page before merge\": \"%s\"".printf((page != null) ? page.get_page_name() : "none"));
+        // each photo's event, and the number of photos in each event, before and after
+        Gee.HashMap<MediaSource, Event?> events_before = new Gee.HashMap<MediaSource, Event?>();
+        foreach (MediaSource source in sources)
+            events_before.set(source, source.get_event());
+        int events_in_library = 0;
+        foreach (DataObject object in Event.global.get_all())
+            events_in_library++;
+        Event? master = (event_views.size > 0) ? (Event) event_views.get(0).get_source() : null;
+        int master_before = (master != null) ? master.get_media_count() : 0;
+        time_tag_op("merge events", lines, () => { manager.execute(new MergeEventsCommand(event_views)); });
+        int in_master = 0;
+        int events_after = 0;
+        foreach (DataObject object in Event.global.get_all())
+            events_after++;
+        foreach (MediaSource source in sources) {
+            if (source.get_event() != null && source.get_event().get_media_count() == sources.size)
+                in_master++;
+        }
+        time_tag_op("undo merge events", lines, () => { manager.undo(); });
+        int not_restored = 0;
+        int events_undone = 0;
+        foreach (DataObject object in Event.global.get_all())
+            events_undone++;
+        foreach (MediaSource source in sources) {
+            Event? before = events_before.get(source);
+            Event? now = source.get_event();
+            if ((before == null) != (now == null) || (before != null && before.get_event_id().id != now.get_event_id().id))
+                not_restored++;
+        }
+        lines.add("\"merge checks: events before, after merge, after undo; photos of the 10k in the one event after merge; photos not in their event after undo; master's photos before\": [%d, %d, %d, %d, %d, %d]".printf(
+            events_in_library, events_after, events_undone, in_master, not_restored, master_before));
+        
+        return;
+    }
     
     if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "date") {
         // the first 100 photos have no event, so the command makes one for them and the undo takes them out of it

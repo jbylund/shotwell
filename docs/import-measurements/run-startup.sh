@@ -30,7 +30,7 @@ sys.exit(subprocess.call(sys.argv[2:]))' "$lock" "$@"
 priv=(); [ "${PERF_STARTUP:-0}" = 1 ] && priv=(--privileged)
 docker_run() {
     locked docker run --rm ${priv[@]+"${priv[@]}"} \
-        -e MONITOR="${MONITOR:-1}" -e SETTLE_MS="${SETTLE_MS:-2000}" -e PERF_STARTUP="${PERF_STARTUP:-0}" -e PERF_MODE="${PERF_MODE:-dwarf}" -e FINGERPRINT="${FINGERPRINT:-0}" -e TAGTEST="${TAGTEST:-0}" -e SHOTWELL_BENCHMARK_TAGSCREEN="${TAGSCREEN:-0}" -e SHOTWELL_BENCHMARK_TAGN="${TAGN:-10000}" -e SHOTWELL_BENCHMARK_TAGSTRIDE="${TAGSTRIDE:-1}" -e SHOTWELL_BENCHMARK_WAIT_DISCOVERY="${WAIT_DISCOVERY:-0}" -e ROWS="${ROWS:-0}" -e SHOTWELL_BENCHMARK_SQL_PRAGMAS="${SHOTWELL_BENCHMARK_SQL_PRAGMAS:-}" \
+        -e MONITOR="${MONITOR:-1}" -e SETTLE_MS="${SETTLE_MS:-2000}" -e PERF_STARTUP="${PERF_STARTUP:-0}" -e PERF_ALL_THREADS="${PERF_ALL_THREADS:-0}" -e PERF_MODE="${PERF_MODE:-dwarf}" -e FINGERPRINT="${FINGERPRINT:-0}" -e TAGTEST="${TAGTEST:-0}" -e SHOTWELL_BENCHMARK_TAGSCREEN="${TAGSCREEN:-0}" -e SHOTWELL_BENCHMARK_TAGN="${TAGN:-10000}" -e SHOTWELL_BENCHMARK_TAGSTRIDE="${TAGSTRIDE:-1}" -e SHOTWELL_BENCHMARK_WAIT_DISCOVERY="${WAIT_DISCOVERY:-0}" -e ROWS="${ROWS:-0}" -e SHOTWELL_BENCHMARK_SQL_PRAGMAS="${SHOTWELL_BENCHMARK_SQL_PRAGMAS:-}" \
         -v shotwell-bench-builds:/builds -v shotwell-bench-corpus:/corpus:ro -v shotwell-bench-work:/work \
         -v "$here:/scenario:ro" -v "$out:/out" "$image" "$@"
 }
