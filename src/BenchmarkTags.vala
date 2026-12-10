@@ -225,6 +225,35 @@ private Gee.ArrayList<MediaSource> test_sources(LibraryPhoto[] photos, int[] whi
     return list;
 }
 
+// What LibraryPhoto.apply_user_metadata_for_reimport does with the keywords of a file: the flat keywords that the
+// hierarchical ones do not name, then the hierarchical paths, each attached to the photo.
+private void reimport_keywords(LibraryPhoto photo, string[] flat, string[] hierarchical) {
+    HierarchicalTagIndex? index = null;
+    if (hierarchical.length > 0) {
+        Gee.ArrayList<string> paths = new Gee.ArrayList<string>.wrap(hierarchical);
+        index = HierarchicalTagUtilities.process_hierarchical_import_keywords(paths);
+    }
+    foreach (string keyword in flat) {
+        if (index != null && index.is_tag_in_index(keyword))
+            continue;
+        string safe_keyword = HierarchicalTagUtilities.make_flat_tag_safe(keyword);
+        string promoted_keyword = HierarchicalTagUtilities.flat_to_hierarchical(safe_keyword);
+        if (Tag.global.exists(safe_keyword)) {
+            Tag.for_path(safe_keyword).attach(photo);
+            continue;
+        }
+        if (Tag.global.exists(promoted_keyword)) {
+            Tag.for_path(promoted_keyword).attach(photo);
+            continue;
+        }
+        Tag.for_path(keyword).attach(photo);
+    }
+    if (index != null) {
+        foreach (string path in index.get_all_paths())
+            Tag.for_path(path).attach(photo);
+    }
+}
+
 public string run_tag_test() {
     TagTestRun run = new TagTestRun();
 
@@ -310,6 +339,18 @@ public string run_tag_test() {
     run.undo_redo("trash 0", { "Portland, Eugene", "Portland", "" }, { "", "Portland", "" });
     run.manager_undo();
     run.expect("trash undone", { "Portland, Eugene", "Portland", "" });
+
+    // the tags of a file read on import or reimport, with the order of the keywords of the file
+    reimport_keywords(run.photos[2], { "TTFlat2" }, { "/TT/Imp/Dir", "/TT/Imp" });
+    run.expect("reimport: a child, its parent and a flat keyword", { "Portland, Eugene", "Portland", "Dir, TTFlat2" });
+    reimport_keywords(run.photos[2], { "TTFlat2" }, { "/TT/Imp/Dir", "/TT/Imp" });
+    run.expect("reimport again: nothing changes", { "Portland, Eugene", "Portland", "Dir, TTFlat2" });
+    reimport_keywords(run.photos[2], { }, { "/TT/Imp" });
+    run.expect("reimport: the parent of a tag the photo has", { "Portland, Eugene", "Portland", "Dir, TTFlat2" });
+    reimport_keywords(run.photos[1], { }, { "/TT/Other/Portland/Pdx" });
+    run.expect("reimport: a child of the tag the photo has", { "Portland, Eugene", "Pdx", "Dir, TTFlat2" });
+    reimport_keywords(run.photos[1], { "Portland" }, { });
+    run.expect("reimport: a flat keyword that no tag has is a new flat tag", { "Portland, Eugene", "Pdx, Portland", "Dir, TTFlat2" });
 
     return run.to_json();
 }

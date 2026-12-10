@@ -453,6 +453,60 @@ private void fingerprint_objects(out uint64 photo_sum, out uint64 photo_order, o
 // tags the user sees on it (Tag.make_user_visible_tag_list: the terminal tags, one for each visible
 // name, in the order they are shown), summed over the media. The first says what each tag holds,
 // the second what each photo shows.
+
+// The tags that an export writes into a file: for the first photos that have tags, the file is exported and the three
+// fields that carry the tags are read back (Xmp.dc.subject, Iptc.Application2.Keywords, Xmp.lr.hierarchicalSubject, each
+// as the list of the file, in its order). One hash over all, and the number of photos and of values.
+private string? exported_tags_hash = null;
+private int exported_tags_photos = 0;
+private int exported_tags_values = 0;
+
+private void fingerprint_exported_tags() {
+    string hash_format = "%016" + uint64.FORMAT_MODIFIER + "x";
+    string[] fields = { "Xmp.dc.subject", "Iptc.Application2.Keywords", "Xmp.lr.hierarchicalSubject" };
+    uint64 sum = (uint64) 0xcbf29ce484222325;
+    string dir;
+    try {
+        dir = DirUtils.make_tmp("shotwell-export-XXXXXX");
+    } catch (FileError err) {
+        printerr("benchmark: exported tags: %s\n", err.message);
+        return;
+    }
+    Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
+    foreach (DataObject object in LibraryPhoto.global.get_all())
+        photos.add((LibraryPhoto) object);
+    photos.sort((a, b) => (int) (a.get_instance_id() - b.get_instance_id()));
+    foreach (LibraryPhoto photo in photos) {
+        if (exported_tags_photos >= 150)
+            break;
+        if (Tag.global.fetch_for_source(photo) == null || photo.get_file_format() != PhotoFileFormat.JFIF)
+            continue;
+        string path = Path.build_filename(dir, "%s.jpg".printf(photo.get_source_id()));
+        try {
+            photo.export(File.new_for_path(path), Scaling.for_original(), Jpeg.Quality.HIGH, PhotoFileFormat.JFIF);
+            PhotoMetadata? metadata = PhotoFileFormat.JFIF.create_reader(path).read_metadata();
+            StringBuilder line = new StringBuilder(photo.get_source_id());
+            foreach (string field in fields) {
+                line.append("#" + field);
+                Gee.List<string>? values = (metadata != null) ? metadata.get_string_multiple(field) : null;
+                if (values != null) {
+                    foreach (string value in values) {
+                        line.append("|" + value);
+                        exported_tags_values++;
+                    }
+                }
+            }
+            sum = fnv1a(sum, line.str);
+            exported_tags_photos++;
+        } catch (Error err) {
+            printerr("benchmark: exported tags of %s: %s\n", photo.get_source_id(), err.message);
+        }
+        FileUtils.unlink(path);
+    }
+    DirUtils.remove(dir);
+    exported_tags_hash = sum.to_string(hash_format);
+}
+
 private uint64 keywords_sum = 0;
 private uint64 keywords_sorted_sum = 0;
 
@@ -555,6 +609,7 @@ private string compute_startup_fingerprint(LibraryWindow window) {
     fingerprint_objects(out photo_sum, out photo_order, out event_sum, out event_order, out event_media);
     uint64 tag_sum, visible_sum;
     int tag_memberships, tagged_media, visible_memberships;
+    fingerprint_exported_tags();
     fingerprint_tags(out tag_sum, out tag_memberships, out visible_sum, out tagged_media,
         out visible_memberships);
     StringBuilder json = new StringBuilder("{ ");
@@ -573,6 +628,8 @@ private string compute_startup_fingerprint(LibraryWindow window) {
         + "\"visible_memberships\": %d, \"visible_hash\": \"%s\", ", tag_memberships,
         tag_sum.to_string(hash_format), tagged_media, visible_memberships,
         visible_sum.to_string(hash_format));
+    json.append_printf("\"exported_tags_hash\": \"%s\", \"exported_tags_photos\": %d, \"exported_tags_values\": %d, ",
+        exported_tags_hash, exported_tags_photos, exported_tags_values);
     json.append_printf("\"keywords_hash\": \"%s\", \"keywords_sorted_hash\": \"%s\", ",
         keywords_sum.to_string(hash_format), keywords_sorted_sum.to_string(hash_format));
     json.append_printf("\"photo_fields_hash\": \"%s\", \"photo_order_hash\": \"%s\", ",
