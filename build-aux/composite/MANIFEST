@@ -72,3 +72,6 @@ origin/joe/flag-progress-work
 
 # Flagging a photo does not queue a reflow of the grid (the alteration of a flag is metadata:flags and metadata:flagged, only the first alone was let through): with the progress dialog at every photo 16-19 s -> 2.0 s
 origin/joe/flag-no-reflow
+
+# Altered objects of a frozen collection are put in place in one pass (SortedList.resort_items, DataSet.defer_resort); adjust date 10k at 50k 4.7 s -> 0.29 s (fork PR #104)
+origin/joe/resort-altered
