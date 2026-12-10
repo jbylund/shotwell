@@ -75,3 +75,6 @@ origin/joe/flag-no-reflow
 
 # Altered objects of a frozen collection are put in place in one pass (SortedList.resort_items, DataSet.defer_resort); adjust date 10k at 50k 4.7 s -> 0.29 s (fork PR #104)
 origin/joe/resort-altered
+
+# Undo of duplicate destroys the duplicates together (1k at 50k: 17.4-18.0 s -> 0.87 s; fork PR for upstream, composite copy with the screen checks)
+origin/joe/duplicate-undo-batch
