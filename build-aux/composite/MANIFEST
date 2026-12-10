@@ -49,3 +49,10 @@ origin/joe/gitlab/select-all-in-order
 # Tags as rows: a Tag tree table and a row for each photo's terminal tags (schema 26), undo of untagging attaches each tag
 # once, the file is compacted after the migration (fork PR #91)
 origin/joe/tags/rows
+
+# Trash and undo of many photos, 1M heavy: 8.5-9.6 s -> 1.0 s (spread selection 2.4 s), undo 3.6-3.9 s -> 0.83 s (fork issue
+# #95; notes in docs/trash-untrash-notes.md). Tag.break_link_many takes only its own views, the containers of a relink are looked up
+# once, the rows of the tags are deleted and stored together, the views are frozen, events are told once per event,
+# remove_marked takes its objects out of the set in one call. Behaviour changes that need the owner's yes before PRs: see
+# the notes. Not for upstream as it is.
+origin/joe/trash/remove-batch
