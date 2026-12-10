@@ -203,6 +203,14 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
         return;
     }
     
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "flag") {
+        time_tag_op("flag 10k", lines, () => { manager.execute(new FlagUnflagCommand(sources, true)); });
+        time_tag_op("undo flag 10k", lines, () => { manager.undo(); });
+        time_tag_op("flag 10k again", lines, () => { manager.redo(); });
+        time_tag_op("undo flag 10k again", lines, () => { manager.undo(); });
+        return;
+    }
+    
     if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "date") {
         // the first 100 photos have no event, so the command makes one for them and the undo takes them out of it
         Gee.ArrayList<LibraryPhoto> without = new Gee.ArrayList<LibraryPhoto>();
