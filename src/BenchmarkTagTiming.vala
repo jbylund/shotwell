@@ -4,6 +4,7 @@
 // Times what a user does with tags on 10,000 photos (SHOTWELL_BENCHMARK_TAGTEST=2): for each, the milliseconds of the call
 // and until the main loop is idle again.
 private string time_tag_op(string name, Gee.ArrayList<string> lines, VoidFunc fn) {
+    BenchCounters.SignalCounts.take();
     int64 t0 = get_monotonic_time();
     fn();
     int64 t1 = get_monotonic_time();
@@ -13,6 +14,7 @@ private string time_tag_op(string name, Gee.ArrayList<string> lines, VoidFunc fn
         MainContext.default().iteration(true);
     int64 t2 = get_monotonic_time();
     lines.add("\"%s\": [%.1f, %.1f]".printf(name, (t1 - t0) / 1000.0, (t2 - t0) / 1000.0));
+    stderr.printf("SIGCOUNT %s\n%s", name, BenchCounters.SignalCounts.take());
 
     return name;
 }

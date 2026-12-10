@@ -163,6 +163,12 @@ public class DataCollection {
 #endif
     }
     
+#if BENCHMARK
+    public string bench_name() {
+        return name;
+    }
+#endif
+    
     public virtual string to_string() {
         return "%s (%d)".printf(name, get_count());
     }
@@ -182,6 +188,10 @@ public class DataCollection {
     }
     
     protected virtual void notify_items_altered(Gee.Map<DataObject, Alteration> items) {
+#if BENCHMARK
+        BenchCounters.SignalCounts.hit("items_altered signal (%s)".printf(((this is ViewCollection) ? "view " + BenchCounters.SignalNameKind.of(name) : "source")));
+        BenchCounters.SignalCounts.hit("items_altered entries (%s)".printf(((this is ViewCollection) ? "view " + BenchCounters.SignalNameKind.of(name) : "source")), items.size);
+#endif
         items_altered(items);
     }
     
@@ -504,6 +514,9 @@ public class DataCollection {
     // this collection may be notified as well.
     public void internal_notify_altered(DataObject object, Alteration alteration) {
         assert(internal_contains(object));
+#if BENCHMARK
+        BenchCounters.SignalCounts.hit("internal_notify_altered %s (%s)".printf(are_notifications_frozen() ? "frozen" : "LIVE", ((this is ViewCollection) ? "view " + BenchCounters.SignalNameKind.of(name) : "source")));
+#endif
         
         bool resort_occurred = dataset.resort_object(object, alteration);
         

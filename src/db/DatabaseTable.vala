@@ -407,6 +407,9 @@ public abstract class DatabaseTable {
     
     // Caller needs to bind value #1 before calling execute_update_by_id()
     private unowned Sqlite.Statement prepare_update_by_id(int64 id, string column, out Sqlite.Statement? own) {
+#if BENCHMARK
+        BenchCounters.SignalCounts.hit("sql UPDATE %s.%s".printf(table_name, column));
+#endif
         unowned Sqlite.Statement stmt = statement_of("UPDATE %s SET %s=? WHERE id=?".printf(table_name, column),
             out own);
         

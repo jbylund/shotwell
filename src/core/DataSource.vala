@@ -99,6 +99,9 @@ public abstract class DataSource : DataObject {
     }
     
     public override void notify_altered(Alteration alteration) {
+#if BENCHMARK
+        BenchCounters.SignalCounts.hit("source.notify_altered %s%s".printf(alteration.to_string(), (holding_tank != null) ? " (held)" : ""));
+#endif
         // re-route this to the SourceHoldingTank if held in one
         if (holding_tank != null) {
             holding_tank.internal_notify_altered(this, alteration);
@@ -121,6 +124,9 @@ public abstract class DataSource : DataObject {
     protected virtual void notify_unlinked() {
         assert(unlinked_from_collection != null && backlinks != null);
         
+#if BENCHMARK
+        BenchCounters.SignalCounts.hit("source.unlinked signal");
+#endif
         unlinked(unlinked_from_collection);
         
         // give the DataSource a chance to persist the link state, if any
@@ -434,8 +440,12 @@ public abstract class DataSource : DataObject {
         
         in_contact = true;
         for (int ctr = 0; ctr < subscribers.length; ctr++) {
-            if (subscribers[ctr] != null)
+            if (subscribers[ctr] != null) {
+#if BENCHMARK
+                BenchCounters.SignalCounts.hit("  subscriber view told of an alteration (%s)".printf(((subscribers[ctr].get_membership() is ViewCollection) ? "view " + BenchCounters.SignalNameKind.of(subscribers[ctr].get_membership().bench_name()) : "not in a view collection")));
+#endif
                 subscribers[ctr].notify_altered(alteration);
+            }
         }
         in_contact = false;
     }
