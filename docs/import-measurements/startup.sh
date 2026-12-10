@@ -109,7 +109,9 @@ run)
             pid=
             for _ in $(seq 400); do pid=$(pgrep -x shotwell | head -1 || true); [ -n "$pid" ] && break; sleep 0.02; done
             graph=(--call-graph dwarf,16384); [ "${PERF_MODE:-dwarf}" = fp ] && graph=(-g)
-            perf record -e cpu-clock -F 499 "${graph[@]}" -t "$pid" -o "$HOME_DIR/perf.data" > "$out/$tag.perf.log" 2>&1 &
+            # the main thread (-t), or every thread of the process (-p)
+            perf_target=(-t); [ "${PERF_ALL_THREADS:-0}" = 1 ] && perf_target=(-p)
+            perf record -e cpu-clock -F 499 "${graph[@]}" "${perf_target[@]}" "$pid" -o "$HOME_DIR/perf.data" > "$out/$tag.perf.log" 2>&1 &
             rec=$!
             wait $app || true
             kill -INT $rec; wait $rec || true
