@@ -197,9 +197,18 @@ public class Events.Branch : Sidebar.Branch {
             Alteration alteration = altered.get(object);
             
             if (alteration.has_detail("metadata", "time")) {
+                // the place of an entry depends on the start time only: an event that lost or gained photos
+                // after its first one, or whose end time changed, stays where it is
+                Events.EventEntry? placed = entry_map.get(event);
+                DateTime? start_time = event.get_start_time();
+                if (placed != null && same_time(placed.placed_start_time, start_time))
+                    continue;
+                
                 // can't merely re-sort the event because it might have moved to a new month or
                 // even a new year
                 move_event(event);
+                if (placed != null)
+                    placed.placed_start_time = start_time;
             } else if (alteration.has_detail("metadata", "name")) {
                 Events.EventEntry? entry = entry_map.get(event);
                 assert(entry != null);
@@ -208,6 +217,13 @@ public class Events.Branch : Sidebar.Branch {
                 entry.sidebar_tooltip_changed(event.get_name());
             }
         }
+    }
+    
+    private static bool same_time(DateTime? a, DateTime? b) {
+        if (a == null || b == null)
+            return a == null && b == null;
+        
+        return a.compare(b) == 0;
     }
     
     private void on_no_event_collection_altered() {
@@ -464,8 +480,12 @@ public class Events.EventEntry : Sidebar.SimplePageEntry, Sidebar.RenameableEntr
     Sidebar.InternalDropTargetEntry {
     private Event event;
     
+    // The start time that the entry was last placed by in the sidebar
+    public DateTime? placed_start_time = null;
+    
     public EventEntry(Event event) {
         this.event = event;
+        placed_start_time = event.get_start_time();
     }
     
     public Event get_event() {
