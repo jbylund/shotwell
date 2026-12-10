@@ -65,3 +65,7 @@ origin/joe/adjust-date-composite
 # Moving photos to an event: one proxy for each event the photos leave, not one for each photo (merge events after an undone
 # new event 13-19 s -> 1.2 s; fork PR #99 for upstream, composite copy with the merge modes of the screen, fork PR #100)
 origin/joe/merge-events-work
+
+# Flag: the progress dialog is brought up to date a hundred times, not once for each photo (10k photos at 50k 16-19 s -> 1.2 s;
+# fork PR #101 for upstream, composite copy with TAGSCREEN=flag, fork PR #102)
+origin/joe/flag-progress-work
