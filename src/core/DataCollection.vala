@@ -309,6 +309,10 @@ public class DataCollection {
         bool removed = dataset.remove(object);
         assert(removed);
         
+        // an alteration of an object that has left is of no use to the observers when the collection thaws
+        if (frozen_items_altered != null)
+            frozen_items_altered.unset(object);
+        
         object.internal_clear_membership();
     }
     
@@ -616,7 +620,8 @@ public class DataCollection {
             Gee.Map<DataObject, Alteration> copy = frozen_items_altered;
             frozen_items_altered = null;
             
-            notify_items_altered(copy);
+            if (copy.size > 0)
+                notify_items_altered(copy);
         }
         
         if (fire_ordering_changed) {

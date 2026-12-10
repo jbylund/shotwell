@@ -1287,6 +1287,15 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         return media_views.has_view_for_source(source);
     }
     
+    // The views of the tag's photos and videos tell their observers of the alterations of the photos in one call, at thaw
+    public void freeze_media_views() {
+        media_views.freeze_notifications();
+    }
+    
+    public void thaw_media_views() {
+        media_views.thaw_notifications();
+    }
+    
     public int get_sources_count() {
         return media_views.get_count();
     }
