@@ -1120,10 +1120,20 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         unlinking = false;
     }
     
+    // The photos and videos leave the library, and every tag that holds them, the tags below this one among them, is
+    // asked to break its own link (ContainerSourceCollection.on_contained_sources_unlinking). So the tag takes its own
+    // views away and leaves the tags below it alone, and no rows are touched: those are removed together afterwards
+    // (TagSourceCollection.sources_unlinked).
     public void break_link_many(Gee.Collection<DataSource> sources) {
         unlinking = true;
         
-        detach_many((Gee.Collection<LibraryPhoto>) sources);
+        Marker marker = media_views.start_marking();
+        foreach (DataSource source in sources) {
+            DataView? view = media_views.get_view_for_source((MediaSource) source);
+            if (view != null)
+                marker.mark(view);
+        }
+        media_views.remove_marked(marker);
         
         unlinking = false;
     }
