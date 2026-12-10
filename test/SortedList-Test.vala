@@ -423,6 +423,65 @@ void test_remove_all() {
     assert(list.is_empty);
 }
 
+// Items whose keys changed are put where the Comparator puts them, one at a time for a few and in one pass for many,
+// and the result says whether any moved
+void test_resort_items() {
+    Rand rand = new Rand.with_seed(77);
+    
+    foreach (int count in new int[] { 1, 6, 40, 300 }) {
+        foreach (int altered_count in new int[] { 0, 1, 2, 4, 5, 9, count / 2, count }) {
+            if (altered_count > count)
+                continue;
+            
+            foreach (bool shift_all in new bool[] { false, true }) {
+                // distinct keys, so every item has one place
+                SortedList<KeyedItem> list = new SortedList<KeyedItem>(compare_keys);
+                Gee.ArrayList<KeyedItem> items = new Gee.ArrayList<KeyedItem>();
+                for (int ctr = 0; ctr < count; ctr++) {
+                    KeyedItem item = new_item(ctr * 10);
+                    items.add(item);
+                    list.add(item);
+                }
+                
+                Gee.ArrayList<KeyedItem> before = new Gee.ArrayList<KeyedItem>();
+                before.add_all(items);
+                
+                // The altered items are the first ones. Every key is made a multiple of 1000 plus a number that is
+                // another for each altered item, so no two keys are equal and every item has one place.
+                Gee.ArrayList<KeyedItem> altered = new Gee.ArrayList<KeyedItem>();
+                for (int ctr = 0; ctr < count; ctr++) {
+                    KeyedItem item = items[ctr];
+                    if (ctr < altered_count) {
+                        int new_key = shift_all ? item.key + 3 : rand.int_range(0, count * 10);
+                        item.key = new_key * 1000 + ctr + 1;
+                        altered.add(item);
+                    } else {
+                        item.key = item.key * 1000;
+                    }
+                }
+                
+                Gee.ArrayList<KeyedItem> expected = new Gee.ArrayList<KeyedItem>();
+                expected.add_all(items);
+                expected.sort((a, b) => { return a.key - b.key; });
+                
+                bool order_changed = false;
+                for (int ctr = 0; ctr < count; ctr++) {
+                    if (expected[ctr] != before[ctr])
+                        order_changed = true;
+                }
+                
+                bool moved = list.resort_items(altered);
+                if (moved != order_changed)
+                    error("resort_items: count %d altered %d shift_all %s returned %s, order changed %s", count,
+                        altered_count, shift_all.to_string(), moved.to_string(), order_changed.to_string());
+                assert(list.size == count);
+                for (int ctr = 0; ctr < count; ctr++)
+                    assert(list.get_at(ctr) == expected[ctr]);
+            }
+        }
+    }
+}
+
 // Without a comparator the list is not sorted, and items are found by looking at all of them
 void test_remove_unsorted() {
     SortedList<KeyedItem> list = new SortedList<KeyedItem>();
@@ -500,6 +559,7 @@ void add_remove_tests() {
     Test.add_func("/sorted-list/remove-missing", test_remove_missing);
     Test.add_func("/sorted-list/remove-altered", test_remove_altered);
     Test.add_func("/sorted-list/remove-all", test_remove_all);
+    Test.add_func("/sorted-list/resort-items", test_resort_items);
     Test.add_func("/sorted-list/remove-unsorted", test_remove_unsorted);
     Test.add_func("/sorted-list/remove-reference-counts", test_remove_reference_counts);
 }

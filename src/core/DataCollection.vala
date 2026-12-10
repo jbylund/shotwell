@@ -533,9 +533,16 @@ public class DataCollection {
     public void internal_notify_altered(DataObject object, Alteration alteration) {
         assert(internal_contains(object));
         
-        bool resort_occurred = dataset.resort_object(object, alteration);
+        bool frozen = are_notifications_frozen();
         
-        if (are_notifications_frozen()) {
+        // frozen, the object is put in its place with the others altered, when the notifications thaw
+        bool resort_occurred = false;
+        if (frozen)
+            dataset.defer_resort(object, alteration);
+        else
+            resort_occurred = dataset.resort_object(object, alteration);
+        
+        if (frozen) {
             if (frozen_items_altered == null)
                 frozen_items_altered = new Gee.HashMap<DataObject, Alteration>();
             
@@ -634,8 +641,12 @@ public class DataCollection {
         if (notifies_frozen == 0)
             return;
         
-        if (--notifies_frozen == 0)
+        if (--notifies_frozen == 0) {
+            if (dataset.resort_deferred())
+                fire_ordering_changed = true;
+            
             notify_thawed();
+        }
     }
     
     public bool are_notifications_frozen() {
