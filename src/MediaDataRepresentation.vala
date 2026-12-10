@@ -87,6 +87,12 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
 
     protected virtual void notify_master_replaced(File old_file, File new_file) {
         master_replaced(old_file, new_file);
+        
+        // The collection that holds the source is told directly: a signal connection of the collection to each
+        // of its members costs a closure that takes the collection's whole list to disconnect again
+        MediaSourceCollection? collection = get_membership() as MediaSourceCollection;
+        if (collection != null)
+            collection.internal_master_replaced(this, old_file, new_file);
     }
     
     protected override void notify_altered(Alteration alteration) {
@@ -281,11 +287,24 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
         
         controller.begin();
         
+        // each event is told once of the media that leave it, and not once for each of them
+        Gee.HashMap<Event, Gee.ArrayList<MediaSource>> leaving = new Gee.HashMap<Event, Gee.ArrayList<MediaSource>>();
         foreach (MediaSource media in media_sources) {
             Event? old_event = media.get_event();
-            if (old_event != null)
-                old_event.detach(media);
+            if (old_event == null)
+                continue;
             
+            Gee.ArrayList<MediaSource>? from_event = leaving.get(old_event);
+            if (from_event == null) {
+                from_event = new Gee.ArrayList<MediaSource>();
+                leaving.set(old_event, from_event);
+            }
+            from_event.add(media);
+        }
+        foreach (Event old_event in leaving.keys)
+            old_event.detach_many(leaving.get(old_event));
+        
+        foreach (MediaSource media in media_sources) {
             media.set_event_id(event_id);
             media.event = event;
         }
@@ -297,9 +316,8 @@ public abstract class MediaSource : ThumbnailSource, Indexable {
 #endif
         }
         
-        Alteration alteration = new Alteration("metadata", "event");
-        foreach (MediaSource media in media_sources)
-            media.notify_altered(alteration);
+        DataSource.notify_altered_many((Gee.Collection<DataSource>) media_sources,
+            new Alteration("metadata", "event"));
         
         controller.commit();
     }
@@ -622,8 +640,6 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
             foreach (DataObject object in added) {
                 MediaSource media = (MediaSource) object;
                 
-                media.master_replaced.connect(on_master_replaced);
-                
                 ImportID import_id = media.get_import_id();
                 if (import_id.is_valid()) {
                     sorted_import_ids.add(import_id);
@@ -651,8 +667,6 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
                 
                 bool is_removed = by_master_file.unset(media.get_master_file());
                 assert(is_removed);
-                media.master_replaced.disconnect(on_master_replaced);
-                
                 ImportID import_id = media.get_import_id();
                 if (import_id.is_valid()) {
                     is_removed = import_rolls.remove(import_id, media);
@@ -676,7 +690,7 @@ public abstract class MediaSourceCollection : DatabaseSourceCollection {
         base.notify_contents_altered(added, removed);
     }
     
-    private void on_master_replaced(MediaSource media, File old_file, File new_file) {
+    public void internal_master_replaced(MediaSource media, File old_file, File new_file) {
         bool is_removed = by_master_file.unset(old_file);
         assert(is_removed);
         

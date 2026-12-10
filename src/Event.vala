@@ -359,6 +359,15 @@ public class Event : EventSource, ContainerSource, Proxyable, Indexable {
     
     // This is used by MediaSource to notify Event when it's joined.  Don't use this to manually attach a
     // a photo or video to an Event, use MediaSource.set_event().
+    // The view of the event's media tells its observers of the alterations of the media in one call, at thaw
+    public void freeze_view() {
+        view.freeze_notifications();
+    }
+    
+    public void thaw_view() {
+        view.thaw_notifications();
+    }
+    
     public void attach(MediaSource source) {
         view.add(new ThumbnailView(source));
     }

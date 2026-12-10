@@ -39,6 +39,62 @@ public class TagSourceCollection : ContainerSourceCollection {
         return fetch_for_source((MediaSource) source);
     }
     
+    // The photos and videos that leave the library have left every tag: their rows go together, one statement for each
+    // of them, whatever the number of tags that held them. (The tags do not remove the rows of sources they unlink.)
+    protected override void sources_unlinked(Gee.Collection<DataSource> held) {
+        TagMedia[] media = new TagMedia[held.size];
+        int index = 0;
+        foreach (DataSource source in held)
+            media[index++] = Tag.media_of((MediaSource) source);
+        
+        try {
+            TagTable.get_instance().remove_all_memberships_of(media);
+        } catch (DatabaseError err) {
+            AppWindow.database_error(err);
+        }
+    }
+    
+    // The photos and videos that return to the library return to every tag that held them: the rows of each of them are
+    // stored together, one for each tag that no tag below it holds. (The tags do not store the rows of sources they relink.)
+    protected override void sources_relinked(Gee.Collection<DataSource> held) {
+        Gee.ArrayList<TagID?> tag_ids = new Gee.ArrayList<TagID?>();
+        Gee.ArrayList<TagMedia?> media = new Gee.ArrayList<TagMedia?>();
+        foreach (DataSource source in held) {
+            Gee.List<Tag>? tags = fetch_for_source((MediaSource) source);
+            if (tags == null)
+                continue;
+            
+            // a tag whose parent holds the photo too is terminal; the parent is not
+            Gee.HashSet<Tag> parents = new Gee.HashSet<Tag>();
+            foreach (Tag tag in tags) {
+                Tag? parent = tag.get_hierarchical_parent();
+                if (parent != null)
+                    parents.add(parent);
+            }
+            
+            TagMedia item = Tag.media_of((MediaSource) source);
+            foreach (Tag tag in tags) {
+                if (!parents.contains(tag)) {
+                    tag_ids.add(tag.get_tag_id());
+                    media.add(item);
+                }
+            }
+        }
+        
+        TagID[] ids = new TagID[tag_ids.size];
+        TagMedia[] items = new TagMedia[media.size];
+        for (int index = 0; index < ids.length; index++) {
+            ids[index] = tag_ids.get(index);
+            items[index] = media.get(index);
+        }
+        
+        try {
+            TagTable.get_instance().add_memberships_of(ids, items);
+        } catch (DatabaseError err) {
+            AppWindow.database_error(err);
+        }
+    }
+    
     public override ContainerSource? convert_backlink_to_container(SourceBacklink backlink) {
         TagID tag_id = TagID(backlink.instance_id);
         Tag? result = null;
@@ -107,10 +163,23 @@ public class TagSourceCollection : ContainerSourceCollection {
     
     // Returns a sorted set of all Tags associated with the media source (ascending by name).
     //
-    // NOTE: As an optimization, this returns the list that is maintained by Tags.global.
-    // Do NOT modify this list.
+    // NOTE: The set is built when it is asked for and kept until the tags of the source or a name change, so that
+    // a photo that is added to or removed from a tag does not have its set sorted again each time.
+    // Do NOT modify this set.
     public Gee.SortedSet<Tag>? fetch_sorted_for_source(MediaSource photo) {
-        return sorted_source_map.get(photo);
+        Gee.SortedSet<Tag>? sorted_tags = sorted_source_map.get(photo);
+        if (sorted_tags != null)
+            return sorted_tags;
+        
+        Gee.List<Tag>? tags = source_map.get(photo);
+        if (tags == null)
+            return null;
+        
+        sorted_tags = new Gee.TreeSet<Tag>(Tag.compare_names);
+        sorted_tags.add_all(tags);
+        sorted_source_map.set(photo, sorted_tags);
+        
+        return sorted_tags;
     }
     
     // Returns null if not Tag with name exists.
@@ -245,14 +314,7 @@ public class TagSourceCollection : ContainerSourceCollection {
             bool is_added = tags.add(tag);
             assert(is_added);
             
-            Gee.SortedSet<Tag>? sorted_tags = sorted_source_map.get(source);
-            if (sorted_tags == null) {
-                sorted_tags = new Gee.TreeSet<Tag>(Tag.compare_names);
-                sorted_source_map.set(source, sorted_tags);
-            }
-            
-            is_added = sorted_tags.add(tag);
-            assert(is_added);
+            sorted_source_map.unset(source);
         }
         
         base.notify_container_contents_added(container, added, relinking);
@@ -273,14 +335,7 @@ public class TagSourceCollection : ContainerSourceCollection {
             if (tags.size == 0)
                 source_map.unset(source);
             
-            Gee.SortedSet<Tag>? sorted_tags = sorted_source_map.get(source);
-            assert(sorted_tags != null);
-            
-            is_removed = sorted_tags.remove(tag);
-            assert(is_removed);
-            
-            if (sorted_tags.size == 0)
-                sorted_source_map.unset(source);
+            sorted_source_map.unset(source);
         }
         
         base.notify_container_contents_removed(container, removed, unlinking);
@@ -702,6 +757,12 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     
     // Returns a Tag for the path, creating a new empty one if it does not already exist.
     // path should have already been prepared by prep_tag_name.
+#if BENCHMARK
+    public ViewCollection benchmark_media_views() {
+        return media_views;
+    }
+#endif
+    
     public static Tag for_path(string name) {
         Tag? tag = global.fetch_by_name(name, true);
         if (tag == null) {
@@ -1100,10 +1161,20 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         unlinking = false;
     }
     
+    // The photos and videos leave the library, and every tag that holds them, the tags below this one among them, is
+    // asked to break its own link (ContainerSourceCollection.on_contained_sources_unlinking). So the tag takes its own
+    // views away and leaves the tags below it alone, and no rows are touched: those are removed together afterwards
+    // (TagSourceCollection.sources_unlinked).
     public void break_link_many(Gee.Collection<DataSource> sources) {
         unlinking = true;
         
-        detach_many((Gee.Collection<LibraryPhoto>) sources);
+        Marker marker = media_views.start_marking();
+        foreach (DataSource source in sources) {
+            DataView? view = media_views.get_view_for_source((MediaSource) source);
+            if (view != null)
+                marker.mark(view);
+        }
+        media_views.remove_marked(marker);
         
         unlinking = false;
     }
@@ -1152,8 +1223,13 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
                     view_list.add(new ThumbnailView(source));
             }
             
-            if (view_list.size > 0)
+            if (view_list.size > 0) {
+                // the tags above gain the sources the way this tag does
+                bool was_relinking = attach_to.relinking;
+                attach_to.relinking = relinking;
                 attach_to.media_views.add_many(view_list);
+                attach_to.relinking = was_relinking;
+            }
 
             attach_to = attach_to.get_hierarchical_parent();
         }
@@ -1287,6 +1363,15 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         return media_views.has_view_for_source(source);
     }
     
+    // The views of the tag's photos and videos tell their observers of the alterations of the photos in one call, at thaw
+    public void freeze_media_views() {
+        media_views.freeze_notifications();
+    }
+    
+    public void thaw_media_views() {
+        media_views.thaw_notifications();
+    }
+    
     public int get_sources_count() {
         return media_views.get_count();
     }
@@ -1346,7 +1431,7 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         in_contents_altered = false;
     }
     
-    private static TagMedia media_of(MediaSource source) {
+    internal static TagMedia media_of(MediaSource source) {
         return TagMedia((source.get_typename() == Video.TYPENAME) ? TagTable.VIDEO : TagTable.PHOTO,
             source.get_instance_id());
     }
@@ -1378,6 +1463,11 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     // it holds it, and what a tag holds is its own rows and those of the tags below it. So a photo or video that this tag
     // gains gets a row for the tag unless a child has it, and takes the row of the tag's parent away.
     private void store_memberships(Gee.Collection<MediaSource> sources) {
+        // sources that return to the library return to every tag that held them, and their rows are stored together
+        // (TagSourceCollection.sources_relinked)
+        if (relinking)
+            return;
+        
         Tag? parent = get_hierarchical_parent();
         Gee.ArrayList<MediaSource> own = new Gee.ArrayList<MediaSource>();
         Gee.ArrayList<MediaSource> parents = new Gee.ArrayList<MediaSource>();
@@ -1400,6 +1490,11 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     // A photo or video that this tag loses has no row for it, and the tag's parent, which still holds it, gets one unless
     // another tag below the parent has it.
     private void forget_memberships(Gee.Collection<MediaSource> sources) {
+        // sources that leave the library leave every tag, and the rows of all of them are removed together
+        // (TagSourceCollection.sources_unlinking)
+        if (unlinking)
+            return;
+        
         try {
             TagTable.get_instance().remove_memberships(row.tag_id, media_of_all(sources));
         } catch (DatabaseError err) {

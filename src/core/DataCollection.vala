@@ -109,6 +109,11 @@ public class DataCollection {
     private int64 object_ordinal_generator = 0;
     private int notifies_frozen = 0;
     private Gee.HashMap<DataObject, Alteration> frozen_items_altered = null;
+    // The last merge of two alterations of an object while frozen. Alterations are immutable, and the objects of a
+    // collection are mostly altered in the same way one after the other, so the same merge comes again.
+    private Alteration? merged_from = null;
+    private Alteration? merged_with = null;
+    private Alteration? merged_to = null;
     private bool fire_ordering_changed = false;
     
     // When this signal has been fired, the added items are part of the collection
@@ -309,7 +314,27 @@ public class DataCollection {
         bool removed = dataset.remove(object);
         assert(removed);
         
+        // an alteration of an object that has left is of no use to the observers when the collection thaws
+        if (frozen_items_altered != null)
+            frozen_items_altered.unset(object);
+        
         object.internal_clear_membership();
+    }
+    
+    private void internal_remove_many(Gee.Collection<DataObject> objects) {
+        if (objects.size == 0)
+            return;
+        
+        bool removed = dataset.remove_many(objects);
+        assert(removed);
+        
+        foreach (DataObject object in objects) {
+            // an alteration of an object that has left is of no use to the observers when the collection thaws
+            if (frozen_items_altered != null)
+                frozen_items_altered.unset(object);
+            
+            object.internal_clear_membership();
+        }
     }
     
     // Returns false if item is already part of the collection.
@@ -431,8 +456,9 @@ public class DataCollection {
         // freeze the marker before signalling, so it doesn't remove all its items
         marker.freeze();
         
-        // remove everything in the marked list
+        // remove everything in the marked list, all of it from the set in one call
         Gee.ArrayList<DataObject> skipped = null;
+        Gee.ArrayList<DataObject> present = new Gee.ArrayList<DataObject>();
         foreach (DataObject object in marker.marked) {
             // although marker should track items already removed, catch it here as well
             if (!internal_contains(object)) {
@@ -446,8 +472,10 @@ public class DataCollection {
                 continue;
             }
             
-            internal_remove(object);
+            present.add(object);
         }
+        
+        internal_remove_many(present);
         
         if (skipped != null)
             marker.marked.remove_all(skipped);
@@ -515,7 +543,7 @@ public class DataCollection {
             // new one, otherwise set the supplied one
             Alteration? current = frozen_items_altered.get(object);
             if (current != null)
-                current = current.compress(alteration);
+                current = compress_cached(current, alteration);
             else
                 current = alteration;
             
@@ -530,6 +558,18 @@ public class DataCollection {
             notify_ordering_changed();
         
         notify_items_altered(get_alteration_singleton(object, alteration));
+    }
+    
+    private Alteration compress_cached(Alteration current, Alteration alteration) {
+        if (merged_to != null && (merged_from == current || merged_from.equals(current))
+            && (merged_with == alteration || merged_with.equals(alteration)))
+            return merged_to;
+        
+        merged_to = current.compress(alteration);
+        merged_from = current;
+        merged_with = alteration;
+        
+        return merged_to;
     }
     
     public Value? get_property(string name) {
@@ -616,7 +656,8 @@ public class DataCollection {
             Gee.Map<DataObject, Alteration> copy = frozen_items_altered;
             frozen_items_altered = null;
             
-            notify_items_altered(copy);
+            if (copy.size > 0)
+                notify_items_altered(copy);
         }
         
         if (fire_ordering_changed) {

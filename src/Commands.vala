@@ -2380,7 +2380,8 @@ public class TrashUntrashPhotosCommand : PageCommand {
         
         ProgressDialog dialog = new ProgressDialog(AppWindow.get_instance(),
             to_trash ? _("Moving Photos to Trash") : _("Restoring Photos From Trash"));
-        dialog.update_display_every((sources.size / 5).clamp(2, 10));
+        // every half percent: a smooth bar, and the event loop runs about 200 times however many photos there are
+        dialog.update_display_every(int.max(1, sources.size / 200));
         
         return dialog;
     }
@@ -2417,9 +2418,28 @@ public class TrashUntrashPhotosCommand : PageCommand {
             dialog.close();
     }
     
+    // The views of the tags and events that hold the sources are frozen while they go to the trash: each source is altered
+    // for the flag, the event and the event's own change, and every one of those would otherwise reach every view of the
+    // source one by one. They are told once for all the sources, at thaw, of those that are still in them.
     private void trash(ProgressMonitor? monitor) {
         int ctr = 0;
         int count = sources.size;
+        
+        Gee.HashSet<Tag> tags = new Gee.HashSet<Tag>();
+        Gee.HashSet<Event> events = new Gee.HashSet<Event>();
+        foreach (MediaSource source in sources) {
+            Gee.List<Tag>? source_tags = Tag.global.fetch_for_source(source);
+            if (source_tags != null)
+                tags.add_all(source_tags);
+            
+            Event? event = source.get_event();
+            if (event != null)
+                events.add(event);
+        }
+        foreach (Tag tag in tags)
+            tag.freeze_media_views();
+        foreach (Event event in events)
+            event.freeze_view();
         
         LibraryPhoto.global.transaction_controller.begin();
         Video.global.transaction_controller.begin();
@@ -2432,6 +2452,11 @@ public class TrashUntrashPhotosCommand : PageCommand {
         
         LibraryPhoto.global.transaction_controller.commit();
         Video.global.transaction_controller.commit();
+        
+        foreach (Tag tag in tags)
+            tag.thaw_media_views();
+        foreach (Event event in events)
+            event.thaw_view();
     }
     
     private void untrash(ProgressMonitor? monitor) {

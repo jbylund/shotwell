@@ -23,12 +23,15 @@ public class Folders.Branch : Sidebar.Branch {
             
             // monitor
             sources.contents_altered.connect(on_media_contents_altered);
+            sources.master_file_replaced.connect(on_master_source_replaced);
         }
     }
     
     ~Branch() {
-        foreach (MediaSourceCollection sources in MediaCollectionRegistry.get_instance().get_all())
+        foreach (MediaSourceCollection sources in MediaCollectionRegistry.get_instance().get_all()) {
             sources.contents_altered.disconnect(on_media_contents_altered);
+            sources.master_file_replaced.disconnect(on_master_source_replaced);
+        }
     }
     
     private static int comparator(Sidebar.Entry a, Sidebar.Entry b) {
@@ -55,17 +58,13 @@ public class Folders.Branch : Sidebar.Branch {
     
     private void on_media_contents_altered(Gee.Iterable<DataObject>? added, Gee.Iterable<DataObject>? removed) {
         if (added != null) {
-            foreach (DataObject object in added) {
+            foreach (DataObject object in added)
                 add_entry((MediaSource) object);
-                ((MediaSource) object).master_replaced.connect(on_master_source_replaced);
-            }
         }
         
         if (removed != null) {
-            foreach (DataObject object in removed) {
+            foreach (DataObject object in removed)
                 remove_entry(((MediaSource) object).get_file());
-                ((MediaSource) object).master_replaced.disconnect(on_master_source_replaced);
-            }
         }
     }
     
