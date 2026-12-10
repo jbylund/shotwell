@@ -75,11 +75,36 @@ The first single runs (300k heavy, 10k photos) looked 5-10x slower than base. Ta
 
 Ranges overlap. This does not show S3 slower than base for trash or undo trash, and does not show it faster. What did measurably change: untag is +20 ms at 6k (+30 ms at 10k) because it now deletes rows (about 3 ms per 1,000 rows); it is 40-60 ms against 10 s for undo untag, which is the same in base (about 10 s at 6k, 28 s at 10k: pre-existing, outside this change).
 
-Still to do for definition 5: trash and undo at 10,000 and at 1,000,000 heavy need a way to cut the variance first (a quiet loop: the monitor off, `MONITOR=0`, is the first thing to try) and 3 interleaved runs; until then the claim for trash/undo is "no difference seen, variance too large to say". The stop condition is therefore not shown to hold, and not shown not to.
+**With the directory monitor off (`MONITOR=0`) the runs are repeatable and S3 is not slower.** The variance above came with the monitor on. Prediction before measuring: undo no longer rewrites the lists, so undo trash should drop; trash and undo untag should not move; untag pays for deleting rows.
+
+300k heavy, 3,000 photos, 2 interleaved rounds (ms until idle):
+
+| Operation | base | S3 | Change |
+|---|---|---|---|
+| trash | 2,898 / 2,803 | 2,148 / 2,076 | -26% |
+| undo trash | 2,777 / 2,332 | 697 / 736 | -70% |
+| undo untag | 2,216 / 2,238 | 2,119 / 2,058 | -5% |
+| untag | 25 / 25 | 37 / 32 | +10 ms |
+
+1,000,000 heavy, 10,000 photos, 2 interleaved rounds (ms until idle; start-up `import_start_s` of the same runs: base 30.9 / 30.4, S3 23.2 / 24.6):
+
+| Operation | base | S3 | Change |
+|---|---|---|---|
+| tag | 591 / 590 | 601 / 656 | +2% to +11% (noise range; re-check) |
+| trash | 13,089 / 13,964 | 10,645 / 11,531 | -18% |
+| undo trash | 11,028 / 12,228 | 2,477 / 2,859 | -77% |
+| undo untag | 29,618 / 29,885 | 27,870 / 28,259 | -6% |
+| untag | 69 / 64 | 86 / 100 | +17 to +36 ms |
+
+Agreed with the prediction: undo trash fell (the lists are not rewritten); trash fell a little; untag costs the row deletes (tens of ms). Nothing is slower at 1M heavy except untag by tens of milliseconds, and tag within noise.
+
+What is left, in seconds, at 1M heavy, and what it is: **undo untag 28 s and trash 11 s** are in base too (13 s and 29 s). They are the progress dialog spinning the main loop and the views and thumbnails of each photo, not tag storage: the S3 writers take 0.2-0.3 s of them (counters, removed). They are not part of this round.
+
+So the stop condition (a step makes undo slower at 1,000,000 heavy photos) does not hold: undo trash is 4x faster, undo untag the same.
 
 ## Not done yet
 
-- Trash / undo trash at 10k and 1M heavy with the variance cut (see above); `TAGN=n` sets the number of photos of the probe.
+- The ops table at 100k and light, and a third interleaved round (the 1M table has 2 rounds; `TAGN=n` sets the probe size, `MONITOR=0` gives repeatable runs).
 - Finish compare.sh (3 rounds; 28 of 42 start-up lines; 4 ops lines at the time of writing); medians with base in every comparison; peak memory.
 - Search with tag text (composite-search-before-after.md cases): predicted no change, not measured.
 - Report on what start-up still builds for tags (L2/L3) and ASK the owner before changing it.
