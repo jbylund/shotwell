@@ -1378,14 +1378,12 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
 
         prev_events = new Gee.HashMap<Dateable, Event?>();
 
-        // this should be replaced by a first function when we migrate to Gee's List
+        // the event of each photo, for the undo
         foreach (DataView view in iter) {
             prev_events.set(view.get_source() as Dateable, ((MediaSource) view.get_source()).get_event());
             
-            if (new_time == null) {
+            if (new_time == null)
                 new_time = get_base_time((Dateable)view.get_source()).add_seconds(time_shift);
-                break;
-            }
         }
 
         old_times = new Gee.HashMap<Dateable, DateTime?>();
@@ -1400,17 +1398,31 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
         return exposure_time;
     }
 
+    // A photo that has no event gets the one of its day, or a new one. (A photo that has an event keeps it.) The events
+    // are collected once, and an event made for a photo is among them for the photos after it.
     private void continue_execute() {
-        ViewCollection all_events = new ViewCollection("tmp");
-
+        ViewCollection? all_events = null;
         foreach (Dateable d in prev_events.keys) {
+            MediaSource media = (MediaSource) d;
+            if (media.get_event() != null)
+                continue;
+            
+            if (all_events == null) {
+                all_events = new ViewCollection("tmp");
+                Gee.ArrayList<DataView> views = new Gee.ArrayList<DataView>();
                 foreach (DataObject dobj in Event.global.get_all()) {
-                Event event = dobj as Event;
-                if (event != null) {
-                    all_events.add(new EventView(event));
+                    Event? event = dobj as Event;
+                    if (event != null)
+                        views.add(new EventView(event));
                 }
+                all_events.add_many(views);
             }
-            Event.generate_single_event(d, all_events, null);
+            
+            Event.generate_single_event(media, all_events, null);
+            
+            Event? made = media.get_event();
+            if (made != null && !all_events.has_view_for_source(made))
+                all_events.add(new EventView(made));
         }
     }
 
@@ -1434,6 +1446,7 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
     public override void undo() {
         error_list = new Gee.ArrayList<Dateable>();
         base.undo();
+        restore_events();
 
         if (error_list.size > 0) {
             multiple_object_error_dialog.begin(error_list, 
@@ -1469,16 +1482,6 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
             old_times.set(dateable, dateable.get_exposure_time());
             set_time(dateable, new_time);
         }
-
-        ViewCollection all_events = new ViewCollection("tmp");
-
-        foreach (DataObject dobj in Event.global.get_all()) {
-            Event event = dobj as Event;
-            if (event != null) {
-                all_events.add(new EventView(event));
-            }
-        }
-        Event.generate_single_event(dateable, all_events, null);
     }
 
     public override void undo_on_source(DataSource source) {
@@ -1490,8 +1493,46 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
         } else {
             set_time(photo, photo.get_exposure_time().add_seconds(-1 * time_shift));
         }
+    }
+    
+    // The photos go back to the events they were in, the photos of each event in one call.
+    private void restore_events() {
+        Gee.HashMap<Event, Gee.ArrayList<MediaSource>> back = new Gee.HashMap<Event, Gee.ArrayList<MediaSource>>();
+        Gee.ArrayList<MediaSource> to_none = new Gee.ArrayList<MediaSource>();
+        foreach (Dateable d in prev_events.keys) {
+            MediaSource media = (MediaSource) d;
+            Event? before = prev_events.get(d);
+            if (media.get_event() == before)
+                continue;
+            
+            if (before == null) {
+                to_none.add(media);
+                continue;
+            }
+            
+            Gee.ArrayList<MediaSource>? list = back.get(before);
+            if (list == null) {
+                list = new Gee.ArrayList<MediaSource>();
+                back.set(before, list);
+            }
+            list.add(media);
+        }
         
-        ((MediaSource) source).set_event(prev_events.get(source as Dateable));
+        foreach (Event event in back.keys)
+            event.establish_link_many((Gee.Collection<DataSource>) back.get(event));
+        
+        if (to_none.size > 0) {
+            Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
+            Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
+            MediaSourceCollection.filter_media(to_none, photos, videos);
+            
+            try {
+                MediaSource.set_many_to_event(photos, null, LibraryPhoto.global.transaction_controller);
+                MediaSource.set_many_to_event(videos, null, Video.global.transaction_controller);
+            } catch (Error err) {
+                AppWindow.error_message("%s".printf(err.message));
+            }
+        }
     }
 }
 
