@@ -10,6 +10,8 @@ private double process_cpu_ms() {
     return now.tv_sec * 1000.0 + now.tv_nsec / 1000000.0;
 }
 
+private double last_op_until_idle_ms = 0;
+
 private string time_tag_op(string name, Gee.ArrayList<string> lines, VoidFunc fn) {
     double cpu0 = process_cpu_ms();
     int64 t0 = get_monotonic_time();
@@ -21,6 +23,7 @@ private string time_tag_op(string name, Gee.ArrayList<string> lines, VoidFunc fn
         MainContext.default().iteration(true);
     int64 t2 = get_monotonic_time();
     lines.add("\"%s\": [%.1f, %.1f, %.1f]".printf(name, (t1 - t0) / 1000.0, (t2 - t0) / 1000.0, process_cpu_ms() - cpu0));
+    last_op_until_idle_ms = (t2 - t0) / 1000.0;
 
     return name;
 }
@@ -122,6 +125,181 @@ private int tag_memberships() {
     }
     
     return pairs;
+}
+
+// The commands that the first screen does not run, each with its undo, in the order of how little they cost, and the
+// run stops after the first that takes longer than SHOTWELL_BENCHMARK_OUTLIER_MS (default 6000), so that it is the one
+// to look at. Counts before, with and after the undo are on the "checks" lines.
+private bool outlier(Gee.ArrayList<string> lines, string name) {
+    string? limit = Environment.get_variable("SHOTWELL_BENCHMARK_OUTLIER_MS");
+    double max_ms = (limit != null) ? double.parse(limit) : 6000.0;
+    if (last_op_until_idle_ms <= max_ms)
+        return false;
+
+    lines.add("\"stopped after\": \"%s\"".printf(name));
+
+    return true;
+}
+
+private void run_commands_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSource> sources,
+    Gee.ArrayList<DataView> views, Gee.ArrayList<DataView> event_views, Tag? biggest) {
+    CommandManager manager = AppWindow.get_command_manager();
+
+    // the event with the most of the photos, another event, a tag of about a thousand photos
+    Gee.HashMap<Event, int> in_event = new Gee.HashMap<Event, int>();
+    foreach (MediaSource source in sources) {
+        Event? event = source.get_event();
+        if (event != null)
+            in_event.set(event, in_event.has_key(event) ? in_event.get(event) + 1 : 1);
+    }
+    Event? largest_event = null;
+    foreach (Event event in in_event.keys) {
+        if (largest_event == null || in_event.get(event) > in_event.get(largest_event))
+            largest_event = event;
+    }
+    Event? other_event = null;
+    foreach (Event event in in_event.keys) {
+        if (event != largest_event) {
+            other_event = event;
+
+            break;
+        }
+    }
+    Tag? mid_tag = null;
+    Tag? other_tag = null;
+    foreach (DataObject object in Tag.global.get_all()) {
+        Tag candidate = (Tag) object;
+        if (candidate == biggest || candidate.get_path().has_prefix("/BenchTag") || candidate.get_path().has_prefix("BenchTag"))
+            continue;
+
+        if (other_tag == null)
+            other_tag = candidate;
+        if (mid_tag == null || (candidate.get_sources_count() - 1000).abs() < (mid_tag.get_sources_count() - 1000).abs())
+            mid_tag = candidate;
+    }
+    lines.add("\"commands screen: events of the photos, photos of the tag of about a thousand\": [%d, %d]".printf(
+        in_event.size, (mid_tag != null) ? mid_tag.get_sources_count() : 0));
+
+    // move the photos to another event
+    if (other_event != null) {
+        Event target = other_event;
+        int before = target.get_media_count();
+        time_tag_op("set event 10k", lines, () => { manager.execute(new SetEventCommand(views, target)); });
+        int with_them = target.get_media_count();
+        if (outlier(lines, "set event 10k"))
+            return;
+        time_tag_op("undo set event 10k", lines, () => { manager.undo(); });
+        lines.add("\"set event checks: photos of the target event before, with, after undo\": [%d, %d, %d]".printf(
+            before, with_them, target.get_media_count()));
+        if (outlier(lines, "undo set event 10k"))
+            return;
+    }
+
+    // title and comment of many photos
+    time_tag_op("edit titles 10k", lines, () => { manager.execute(new EditMultipleTitlesCommand(sources, "Screen title")); });
+    if (outlier(lines, "edit titles 10k"))
+        return;
+    time_tag_op("undo edit titles 10k", lines, () => { manager.undo(); });
+    if (outlier(lines, "undo edit titles 10k"))
+        return;
+    time_tag_op("edit comments 10k", lines, () => { manager.execute(new EditMultipleCommentsCommand(sources, "Screen comment")); });
+    if (outlier(lines, "edit comments 10k"))
+        return;
+    time_tag_op("undo edit comments 10k", lines, () => { manager.undo(); });
+    if (outlier(lines, "undo edit comments 10k"))
+        return;
+
+    // the largest event
+    if (largest_event != null) {
+        Event victim = largest_event;
+        time_tag_op("rename event", lines, () => { manager.execute(new RenameEventCommand(victim, "Screen event")); });
+        time_tag_op("undo rename event", lines, () => { manager.undo(); });
+        time_tag_op("edit event comment", lines, () => { manager.execute(new EditEventCommentCommand(victim, "Screen")); });
+        time_tag_op("undo edit event comment", lines, () => { manager.undo(); });
+        if (outlier(lines, "event"))
+            return;
+
+        MediaSource? key = null;
+        foreach (MediaSource source in sources) {
+            if (source.get_event() == victim) {
+                key = source;
+
+                break;
+            }
+        }
+        if (key != null) {
+            MediaSource new_key = key;
+            time_tag_op("set key photo", lines, () => { manager.execute(new SetKeyPhotoCommand(victim, new_key)); });
+            time_tag_op("undo set key photo", lines, () => { manager.undo(); });
+        }
+    }
+
+    // a tag made of the photos, a tag of a thousand photos renamed and deleted, the biggest tag moved
+    int pairs_before = tag_memberships();
+    time_tag_op("add tags 10k (new tag)", lines, () => {
+        manager.execute(new AddTagsCommand(new string[] { "/BenchTagCmd" }, sources));
+    });
+    int pairs_with = tag_memberships();
+    if (outlier(lines, "add tags 10k (new tag)"))
+        return;
+    time_tag_op("undo add tags 10k", lines, () => { manager.undo(); });
+    lines.add("\"add tags checks: photo-tag pairs before, with, after undo\": [%d, %d, %d]".printf(pairs_before, pairs_with,
+        tag_memberships()));
+    if (outlier(lines, "undo add tags 10k"))
+        return;
+
+    if (mid_tag != null) {
+        Tag victim = mid_tag;
+        time_tag_op("rename mid tag", lines, () => { manager.execute(new RenameTagCommand(victim, "ScreenMid")); });
+        time_tag_op("undo rename mid tag", lines, () => { manager.undo(); });
+        time_tag_op("delete mid tag", lines, () => { manager.execute(new DeleteTagCommand(victim)); });
+        time_tag_op("undo delete mid tag", lines, () => { manager.undo(); });
+        if (outlier(lines, "mid tag"))
+            return;
+    }
+    if (biggest != null && other_tag != null) {
+        Tag moved = biggest;
+        string under = other_tag.get_path();
+        int pairs_reparent_before = tag_memberships();
+        int tags_before = Tag.global.get_count();
+        time_tag_op("reparent biggest tag", lines, () => { manager.execute(new ReparentTagCommand(moved, under)); });
+        int pairs_reparented = tag_memberships();
+        int tags_reparented = Tag.global.get_count();
+        if (outlier(lines, "reparent biggest tag"))
+            return;
+        time_tag_op("undo reparent biggest tag", lines, () => { manager.undo(); });
+        lines.add("\"reparent checks: photo-tag pairs before, moved, after undo; tags before, moved, after undo\": [%d, %d, %d, %d, %d, %d]".printf(
+            pairs_reparent_before, pairs_reparented, tag_memberships(), tags_before, tags_reparented, Tag.global.get_count()));
+        if (outlier(lines, "undo reparent biggest tag"))
+            return;
+    }
+
+    // transformations of the photos
+    time_tag_op("rotate 10k", lines, () => {
+        manager.execute(new RotateMultipleCommand(views, Rotation.CLOCKWISE, "Rotate", "", "Rotating", "Undoing Rotate"));
+    });
+    if (outlier(lines, "rotate 10k"))
+        return;
+    time_tag_op("undo rotate 10k", lines, () => { manager.undo(); });
+    if (outlier(lines, "undo rotate 10k"))
+        return;
+    time_tag_op("revert 10k", lines, () => { manager.execute(new RevertMultipleCommand(views)); });
+    if (outlier(lines, "revert 10k"))
+        return;
+    time_tag_op("undo revert 10k", lines, () => { manager.undo(); });
+    if (outlier(lines, "undo revert 10k"))
+        return;
+
+    Gee.ArrayList<DataView> some = new Gee.ArrayList<DataView>();
+    foreach (DataView view in views) {
+        some.add(view);
+        if (some.size == 1000)
+            break;
+    }
+    time_tag_op("enhance 1k", lines, () => { manager.execute(new EnhanceMultipleCommand(some)); });
+    if (outlier(lines, "enhance 1k"))
+        return;
+    time_tag_op("undo enhance 1k", lines, () => { manager.undo(); });
 }
 
 // More of what a user does on a large library (SHOTWELL_BENCHMARK_TAGSCREEN=1), each with its undo, on the photos of the
@@ -267,6 +445,12 @@ private void run_ops_screen(Gee.ArrayList<string> lines, Gee.ArrayList<MediaSour
         }
         lines.add("\"adjust date checks: shifted by an hour, photos with an event changed by do (the 100 without one get one), times restored, events not restored after undo\": [%d, %d, %d, %d]".printf(
             time_moved, event_changed_by_do, time_restored, event_lost));
+        
+        return;
+    }
+    
+    if (Environment.get_variable("SHOTWELL_BENCHMARK_TAGSCREEN") == "cmds") {
+        run_commands_screen(lines, sources, views, event_views, biggest);
         
         return;
     }
