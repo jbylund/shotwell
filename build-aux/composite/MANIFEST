@@ -84,3 +84,9 @@ origin/joe/duplicate-spin-throttle
 
 # Marking photos dirty for the metadata writer tells the collections once (rename of the biggest tag, 85k photos at 200k: 3.5 s -> 1.6 s; fork PR #109)
 origin/joe/metadata-dirty-freeze
+
+# A quiet log: no seat, an event comment that is none (fork PR #110)
+origin/joe/quiet-background
+
+# Reparent a tag: attach and detach the photos together, 7.3 s -> 1.9 s for the biggest tag at 50k (fork PR #111)
+origin/joe/reparent-batch
