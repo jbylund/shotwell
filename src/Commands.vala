@@ -1881,8 +1881,7 @@ public class ReparentTagCommand : PageCommand {
             
             assert(Tag.global.exists(child_path));
             
-            foreach (MediaSource s in child_structure.get(child_subpath))
-                Tag.for_path(child_path).attach(s);
+            Tag.for_path(child_path).attach_many(child_structure.get(child_subpath));
         }
     }
     
@@ -1892,10 +1891,7 @@ public class ReparentTagCommand : PageCommand {
         
         assert(Tag.global.exists(path));
         
-        Tag tag = Tag.for_path(path);
-        
-        foreach (MediaSource s in sources_in_play)
-            tag.attach(s);
+        Tag.for_path(path).attach_many(sources_in_play);
     }
     
     private void save_before_state() {
@@ -1988,9 +1984,13 @@ public class ReparentTagCommand : PageCommand {
             } else {
                 Gee.Set<MediaSource> starting_sources = new Gee.HashSet<MediaSource>();
                 starting_sources.add_all(t.get_sources());
+                Gee.ArrayList<MediaSource> extra = new Gee.ArrayList<MediaSource>();
                 foreach (MediaSource source in starting_sources)
                     if (!(existing_dest_child_structure.get(child_subpath).contains(source)))
-                        t.detach(source);
+                        extra.add(source);
+                
+                if (extra.size > 0)
+                    t.detach_many(extra);
             }
         }
         
@@ -2075,15 +2075,23 @@ public class ReparentTagCommand : PageCommand {
         // see if this copy operation will detach any media items from the source tag's parents
         if (src_parent_detachments == null) {
             src_parent_detachments = new Gee.HashMap<string, Gee.Set<MediaSource>>();
+            
+            // the tags below each tag are looked up once, not once for each photo
+            Gee.HashMap<Tag, Gee.Collection<Tag>> children_of = new Gee.HashMap<Tag, Gee.Collection<Tag>>();
             foreach (MediaSource source in from_tag.get_sources()) {
                 Tag? current_parent = from_tag.get_hierarchical_parent();
-                int running_attach_count = from_tag.get_attachment_count(source) + 1;
+                if (!children_of.has_key(from_tag))
+                    children_of.set(from_tag, from_tag.get_hierarchical_children());
+                int running_attach_count = from_tag.get_attachment_count_among(source, children_of.get(from_tag)) + 1;
                 while (current_parent != null) {
                     string current_parent_path = current_parent.get_path();
                     if (!src_parent_detachments.has_key(current_parent_path))
                         src_parent_detachments.set(current_parent_path, new Gee.HashSet<MediaSource>());
 
-                    int curr_parent_attach_count = current_parent.get_attachment_count(source);
+                    if (!children_of.has_key(current_parent))
+                        children_of.set(current_parent, current_parent.get_hierarchical_children());
+                    int curr_parent_attach_count = current_parent.get_attachment_count_among(source,
+                        children_of.get(current_parent));
                     
                     assert (curr_parent_attach_count >= running_attach_count);
                     
@@ -2100,32 +2108,30 @@ public class ReparentTagCommand : PageCommand {
         
         // perform collected detachments
         foreach (string p in src_parent_detachments.keys)
-            foreach (MediaSource s in src_parent_detachments.get(p))
-                Tag.for_path(p).detach(s);
+            if (src_parent_detachments.get(p).size > 0)
+                Tag.for_path(p).detach_many(src_parent_detachments.get(p));
     }
     
     private void do_source_parent_reattachments() {
         assert(src_parent_detachments != null);
         
         foreach (string p in src_parent_detachments.keys)
-            foreach (MediaSource s in src_parent_detachments.get(p))
-                Tag.for_path(p).attach(s);
+            Tag.for_path(p).attach_many(src_parent_detachments.get(p));
     }
     
     private void do_destination_parent_detachments() {
         assert(dest_parent_attachments != null);
         
         foreach (string p in dest_parent_attachments.keys)
-            foreach (MediaSource s in dest_parent_attachments.get(p))
-                Tag.for_path(p).detach(s);
+            if (dest_parent_attachments.get(p).size > 0)
+                Tag.for_path(p).detach_many(dest_parent_attachments.get(p));
     }
     
     private void do_destination_parent_reattachments() {
         assert(dest_parent_attachments != null);
         
         foreach (string p in dest_parent_attachments.keys)
-            foreach (MediaSource s in dest_parent_attachments.get(p))
-                Tag.for_path(p).attach(s);
+            Tag.for_path(p).attach_many(dest_parent_attachments.get(p));
     }
     
     private void copy_subtree(string from, string to) {
@@ -2152,8 +2158,7 @@ public class ReparentTagCommand : PageCommand {
             }
         }
         
-        foreach (MediaSource source in from_tag.get_sources())
-            to_tag.attach(source);
+        to_tag.attach_many(from_tag.get_sources());
 
         // loop through the children of the from tag in order from most basic to most derived,
         // creating corresponding child tags on the to tag and attaching corresponding sources
@@ -2167,8 +2172,7 @@ public class ReparentTagCommand : PageCommand {
             Tag to_child = Tag.for_path(to_tag.get_path() + Tag.PATH_SEPARATOR_STRING +
                 child_subpath);
 
-            foreach (MediaSource source in from_child.get_sources())
-                to_child.attach(source);
+            to_child.attach_many(from_child.get_sources());
         }
     }
     

@@ -1008,6 +1008,12 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
     }
     
     public int get_attachment_count(MediaSource source) {
+        return get_attachment_count_among(source, get_hierarchical_children());
+    }
+    
+    // The same, for a caller that has the children (get_hierarchical_children()) already: counting the photos of a
+    // tag one by one looked the children up for each.
+    public int get_attachment_count_among(MediaSource source, Gee.Collection<Tag> children) {
         // if we don't contain the source, the attachment count is zero
         if (!contains(source))
             return 0;
@@ -1016,7 +1022,7 @@ public class Tag : DataSource, ContainerSource, Proxyable, Indexable {
         int result = 1;
         
         // check to see if our children contain the source
-        foreach (Tag child in get_hierarchical_children())
+        foreach (Tag child in children)
             if (child.contains(source))
                 result++;
         
