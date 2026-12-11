@@ -429,7 +429,18 @@ public abstract class Page : Gtk.Box {
         
         double x, y;
         Gdk.ModifierType mask;
+        
+        // a display can have no seat (a virtual display with no input devices), and then no key is down
         var seat = Gdk.Display.get_default().get_default_seat();
+        if (seat == null) {
+            ctrl = false;
+            alt = false;
+            shift = false;
+            super = false;
+            
+            return false;
+        }
+        
         AppWindow.get_instance().get_surface().get_device_position(seat.get_pointer(), out x, out y, out mask);
 
         ctrl = (mask & Gdk.ModifierType.CONTROL_MASK) != 0;
@@ -620,6 +631,14 @@ public abstract class Page : Gtk.Box {
         }
         
         var seat = Gdk.Display.get_default().get_default_seat();
+        if (seat == null) {
+            x = 0;
+            y = 0;
+            mask = 0;
+            
+            return false;
+        }
+        
         double win_x, win_y;
         event_source.get_native().get_surface().get_device_position(seat.get_pointer(), out win_x, out win_y, out mask);
         event_source.get_native().translate_coordinates(event_source, win_x, win_y, out x, out y);

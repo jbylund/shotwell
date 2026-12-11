@@ -222,7 +222,7 @@ public class EventTable : DatabaseTable {
         return new DateTime.from_unix_utc(stmt.column_int64(0));
     }
 
-    public bool set_comment(EventID event_id, string new_comment) {
+    public bool set_comment(EventID event_id, string? new_comment) {
         return update_text_by_id(event_id.id, "comment", new_comment != null ? new_comment : "");
     }
     
