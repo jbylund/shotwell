@@ -33,6 +33,7 @@ public class Thumbnail : MediaSourceItem {
     private const int HQ_IMPROVEMENT_MSEC = 100;
     
     private MediaSource media;
+    private string? filename_collation_key = null;
     private int scale;
     private Dimensions original_dim;
     private Dimensions dim;
@@ -43,35 +44,88 @@ public class Thumbnail : MediaSourceItem {
     // this is cached locally because there are situations where the constant calls to is_exposed()
     // was showing up in sysprof
     private bool exposure = false;
+    private bool tag_handlers_connected = false;
     
     public Thumbnail(MediaSource media, int scale = DEFAULT_SCALE) {
-        base (media, media.get_dimensions().get_scaled(scale, true), media.get_name(),
-            media.get_comment());
+        // each of these is read once: the dimensions are computed from the transformations of the
+        // photo, the name and the comment are read under the photo's lock
+        this.with_values(media, media.get_dimensions(), media.get_name(), media.get_comment(), scale);
+    }
+    
+    private Thumbnail.with_values(MediaSource media, Dimensions original_dim, string name,
+        string? comment, int scale) {
+        base (media, original_dim.get_scaled(scale, true), name, comment);
 
         this.media = media;
         this.scale = scale;
         
-        Tag.global.container_contents_altered.connect(on_tag_contents_altered);
-        Tag.global.items_altered.connect(on_tags_altered);
-        
         assert((media is LibraryPhoto) || (media is Video));
 
-        original_dim = media.get_dimensions();
+        this.original_dim = original_dim;
         dim = original_dim.get_scaled(scale, true);
         
         // initialize title and tags text line so they're properly accounted for when the display
         // size is calculated
-        update_title(true);
-        update_comment(true);
-        update_tags(true);
+        if (is_string_empty(name))
+            clear_title();
+        if (is_string_empty(comment))
+            clear_comment();
+        init_tags();
     }
 
     ~Thumbnail() {
         if (cancellable != null)
             cancellable.cancel();
 
+        disconnect_tag_handlers();
+    }
+    
+    // Only a thumbnail that is exposed reacts to a change of tags (it reads all of them when it is
+    // exposed), so it is connected to Tag.global only while it is.  Every handler that is connected
+    // to Tag.global is looked at when any handler is disconnected from it, and a library has a
+    // thumbnail for each of its photos.
+    private void connect_tag_handlers() {
+        if (tag_handlers_connected)
+            return;
+        
+        tag_handlers_connected = true;
+        Tag.global.container_contents_altered.connect(on_tag_contents_altered);
+        Tag.global.items_altered.connect(on_tags_altered);
+    }
+    
+    private void disconnect_tag_handlers() {
+        if (!tag_handlers_connected)
+            return;
+        
+        tag_handlers_connected = false;
         Tag.global.container_contents_altered.disconnect(on_tag_contents_altered);
         Tag.global.items_altered.disconnect(on_tags_altered);
+    }
+    
+    // Whether a thumbnail has read its tags when it was made. Only the first one does: a line of
+    // text is measured when the thumbnail joins a page, every line without a newline then has the
+    // height of the first one measured (see CheckerboardItemText), and with titles and comments
+    // hidden (the default) the first one measured is the first thumbnail's line of tags, which this
+    // keeps real text.
+    private static bool first_tags_read = false;
+    
+    // A thumbnail's size depends only on whether it has a line of tags (see
+    // CheckerboardItem.set_tags_placeholder()). The list of its tags, which takes finding the
+    // hierarchy of each of them, is made when it is exposed, which is also when it is drawn and
+    // when it answers the mouse.
+    private void init_tags() {
+        if (!first_tags_read) {
+            first_tags_read = true;
+            update_tags(true);
+            
+            return;
+        }
+        
+        Gee.Collection<Tag>? tags = Tag.global.fetch_sorted_for_source(media);
+        if (tags == null || tags.size == 0)
+            clear_tags();
+        else
+            set_tags_placeholder();
     }
     
     private void update_tags(bool init = false) {
@@ -127,6 +181,8 @@ public class Thumbnail : MediaSourceItem {
     }
 
     protected override void notify_altered(Alteration alteration) {
+        if (alteration.has_detail("backing", "master"))
+            filename_collation_key = null;
         if (exposure && alteration.has_detail("metadata", "name"))
             update_title();
         if (exposure && alteration.has_detail("metadata", "comment"))
@@ -157,12 +213,17 @@ public class Thumbnail : MediaSourceItem {
     }
     
     public static int64 exposure_time_ascending_comparator(void *a, void *b) {
-        var time_a = (((Thumbnail *) a)->media.get_exposure_time());
-        var time_b = (((Thumbnail *) b)->media.get_exposure_time());
+        int64 time_a = ((Thumbnail *) a)->media.get_exposure_time_unix();
+        int64 time_b = ((Thumbnail *) b)->media.get_exposure_time_unix();
 
-        var result = nullsafe_date_time_comperator(time_a, time_b);
+        if (time_a != time_b)
+            return (time_a < time_b) ? -1 : 1;
         
-        return (result != 0) ? result : filename_ascending_comparator(a, b);
+        return filename_ascending_comparator(a, b);
+    }
+    
+    public static int64 exposure_time_sort_key(void *a) {
+        return ((Thumbnail *) a)->media.get_exposure_time_unix();
     }
     
     public static bool exposure_time_comparator_predicate(DataObject object, Alteration alteration) {
@@ -173,18 +234,23 @@ public class Thumbnail : MediaSourceItem {
         return alteration.has_detail("metadata", "filename");
     }
 
+    // The collation key of the lower case file name, which the file name sort compares. It is made
+    // when first needed and kept until the file of the photo is replaced (backing:master).
+    private unowned string get_filename_collation_key() {
+        if (filename_collation_key == null) {
+            string name = media.get_file().get_basename().down();
+            if (!name.validate())
+                name = Uri.escape_string(name, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
+            
+            filename_collation_key = name.collate_key_for_filename();
+        }
+        
+        return filename_collation_key;
+    }
+
     public static int64 filename_ascending_comparator(void *a, void *b) {
-        string path_a = ((Thumbnail *) a)->media.get_file().get_basename().down();
-        string path_b = ((Thumbnail *) b)->media.get_file().get_basename().down();
-        if (!path_a.validate()) {
-            path_a = Uri.escape_string(path_a, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-        }
-
-        if (!path_b.validate()) {
-            path_b = Uri.escape_string(path_b, Uri.RESERVED_CHARS_ALLOWED_IN_PATH, true);
-        }
-
-        int64 result = strcmp(path_a.collate_key_for_filename(), path_b.collate_key_for_filename());
+        int64 result = strcmp(((Thumbnail *) a)->get_filename_collation_key(),
+            ((Thumbnail *) b)->get_filename_collation_key());
         return (result != 0) ? result : photo_id_ascending_comparator(a, b);
     }
 
@@ -192,6 +258,17 @@ public class Thumbnail : MediaSourceItem {
         int64 result = ((Thumbnail *) a)->media.get_rating() - ((Thumbnail *) b)->media.get_rating();
         
         return (result != 0) ? result : photo_id_ascending_comparator(a, b);
+    }
+
+    // The rating, then the id of the photo, which is how rating_ascending_comparator() orders
+    // thumbnails. Rating.REJECTED is -1. An id too large for 48 bits is cut off, which only makes
+    // equal keys that the comparator orders.
+    public static int64 rating_sort_key(void *a) {
+        MediaSource media = ((Thumbnail *) a)->media;
+        int64 rating = int64.max((int64) media.get_rating() + 1, 0);
+        int64 id = int64.min(media.get_instance_id(), ((int64) 1 << 48) - 1);
+        
+        return (rating << 48) | id;
     }
 
     public static bool rating_comparator_predicate(DataObject object, Alteration alteration) {
@@ -341,6 +418,8 @@ public class Thumbnail : MediaSourceItem {
         if (!has_image())
             schedule_low_quality_fetch();
         
+        connect_tag_handlers();
+        
         update_title();
         update_comment();
         update_tags();
@@ -350,6 +429,8 @@ public class Thumbnail : MediaSourceItem {
     
     public override void unexposed() {
         exposure = false;
+        
+        disconnect_tag_handlers();
         
         paint_empty();
         

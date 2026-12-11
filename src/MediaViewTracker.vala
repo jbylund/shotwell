@@ -83,6 +83,14 @@ public class MediaAccumulator : Object, Core.TrackerAccumulator {
         return true;
     }
     
+    public void reset() {
+        total = 0;
+        photos = 0;
+        videos = 0;
+        raw = 0;
+        flagged = 0;
+    }
+    
     public bool altered(DataObject object, Alteration alteration) {
         // the only alteration that can happen to MediaSources this accumulator is concerned with is
         // flagging; typeness and raw-ness don't change at runtime

@@ -131,8 +131,10 @@ public class Events.Branch : Sidebar.Branch {
             b = swap;
         }
         
-        int64 result = nullsafe_date_time_comperator(((Events.EventEntry) a).get_event().get_start_time(),
-            ((Events.EventEntry) b).get_event().get_start_time());
+        // The start time that each entry was placed by, so that the order of the siblings only changes when
+        // an entry is moved
+        int64 result = nullsafe_date_time_comperator(((Events.EventEntry) a).placed_start_time,
+            ((Events.EventEntry) b).placed_start_time);
         
         // to stabilize sort (events with the same start time are allowed)
         if (result == 0) {
@@ -197,6 +199,13 @@ public class Events.Branch : Sidebar.Branch {
             Alteration alteration = altered.get(object);
             
             if (alteration.has_detail("metadata", "time")) {
+                // the place of an entry depends on the start time only: an event that lost or gained photos
+                // after its first one, or whose end time changed, stays where it is
+                Events.EventEntry? placed = entry_map.get(event);
+                DateTime? start_time = event.get_start_time();
+                if (placed != null && same_time(placed.placed_start_time, start_time))
+                    continue;
+                
                 // can't merely re-sort the event because it might have moved to a new month or
                 // even a new year
                 move_event(event);
@@ -208,6 +217,13 @@ public class Events.Branch : Sidebar.Branch {
                 entry.sidebar_tooltip_changed(event.get_name());
             }
         }
+    }
+    
+    private static bool same_time(DateTime? a, DateTime? b) {
+        if (a == null || b == null)
+            return a == null && b == null;
+        
+        return a.compare(b) == 0;
     }
     
     private void on_no_event_collection_altered() {
@@ -351,7 +367,8 @@ public class Events.Branch : Sidebar.Branch {
         Sidebar.Entry? old_parent = get_parent(entry);
         assert(old_parent != null);
         
-        reparent(new_parent, entry);
+        DateTime? start_time = event.get_start_time();
+        reparent(new_parent, entry, () => { entry.placed_start_time = start_time; });
         
         while (get_child_count(old_parent) == 0 && old_parent != get_root()) {
             Sidebar.Entry? grandparent = get_parent(old_parent);
@@ -464,8 +481,12 @@ public class Events.EventEntry : Sidebar.SimplePageEntry, Sidebar.RenameableEntr
     Sidebar.InternalDropTargetEntry {
     private Event event;
     
+    // The start time that the entry was last placed by in the sidebar
+    public DateTime? placed_start_time = null;
+    
     public EventEntry(Event event) {
         this.event = event;
+        placed_start_time = event.get_start_time();
     }
     
     public Event get_event() {

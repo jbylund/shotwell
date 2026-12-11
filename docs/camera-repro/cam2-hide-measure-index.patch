@@ -1,0 +1,74 @@
+--- a/src/camera/ImportPage.vala
++++ b/src/camera/ImportPage.vala
+@@ -395,6 +395,8 @@
+     }
+     
+     private DuplicatedFile? find_in_library() {
++        // BENCH-ONLY: the number of lookups in the library
++        ImportPage.bench_lookups++;
+         PhotoImportSource photo_import_source = get_import_source() as PhotoImportSource;
+         if (photo_import_source != null) {
+             ContentHashes? preview_hashes = photo_import_source.get_preview_hashes();
+@@ -587,9 +589,23 @@
+     // View filter for already imported filter.
+     private class HideImportedViewFilter : ViewFilter {
+         public override bool predicate(DataView view) {
+-            return !((ImportPreview) view).is_already_imported();
++            // BENCH-ONLY: the time of the test, and the number of tests
++            int64 t0 = get_monotonic_time();
++            bool shown = !((ImportPreview) view).is_already_imported();
++            ImportPage.bench_hide_us += get_monotonic_time() - t0;
++            ImportPage.bench_hide_calls++;
++
++            return shown;
+         }
+     }
++
++    // BENCH-ONLY: the cost of "Hide imported" (SHOTWELL_BENCH_HIDE=1)
++    internal static int64 bench_hide_us = 0;
++    internal static int64 bench_hide_calls = 0;
++    internal static int64 bench_lookups = 0;
++    private static int64 bench_refreshes = 0;
++    private static int64 bench_refresh_us = 0;
++    private static int64 bench_refresh_max_us = 0;
+     
+     private SourceCollection import_sources = null;
+     private Gtk.Label camera_label = new Gtk.Label(null);
+@@ -843,6 +859,17 @@
+     // Works out again the answer of the previews that the change can alter, and filters again those whose answer
+     // changed
+     private void on_library_changed(LibraryContents.Change change) {
++        // BENCH-ONLY: the time of each change, as the refresh of the filter was timed
++        int64 bench_t0 = get_monotonic_time();
++        bench_library_changed(change);
++        int64 took = get_monotonic_time() - bench_t0;
++        bench_refreshes++;
++        bench_refresh_us += took;
++        if (took > bench_refresh_max_us)
++            bench_refresh_max_us = took;
++    }
++    
++    private void bench_library_changed(LibraryContents.Change change) {
+         Gee.HashSet<ImportPreview> touched = new Gee.HashSet<ImportPreview>();
+         foreach (string key in change.thumbnails)
+             touched.add_all(previews_by_thumbnail.get(key));
+@@ -1083,6 +1110,8 @@
+         // BENCH-ONLY: SHOTWELL_BENCH_IMPORT=1 imports every item after the preview pass, and exits when the
+         // import is complete (on_import_complete())
+         if (Environment.get_variable("SHOTWELL_BENCH_IMPORT") == "1") {
++            if (Environment.get_variable("SHOTWELL_BENCH_HIDE") == "1")
++                get_action("HideImported").change_state(new Variant.boolean(true));
+             Idle.add(() => { on_import_all(); return false; });
+ 
+             return;
+@@ -1629,6 +1658,10 @@
+                     "{\"success\": %d, \"failed\": %d, \"camera_failed\": %d, \"already_imported\": %d, \"all\": %d}\n".printf(
+                     manifest.success.size, manifest.failed.size, manifest.camera_failed.size,
+                     manifest.already_imported.size, manifest.all.size));
++            FileUtils.set_contents(bench_path + ".hide.json",
++                    "{\"hide_tests\": %s, \"hide_tests_s\": %.6f, \"lookups\": %s, \"refreshes\": %s, \"refresh_s\": %.6f, \"refresh_max_s\": %.6f, \"view\": %d, \"unfiltered\": %d}\n".printf(
++                    bench_hide_calls.to_string(), bench_hide_us / 1e6, bench_lookups.to_string(), bench_refreshes.to_string(), bench_refresh_us / 1e6,
++                    bench_refresh_max_us / 1e6, get_view().get_count(), get_view().get_unfiltered_count()));
+             } catch (Error e) {
+                 warning("bench import report: %s", e.message);
+             }

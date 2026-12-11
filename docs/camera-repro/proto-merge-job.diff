@@ -1,0 +1,182 @@
+--- /tmp/DiscoveredCamera.base.vala	2026-11-17 21:03:41
++++ /tmp/DiscoveredCamera.merge.vala	2026-11-17 21:04:22
+@@ -760,6 +760,10 @@
+             base(owner, context, camera, cancellable);
+             this.folder = folder;
+             this.file_name = file_name;
++        }
++
++        public void run_inline() {
++            do_execute();
+         }
+ 
+         protected override void do_execute() {
+@@ -837,6 +841,10 @@
+         public string file_name;
+         public Bytes? raw = null;
+         public int64 reserved = 0;
++
++        public void run_inline() {
++            do_execute();
++        }
+ 
+         public LoadPreview(Object owner, GPhoto.Context context, GPhoto.Camera camera, string folder, string file_name, Cancellable? cancellable) {
+             base(owner, context, camera, cancellable);
+@@ -925,8 +933,113 @@
+         md5 = decode.md5;
+ 
+         return decode.preview;
++    }
++
++    // One camera job that fetches both the EXIF data and the preview of a file.
++    private class LoadBoth : ThrowingCameraJob {
++        public LoadMetadata meta;
++        public LoadPreview preview;
++
++        public LoadBoth(Object owner, GPhoto.Context context, GPhoto.Camera camera, string folder,
++            string file_name, string preview_folder, string preview_file_name, Cancellable? cancellable) {
++            base(owner, context, camera, cancellable);
++            this.meta = new LoadMetadata(owner, context, camera, folder, file_name, cancellable);
++            this.preview = new LoadPreview(owner, context, camera, preview_folder, preview_file_name, cancellable);
++        }
++
++        protected override void do_execute() {
++            meta.run_inline();
++            preview.run_inline();
++        }
+     }
++
++    private class DecodeBoth : DecodeJob {
++        public Bytes? camera_raw;
++        public Bytes? raw;
++        public PhotoMetadata? metadata = null;
++        public Error? metadata_error = null;
++        public Gdk.Pixbuf? preview = null;
++        public string? md5 = null;
++        public Error? preview_error = null;
+ 
++        public DecodeBoth(Object owner, Bytes? camera_raw, Bytes? raw, Cancellable? cancellable) {
++            base(owner, cancellable);
++            this.camera_raw = camera_raw;
++            this.raw = raw;
++        }
++
++        public override void execute() {
++            if (camera_raw != null) {
++                try {
++                    var parsed = new PhotoMetadata();
++                    parsed.read_from_app1_segment(camera_raw);
++                    metadata = parsed;
++                } catch (Error e) {
++                    metadata_error = e;
++                }
++            }
++            if (raw != null) {
++                try {
++                    md5 = Checksum.compute_for_bytes(ChecksumType.MD5, raw);
++                    var mins = new MemoryInputStream.from_bytes(raw);
++                    preview = new Gdk.Pixbuf.from_stream_at_scale(mins, ImportPreview.MAX_SCALE,
++                        ImportPreview.MAX_SCALE, true, null);
++                } catch (Error e) {
++                    preview_error = e;
++                }
++            }
++        }
++    }
++
++    public class LoadedItem : Object {
++        public PhotoMetadata? metadata = null;
++        public Error? metadata_error = null;
++        public Gdk.Pixbuf? preview = null;
++        public string? md5 = null;
++        public Error? preview_error = null;
++    }
++
++    public async LoadedItem load_item_merged(string fulldir, string filename, string preview_fulldir,
++        string preview_filename) throws Error {
++        var item = new LoadedItem();
++        var both = new LoadBoth(this, context, gcamera, fulldir, filename, preview_fulldir, preview_filename,
++            this.cancellable);
++        try {
++            yield both.run(workers);
++        } catch (Error e) {
++            fetch_budget.release(both.meta.reserved + both.preview.reserved);
++            throw e;
++        }
++
++        int64 reserved = both.meta.reserved + both.preview.reserved;
++        item.metadata = both.meta.metadata;
++        item.metadata_error = both.meta.error;
++        item.preview_error = both.preview.error;
++        if (both.meta.camera_raw == null && both.preview.raw == null) {
++            fetch_budget.release(reserved);
++
++            return item;
++        }
++
++        var decode = new DecodeBoth(this, both.meta.camera_raw, both.preview.raw, this.cancellable);
++        try {
++            yield decode.run(decode_workers);
++        } finally {
++            fetch_budget.release(reserved);
++        }
++
++        if (decode.metadata != null)
++            item.metadata = decode.metadata;
++        if (decode.metadata_error != null)
++            item.metadata_error = decode.metadata_error;
++        item.preview = decode.preview;
++        item.md5 = decode.md5;
++        if (decode.preview_error != null)
++            item.preview_error = decode.preview_error;
++
++        return item;
++    }
++
+     private class ExitCamera : ResultCameraJob {
+         public ExitCamera(Object owner, GPhoto.Context context, GPhoto.Camera camera, Cancellable? cancellable = null) {
+             base(owner, context, camera, cancellable);
+--- /tmp/ImportPage.base.vala	2026-11-17 20:56:14
++++ /tmp/ImportPage.merge.vala	2026-11-17 21:04:22
+@@ -1275,11 +1275,25 @@
+         // this code segment just needlessly and annoyingly prints a warning message to the
+         // console.
+ 
+-        if (!VideoReader.is_supported_video_filename(filename)) {
++        bool merged = !VideoReader.is_supported_video_filename(filename);
++        if (merged) {
++            string merged_fulldir = fulldir;
++            string merged_filename = filename;
++            if (load.associated != null) {
++                merged_fulldir = load.associated.get_fulldir();
++                merged_filename = load.associated.get_filename();
++            }
+             try {
+-                load.metadata = yield dcamera.load_metadata(fulldir, filename);
++                var item = yield dcamera.load_item_merged(fulldir, filename, merged_fulldir, merged_filename);
++                load.metadata = item.metadata;
++                load.preview = item.preview;
++                load.preview_md5 = item.md5;
++                if (item.metadata_error != null)
++                    warning("Unable to fetch metadata for %s/%s: %s", fulldir, filename, item.metadata_error.message);
++                if (item.preview_error != null)
++                    warning("Unable to fetch preview for %s/%s: %s", fulldir, filename, item.preview_error.message);
+             } catch (Error err) {
+-                warning("Unable to fetch metadata for %s/%s: %s", fulldir, filename, err.message);
++                warning("Unable to fetch %s/%s: %s", fulldir, filename, err.message);
+             }
+         }
+         
+@@ -1298,8 +1312,10 @@
+             }
+ 
+             string? md5 = null;
+-            load.preview = yield dcamera.load_preview(preview_fulldir, preview_filename, out md5);
+-            load.preview_md5 = md5;
++            if (!merged) {
++                load.preview = yield dcamera.load_preview(preview_fulldir, preview_filename, out md5);
++                load.preview_md5 = md5;
++            }
+         } catch (Error err) {
+             // only issue the warning message if we're not reading a video. GPhoto is capable
+             // of reading video previews about 50% of the time, so we don't want to put a guard

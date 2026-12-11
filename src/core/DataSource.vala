@@ -429,6 +429,40 @@ public abstract class DataSource : DataObject {
         in_contact = false;
     }
     
+    // Adds the collections that hold a view of this source.
+    private void add_view_collections(Gee.Collection<DataCollection> collections) {
+        for (int ctr = 0; ctr < subscribers.length; ctr++) {
+            if (subscribers[ctr] != null) {
+                DataCollection? collection = subscribers[ctr].get_membership();
+                if (collection != null)
+                    collections.add(collection);
+            }
+        }
+    }
+    
+    // The collections that hold the views of the sources.
+    public static Gee.Collection<DataCollection> view_collections_of(Gee.Collection<DataSource> sources) {
+        Gee.HashSet<DataCollection> collections = new Gee.HashSet<DataCollection>();
+        foreach (DataSource source in sources)
+            source.add_view_collections(collections);
+        
+        return collections;
+    }
+    
+    // Tells the sources of the alteration, and each collection that holds views of them hears of it in one call, with all
+    // the views altered, and not in one call for each source.
+    public static void notify_altered_many(Gee.Collection<DataSource> sources, Alteration alteration) {
+        Gee.Collection<DataCollection> collections = view_collections_of(sources);
+        foreach (DataCollection collection in collections)
+            collection.freeze_notifications();
+        
+        foreach (DataSource source in sources)
+            source.notify_altered(alteration);
+        
+        foreach (DataCollection collection in collections)
+            collection.thaw_notifications();
+    }
+    
     protected void contact_subscribers_alteration(Alteration alteration) {
         assert(!in_contact);
         

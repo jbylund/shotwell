@@ -100,12 +100,12 @@ public class LibraryMonitor : DirectoryMonitor {
     
     private class FindMoveJob : BackgroundJob {
         public File file;
-        public Gee.Collection<Monitorable> candidates;
+        public Gee.Collection<MoveCandidates> candidates;
         public Monitorable? match = null;
         public Gee.ArrayList<Monitorable>? losers = null;
         public Error? err = null;
         
-        public FindMoveJob(LibraryMonitor owner, File file, Gee.Collection<Monitorable> candidates) {
+        public FindMoveJob(LibraryMonitor owner, File file, Gee.Collection<MoveCandidates> candidates) {
             base (owner, owner.on_find_move_completed, owner.cancellable, owner.on_find_move_cancelled);
             
             this.file = file;
@@ -115,43 +115,58 @@ public class LibraryMonitor : DirectoryMonitor {
         }
         
         public override void execute() {
-            // weed out any candidates that already have a backing master
-            Gee.Iterator<Monitorable> iter = candidates.iterator();
-            while (iter.next()) {
-                if (iter.get().get_master_file().query_exists())
-                    iter.remove();
+            // With a single candidate, check the disk first: a stat is much cheaper than reading
+            // the file, and if the candidate's file is still in place this one is just a copy.
+            int count = 0;
+            Monitorable? single = null;
+            foreach (MoveCandidates group in candidates) {
+                count += group.get_count();
+                if (group.get_count() == 1)
+                    single = group.get_single();
             }
             
-            // if no more, done
-            if (candidates.size == 0)
+            if (count == 1 && single != null && single.get_master_file().query_exists())
                 return;
             
-            string? md5 = null;
+            // The hash picks the candidates out of however many share the file's size and
+            // modification time, so the file is read once.
+            ContentHashes hashes;
             try {
-                md5 = md5_file(file);
+                hashes = LegacyHashes.hash_file(file);
             } catch (Error err) {
                 this.err = err;
                 
                 return;
             }
             
-            foreach (Monitorable candidate in candidates) {
-                if (candidate.get_master_md5() != md5)
+            foreach (MoveCandidates group in candidates) {
+                Gee.Collection<Monitorable>? with_hashes = group.with_hashes(hashes);
+                if (with_hashes == null)
                     continue;
                 
-                if (match != null) {
-                    warning("Found more than one media match for %s: %s and %s", file.get_path(),
-                        match.to_string(), candidate.to_string());
+                foreach (Monitorable candidate in with_hashes) {
+                    // the hash may have changed since the candidates were collected
+                    if (!candidate.get_master_hashes().matches(hashes))
+                        continue;
                     
-                    if (losers == null)
-                        losers = new Gee.ArrayList<Monitorable>();
+                    // weed out any candidate that already has a backing master
+                    if (candidate.get_master_file().query_exists())
+                        continue;
                     
-                    losers.add(candidate);
+                    if (match != null) {
+                        warning("Found more than one media match for %s: %s and %s", file.get_path(),
+                            match.to_string(), candidate.to_string());
+                        
+                        if (losers == null)
+                            losers = new Gee.ArrayList<Monitorable>();
+                        
+                        losers.add(candidate);
+                        
+                        continue;
+                    }
                     
-                    continue;
+                    match = candidate;
                 }
-                
-                match = candidate;
             }
         }
     }
@@ -172,9 +187,9 @@ public class LibraryMonitor : DirectoryMonitor {
         }
         
         public override void execute() {
-            string? md5 = null;
+            ContentHashes hashes;
             try {
-                md5 = md5_file(file);
+                hashes = LegacyHashes.hash_file(file);
             } catch (Error err) {
                 this.err = err;
                 
@@ -182,7 +197,7 @@ public class LibraryMonitor : DirectoryMonitor {
             }
             
             foreach (Monitorable candidate in candidates) {
-                if (candidate.get_master_md5() == md5) {
+                if (candidate.get_master_hashes().matches(hashes)) {
                     match = candidate;
                     
                     break;
@@ -202,6 +217,8 @@ public class LibraryMonitor : DirectoryMonitor {
     }
     
     private static Gee.HashSet<File> blacklist = new Gee.HashSet<File>(file_hash, file_equal);
+    // the blacklisted files that an import is writing (blacklist_new_file())
+    private static Gee.HashSet<File> held_new = new Gee.HashSet<File>(file_hash, file_equal);
     private static HashTimedQueue<File> to_unblacklist = new HashTimedQueue<File>(
         MIN_BLACKLIST_DURATION_MSEC, on_unblacklist_file, file_hash, file_equal, Priority.LOW);
     
@@ -332,28 +349,46 @@ public class LibraryMonitor : DirectoryMonitor {
             return;
         }
         
-        Gee.ArrayList<Monitorable> all_candidates = new Gee.ArrayList<Monitorable>();
+        // let the monitors look at their media once, instead of once for every unknown file
+        foreach (MediaMonitor monitor in monitors)
+            monitor.notify_unknown_file_matching_started();
+
+        Gee.ArrayList<MoveCandidates> all_candidates = new Gee.ArrayList<MoveCandidates>();
         Gee.ArrayList<File> adopted = new Gee.ArrayList<File>(file_equal);
         foreach (File file in unknown_files) {
+            // a file that an import is writing (blacklisted), or that an import registered after the walk found it,
+            // is not another photo's file: it is not matched with the photos
+            if (is_blacklisted(file)) {
+                adopted.add(file);
+                
+                continue;
+            }
+            
             FileInfo? info = get_file_info(file);
             if (info == null)
                 continue;
             
+            if (is_known_now(file, info)) {
+                adopted.add(file);
+                
+                continue;
+            }
+            
             // clear before using (reused as accumulator)
             all_candidates.clear();
             
-            Gee.Collection<Monitorable>? candidates = null;
+            MoveCandidates? candidates = null;
             bool associated = false;
             foreach (MediaMonitor monitor in monitors) {
-                MediaMonitor.DiscoveredFile result;
-                candidates = monitor.candidates_for_unknown_file(file, info, out result);
+                MediaMonitor.DiscoveredFile result = monitor.move_candidates_for_unknown_file(file, info,
+                    out candidates);
                 if (result == MediaMonitor.DiscoveredFile.REPRESENTED
                     || result == MediaMonitor.DiscoveredFile.IGNORE) {
                     associated = true;
                     
                     break;
                 } else if (candidates != null) {
-                    all_candidates.add_all(candidates);
+                    all_candidates.add(candidates);
                 }
             }
             
@@ -366,8 +401,8 @@ public class LibraryMonitor : DirectoryMonitor {
             // verify the matches with an MD5 comparison
             if (all_candidates.size > 0) {
                 // copy for background thread
-                Gee.ArrayList<Monitorable> job_candidates = all_candidates;
-                all_candidates = new Gee.ArrayList<Monitorable>();
+                Gee.ArrayList<MoveCandidates> job_candidates = all_candidates;
+                all_candidates = new Gee.ArrayList<MoveCandidates>();
                 
                 checksums_total++;
                 workers.enqueue(new FindMoveJob(this, file, job_candidates));
@@ -377,6 +412,9 @@ public class LibraryMonitor : DirectoryMonitor {
             yield;
         }
         
+        foreach (MediaMonitor monitor in monitors)
+            monitor.notify_unknown_file_matching_completed();
+
         // remove all adopted files from the unknown list
         unknown_files.remove_all(adopted);
         
@@ -388,6 +426,17 @@ public class LibraryMonitor : DirectoryMonitor {
             mdbg("%d checksum jobs initiated to verify unknown photo files".printf(checksums_total));
             auto_update_progress(checksums_completed, checksums_total);
         }
+    }
+    
+    // Whether a monitor knows the file now (a photo or a video has it, or it is a file that one of them keeps)
+    private bool is_known_now(File file, FileInfo info) {
+        foreach (MediaMonitor monitor in monitors) {
+            Monitorable? representation;
+            if (monitor.notify_file_discovered(file, info, out representation) != MediaMonitor.DiscoveredFile.UNKNOWN)
+                return true;
+        }
+        
+        return false;
     }
     
     private void report_checksum_job_completed() {
@@ -597,8 +646,8 @@ public class LibraryMonitor : DirectoryMonitor {
         
         import_queue.clear();
         
-        BatchImport importer = new BatchImport(jobs, "LibraryMonitor autoimport",
-            null, null, null, null, current_import_roll);
+        BatchImport importer = new BatchImport(jobs, "LibraryMonitor autoimport", null, null,
+            current_import_roll);
         importer.set_untrash_duplicates(false);
         importer.set_mark_duplicates_online(false);
         batch_import_queue.add(importer);
@@ -727,6 +776,16 @@ public class LibraryMonitor : DirectoryMonitor {
         }
     }
     
+    // A file that an import makes and writes: the monitor does not read its events while it is blacklisted, and reads
+    // the file once when it leaves the blacklist (DirectoryMonitor.reread())
+    public static void blacklist_new_file(File file, string reason) {
+        mdbg("[%s] Blacklisting new %s".printf(reason, file.get_path()));
+        lock (blacklist) {
+            blacklist.add(file);
+            held_new.add(file);
+        }
+    }
+    
     public static void unblacklist_file(File file) {
         // don't want to immediately remove the blacklisted file because the monitoring events
         // can come in much later
@@ -738,14 +797,28 @@ public class LibraryMonitor : DirectoryMonitor {
     
     private static void on_unblacklist_file(File file) {
         bool removed;
+        bool was_new;
         lock (blacklist) {
             removed = blacklist.remove(file);
+            was_new = held_new.remove(file);
+        }
+        
+        if (was_new) {
+            LibraryMonitor? monitor = LibraryMonitorPool.get_instance().get_monitor();
+            if (monitor != null)
+                monitor.reread(file);
         }
         
         if (removed)
             mdbg("Blacklist for %s removed".printf(file.get_path()));
         else
             warning("File %s was not blacklisted but unblacklisted", file.get_path());
+    }
+    
+    protected override bool is_held(File file) {
+        lock (blacklist) {
+            return held_new.contains(file);
+        }
     }
     
     public static bool is_blacklisted(File file) {

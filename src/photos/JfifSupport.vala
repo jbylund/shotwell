@@ -123,7 +123,7 @@ public class JfifSniffer : GlycinSniffer {
         is_corrupted = false;
         var detected = new DetectedPhotoInformation();
 
-        var fins = file.read(null);
+        var fins = open_input();
         var dins = new DataInputStream(fins);
         dins.set_byte_order(DataStreamByteOrder.BIG_ENDIAN);
         var seekable = (Seekable) dins;
@@ -139,7 +139,7 @@ public class JfifSniffer : GlycinSniffer {
         // this sniffer first for every file, RAW files included
         detected.metadata = new PhotoMetadata();
         try {
-            detected.metadata.read_from_file(file);
+            read_metadata_of_input(detected.metadata);
         } catch (Error err) {
             // no metadata detected
             detected.metadata = null;
@@ -184,31 +184,53 @@ public class JfifReader : GlycinReader {
     }
 }
 
-public class JfifWriter : GlycinWriter {
+// Writes JPEG files with libjpeg, by the encoder of the thumbnails (JpegScaled.encode()): baseline, every colour
+// component at full resolution, at the quality asked for. A picture with an alpha channel is flattened first.
+public class JfifWriter : PhotoFileWriter {
     public JfifWriter(string filepath) {
         base (filepath, PhotoFileFormat.JFIF);
     }
     
+    // The picture is encoded on a thread of its own, so that the main loop is not held while a large one is encoded.
     public override async void write_async(Gdk.Pixbuf pixbuf, Jpeg.Quality quality, int io_priority, Cancellable? cancellable) throws Error {
-        var output = pixbuf;
-        if (pixbuf.has_alpha) {
-            output = apply_alpha_channel(pixbuf);
-        }
-        prepare_creator(output);
-        creator.set_encoding_quality((uint8)quality);
-
-        yield do_write_async(io_priority, cancellable);
+        Bytes? encoded = null;
+        Error? error = null;
+        SourceFunc resume = write_async.callback;
+        new Thread<void>("jpeg-encode", () => {
+            try {
+                encoded = encode(pixbuf, quality);
+            } catch (Error err) {
+                error = err;
+            }
+            Idle.add((owned) resume);
+        });
+        yield;
+        if (error != null)
+            throw error;
+        
+        var os = yield File.new_for_path(get_filepath()).replace_async(null, false, FileCreateFlags.NONE, io_priority,
+            cancellable);
+        yield os.write_all_async(encoded.get_data(), io_priority, cancellable, null);
+        yield os.close_async(io_priority, cancellable);
     }
 
     public override void write(Gdk.Pixbuf pixbuf, Jpeg.Quality quality) throws Error {
-        var output = pixbuf;
-        if (pixbuf.has_alpha) {
-            output = apply_alpha_channel(pixbuf);
-        }
-        prepare_creator(output);
-        creator.set_encoding_quality((uint8)quality);
-
-        do_write();
+        Bytes encoded = encode(pixbuf, quality);
+        var os = File.new_for_path(get_filepath()).replace(null, false, FileCreateFlags.NONE);
+        os.write_all(encoded.get_data(), null);
+        os.close();
+    }
+    
+    private static Bytes encode(Gdk.Pixbuf pixbuf, Jpeg.Quality quality) throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope.encode(true); bench_scope.start();
+#endif
+        Gdk.Pixbuf rgb = pixbuf.has_alpha ? apply_alpha_channel(pixbuf) : pixbuf;
+        Bytes? encoded = JpegScaled.encode(rgb.get_pixels(), rgb.width, rgb.height, rgb.rowstride, quality.get_pct());
+        if (encoded == null)
+            throw new IOError.FAILED("libjpeg could not encode a picture of %d x %d", rgb.width, rgb.height);
+        
+        return encoded;
     }
 }
 

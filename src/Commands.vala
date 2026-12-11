@@ -400,10 +400,17 @@ public abstract class MultipleDataSourceCommand : PageCommand {
             }
         }
         
+        sources_done(exec);
+        
         if (progress != null)
             progress.close();
         
         AppWindow.get_instance().set_normal_cursor();
+    }
+    
+    // Called when execute_on_source() (or undo_on_source()) has been called for every source, for a command that
+    // gathers the sources in them and acts on them together.
+    protected virtual void sources_done(bool executing) {
     }
 }
 
@@ -890,15 +897,24 @@ public abstract class MovePhotosCommand : Command {
             string progress_text, string undo_progress_text, string name, string explanation) {
             base(source_views, progress_text, undo_progress_text, name, explanation);
             
-            // get proxies for each media source's event
+            // get a proxy for each event the media sources are in, one for all the sources of an event: each proxy
+            // listens to the collection of events, so a proxy for each source would make a handler for each source
+            // in it
+            Gee.HashMap<Event, SourceProxy> event_proxies = new Gee.HashMap<Event, SourceProxy>();
             foreach (DataSource source in source_list) {
                 MediaSource current_media = (MediaSource) source;
                 Event? old_event = current_media.get_event();
-                SourceProxy? old_event_proxy = (old_event != null) ? old_event.get_proxy() : null;
-                
-                // if any of the proxies break, the show's off
-                if (old_event_proxy != null)
-                    old_event_proxy.broken.connect(on_proxy_broken);
+                SourceProxy? old_event_proxy = null;
+                if (old_event != null) {
+                    old_event_proxy = event_proxies.get(old_event);
+                    if (old_event_proxy == null) {
+                        old_event_proxy = old_event.get_proxy();
+                        
+                        // if any of the proxies break, the show's off
+                        old_event_proxy.broken.connect(on_proxy_broken);
+                        event_proxies.set(old_event, old_event_proxy);
+                    }
+                }
                 
                 old_events.set(current_media, old_event_proxy);
             }
@@ -911,8 +927,9 @@ public abstract class MovePhotosCommand : Command {
         ~RealMovePhotosCommand() {
             new_event_proxy.broken.disconnect(on_proxy_broken);
             
+            Gee.HashSet<SourceProxy> disconnected = new Gee.HashSet<SourceProxy>();
             foreach (SourceProxy? proxy in old_events.values) {
-                if (proxy != null)
+                if (proxy != null && disconnected.add(proxy))
                     proxy.broken.disconnect(on_proxy_broken);
             }
         }
@@ -1077,6 +1094,7 @@ public class MergeEventsCommand : MovePhotosCommand {
 public class DuplicateMultiplePhotosCommand : MultipleDataSourceCommand {
     private Gee.HashMap<LibraryPhoto, LibraryPhoto> dupes = new Gee.HashMap<LibraryPhoto, LibraryPhoto>();
     private int failed = 0;
+    private Gee.ArrayList<DataObject> to_destroy = new Gee.ArrayList<DataObject>();
     
     public DuplicateMultiplePhotosCommand(Gee.Iterable<DataView> iter) {
         base (iter, _("Duplicating photos"), _("Removing duplicated photos"), 
@@ -1134,10 +1152,20 @@ public class DuplicateMultiplePhotosCommand : MultipleDataSourceCommand {
         LibraryPhoto.global.item_destroyed.connect(on_photo_destroyed);
     }
     
+    // The duplicates are gathered here, and destroyed together when every photo has been looked at: each destroyed
+    // on its own would tell the tags, events and views of it alone.
     public override void undo_on_source(DataSource source) {
-        LibraryPhoto photo = (LibraryPhoto) source;
+        LibraryPhoto? dupe = dupes.get((LibraryPhoto) source);
+        if (dupe != null)
+            to_destroy.add(dupe);
+    }
+    
+    protected override void sources_done(bool executing) {
+        if (executing || to_destroy.size == 0)
+            return;
         
-        Marker marker = LibraryPhoto.global.mark(dupes.get(photo));
+        Marker marker = LibraryPhoto.global.mark_many(to_destroy);
+        to_destroy.clear();
         LibraryPhoto.global.destroy_marked(marker, true);
     }
 }
@@ -1279,12 +1307,8 @@ public class SetRawDeveloperCommand : MultipleDataSourceCommand {
     
     public override void execute_on_source(DataSource source) {
         Photo? photo = source as Photo;
-        if (is_raw_photo(photo)) {
-            if (new_developer == RawDeveloper.CAMERA && !photo.is_raw_developer_available(RawDeveloper.CAMERA))
-                photo.set_raw_developer(RawDeveloper.EMBEDDED);
-            else
-                photo.set_raw_developer(new_developer);
-        }
+        if (is_raw_photo(photo))
+            photo.set_raw_developer(new_developer);
     }
     
     public override void undo_on_source(DataSource source) {
@@ -1368,6 +1392,7 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
     private DateTime? new_time = null;
     private Gee.HashMap<Dateable, DateTime?> old_times;
     private Gee.ArrayList<Dateable> error_list;
+    private Gee.Collection<DataCollection>? view_collections = null;
 
     public AdjustDateTimePhotosCommand(Gee.Iterable<DataView> iter, int64 time_shift,
         bool keep_relativity, bool modify_originals) {
@@ -1382,14 +1407,12 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
 
         prev_events = new Gee.HashMap<Dateable, Event?>();
 
-        // this should be replaced by a first function when we migrate to Gee's List
+        // the event of each photo, for the undo
         foreach (DataView view in iter) {
             prev_events.set(view.get_source() as Dateable, ((MediaSource) view.get_source()).get_event());
             
-            if (new_time == null) {
+            if (new_time == null)
                 new_time = get_base_time((Dateable)view.get_source()).add_seconds(time_shift);
-                break;
-            }
         }
 
         old_times = new Gee.HashMap<Dateable, DateTime?>();
@@ -1404,23 +1427,55 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
         return exposure_time;
     }
 
+    // A photo that has no event gets the one of its day, or a new one. (A photo that has an event keeps it.) The events
+    // are collected once, and an event made for a photo is among them for the photos after it.
     private void continue_execute() {
-        ViewCollection all_events = new ViewCollection("tmp");
-
+        ViewCollection? all_events = null;
         foreach (Dateable d in prev_events.keys) {
+            MediaSource media = (MediaSource) d;
+            if (media.get_event() != null)
+                continue;
+            
+            if (all_events == null) {
+                all_events = new ViewCollection("tmp");
+                Gee.ArrayList<DataView> views = new Gee.ArrayList<DataView>();
                 foreach (DataObject dobj in Event.global.get_all()) {
-                Event event = dobj as Event;
-                if (event != null) {
-                    all_events.add(new EventView(event));
+                    Event? event = dobj as Event;
+                    if (event != null)
+                        views.add(new EventView(event));
                 }
+                all_events.add_many(views);
             }
-            Event.generate_single_event(d, all_events, null);
+            
+            Event.generate_single_event(media, all_events, null);
+            
+            Event? made = media.get_event();
+            if (made != null && !all_events.has_view_for_source(made))
+                all_events.add(new EventView(made));
         }
     }
 
+    // The collections that hold views of the photos hear of the changes of all the photos together, when the last is
+    // changed, and put the photos in their places in one pass; each change told on its own would look for its photo
+    // through the whole collection.
+    private void freeze_views() {
+        view_collections = DataSource.view_collections_of(source_list);
+        foreach (DataCollection collection in view_collections)
+            collection.freeze_notifications();
+    }
+    
+    private void thaw_views() {
+        foreach (DataCollection collection in view_collections)
+            collection.thaw_notifications();
+        
+        view_collections = null;
+    }
+    
     public override void execute() {
         error_list = new Gee.ArrayList<Dateable>();
+        freeze_views();
         base.execute();
+        thaw_views();
         
         if (error_list.size > 0) {
             multiple_object_error_dialog.begin(error_list, 
@@ -1437,7 +1492,10 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
 
     public override void undo() {
         error_list = new Gee.ArrayList<Dateable>();
+        freeze_views();
         base.undo();
+        thaw_views();
+        restore_events();
 
         if (error_list.size > 0) {
             multiple_object_error_dialog.begin(error_list, 
@@ -1473,16 +1531,6 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
             old_times.set(dateable, dateable.get_exposure_time());
             set_time(dateable, new_time);
         }
-
-        ViewCollection all_events = new ViewCollection("tmp");
-
-        foreach (DataObject dobj in Event.global.get_all()) {
-            Event event = dobj as Event;
-            if (event != null) {
-                all_events.add(new EventView(event));
-            }
-        }
-        Event.generate_single_event(dateable, all_events, null);
     }
 
     public override void undo_on_source(DataSource source) {
@@ -1494,8 +1542,46 @@ public class AdjustDateTimePhotosCommand : MultipleDataSourceCommand {
         } else {
             set_time(photo, photo.get_exposure_time().add_seconds(-1 * time_shift));
         }
+    }
+    
+    // The photos go back to the events they were in, the photos of each event in one call.
+    private void restore_events() {
+        Gee.HashMap<Event, Gee.ArrayList<MediaSource>> back = new Gee.HashMap<Event, Gee.ArrayList<MediaSource>>();
+        Gee.ArrayList<MediaSource> to_none = new Gee.ArrayList<MediaSource>();
+        foreach (Dateable d in prev_events.keys) {
+            MediaSource media = (MediaSource) d;
+            Event? before = prev_events.get(d);
+            if (media.get_event() == before)
+                continue;
+            
+            if (before == null) {
+                to_none.add(media);
+                continue;
+            }
+            
+            Gee.ArrayList<MediaSource>? list = back.get(before);
+            if (list == null) {
+                list = new Gee.ArrayList<MediaSource>();
+                back.set(before, list);
+            }
+            list.add(media);
+        }
         
-        ((MediaSource) source).set_event(prev_events.get(source as Dateable));
+        foreach (Event event in back.keys)
+            event.establish_link_many((Gee.Collection<DataSource>) back.get(event));
+        
+        if (to_none.size > 0) {
+            Gee.ArrayList<LibraryPhoto> photos = new Gee.ArrayList<LibraryPhoto>();
+            Gee.ArrayList<Video> videos = new Gee.ArrayList<Video>();
+            MediaSourceCollection.filter_media(to_none, photos, videos);
+            
+            try {
+                MediaSource.set_many_to_event(photos, null, LibraryPhoto.global.transaction_controller);
+                MediaSource.set_many_to_event(videos, null, Video.global.transaction_controller);
+            } catch (Error err) {
+                AppWindow.error_message("%s".printf(err.message));
+            }
+        }
     }
 }
 
@@ -1795,8 +1881,7 @@ public class ReparentTagCommand : PageCommand {
             
             assert(Tag.global.exists(child_path));
             
-            foreach (MediaSource s in child_structure.get(child_subpath))
-                Tag.for_path(child_path).attach(s);
+            Tag.for_path(child_path).attach_many(child_structure.get(child_subpath));
         }
     }
     
@@ -1806,10 +1891,7 @@ public class ReparentTagCommand : PageCommand {
         
         assert(Tag.global.exists(path));
         
-        Tag tag = Tag.for_path(path);
-        
-        foreach (MediaSource s in sources_in_play)
-            tag.attach(s);
+        Tag.for_path(path).attach_many(sources_in_play);
     }
     
     private void save_before_state() {
@@ -1902,9 +1984,13 @@ public class ReparentTagCommand : PageCommand {
             } else {
                 Gee.Set<MediaSource> starting_sources = new Gee.HashSet<MediaSource>();
                 starting_sources.add_all(t.get_sources());
+                Gee.ArrayList<MediaSource> extra = new Gee.ArrayList<MediaSource>();
                 foreach (MediaSource source in starting_sources)
                     if (!(existing_dest_child_structure.get(child_subpath).contains(source)))
-                        t.detach(source);
+                        extra.add(source);
+                
+                if (extra.size > 0)
+                    t.detach_many(extra);
             }
         }
         
@@ -1989,15 +2075,23 @@ public class ReparentTagCommand : PageCommand {
         // see if this copy operation will detach any media items from the source tag's parents
         if (src_parent_detachments == null) {
             src_parent_detachments = new Gee.HashMap<string, Gee.Set<MediaSource>>();
+            
+            // the tags below each tag are looked up once, not once for each photo
+            Gee.HashMap<Tag, Gee.Collection<Tag>> children_of = new Gee.HashMap<Tag, Gee.Collection<Tag>>();
             foreach (MediaSource source in from_tag.get_sources()) {
                 Tag? current_parent = from_tag.get_hierarchical_parent();
-                int running_attach_count = from_tag.get_attachment_count(source) + 1;
+                if (!children_of.has_key(from_tag))
+                    children_of.set(from_tag, from_tag.get_hierarchical_children());
+                int running_attach_count = from_tag.get_attachment_count_among(source, children_of.get(from_tag)) + 1;
                 while (current_parent != null) {
                     string current_parent_path = current_parent.get_path();
                     if (!src_parent_detachments.has_key(current_parent_path))
                         src_parent_detachments.set(current_parent_path, new Gee.HashSet<MediaSource>());
 
-                    int curr_parent_attach_count = current_parent.get_attachment_count(source);
+                    if (!children_of.has_key(current_parent))
+                        children_of.set(current_parent, current_parent.get_hierarchical_children());
+                    int curr_parent_attach_count = current_parent.get_attachment_count_among(source,
+                        children_of.get(current_parent));
                     
                     assert (curr_parent_attach_count >= running_attach_count);
                     
@@ -2014,32 +2108,30 @@ public class ReparentTagCommand : PageCommand {
         
         // perform collected detachments
         foreach (string p in src_parent_detachments.keys)
-            foreach (MediaSource s in src_parent_detachments.get(p))
-                Tag.for_path(p).detach(s);
+            if (src_parent_detachments.get(p).size > 0)
+                Tag.for_path(p).detach_many(src_parent_detachments.get(p));
     }
     
     private void do_source_parent_reattachments() {
         assert(src_parent_detachments != null);
         
         foreach (string p in src_parent_detachments.keys)
-            foreach (MediaSource s in src_parent_detachments.get(p))
-                Tag.for_path(p).attach(s);
+            Tag.for_path(p).attach_many(src_parent_detachments.get(p));
     }
     
     private void do_destination_parent_detachments() {
         assert(dest_parent_attachments != null);
         
         foreach (string p in dest_parent_attachments.keys)
-            foreach (MediaSource s in dest_parent_attachments.get(p))
-                Tag.for_path(p).detach(s);
+            if (dest_parent_attachments.get(p).size > 0)
+                Tag.for_path(p).detach_many(dest_parent_attachments.get(p));
     }
     
     private void do_destination_parent_reattachments() {
         assert(dest_parent_attachments != null);
         
         foreach (string p in dest_parent_attachments.keys)
-            foreach (MediaSource s in dest_parent_attachments.get(p))
-                Tag.for_path(p).attach(s);
+            Tag.for_path(p).attach_many(dest_parent_attachments.get(p));
     }
     
     private void copy_subtree(string from, string to) {
@@ -2066,8 +2158,7 @@ public class ReparentTagCommand : PageCommand {
             }
         }
         
-        foreach (MediaSource source in from_tag.get_sources())
-            to_tag.attach(source);
+        to_tag.attach_many(from_tag.get_sources());
 
         // loop through the children of the from tag in order from most basic to most derived,
         // creating corresponding child tags on the to tag and attaching corresponding sources
@@ -2081,8 +2172,7 @@ public class ReparentTagCommand : PageCommand {
             Tag to_child = Tag.for_path(to_tag.get_path() + Tag.PATH_SEPARATOR_STRING +
                 child_subpath);
 
-            foreach (MediaSource source in from_child.get_sources())
-                to_child.attach(source);
+            to_child.attach_many(from_child.get_sources());
         }
     }
     
@@ -2277,8 +2367,8 @@ public class TagUntagPhotosCommand : SimpleProxyableCommand {
             return;
         }
         
-        // reattach
-        foreach (Tag detached_tag in detached_from.get_all_keys())
+        // reattach; get_all_keys() lists a key once for each of its values, get_keys() once
+        foreach (Tag detached_tag in detached_from.get_keys())
             detached_tag.attach_many(detached_from.get(detached_tag));
         
         detached_from = null;
@@ -2384,7 +2474,8 @@ public class TrashUntrashPhotosCommand : PageCommand {
         
         ProgressDialog dialog = new ProgressDialog(AppWindow.get_instance(),
             to_trash ? _("Moving Photos to Trash") : _("Restoring Photos From Trash"));
-        dialog.update_display_every((sources.size / 5).clamp(2, 10));
+        // every half percent: a smooth bar, and the event loop runs about 200 times however many photos there are
+        dialog.update_display_every(int.max(1, sources.size / 200));
         
         return dialog;
     }
@@ -2421,9 +2512,28 @@ public class TrashUntrashPhotosCommand : PageCommand {
             dialog.close();
     }
     
+    // The views of the tags and events that hold the sources are frozen while they go to the trash: each source is altered
+    // for the flag, the event and the event's own change, and every one of those would otherwise reach every view of the
+    // source one by one. They are told once for all the sources, at thaw, of those that are still in them.
     private void trash(ProgressMonitor? monitor) {
         int ctr = 0;
         int count = sources.size;
+        
+        Gee.HashSet<Tag> tags = new Gee.HashSet<Tag>();
+        Gee.HashSet<Event> events = new Gee.HashSet<Event>();
+        foreach (MediaSource source in sources) {
+            Gee.List<Tag>? source_tags = Tag.global.fetch_for_source(source);
+            if (source_tags != null)
+                tags.add_all(source_tags);
+            
+            Event? event = source.get_event();
+            if (event != null)
+                events.add(event);
+        }
+        foreach (Tag tag in tags)
+            tag.freeze_media_views();
+        foreach (Event event in events)
+            event.freeze_view();
         
         LibraryPhoto.global.transaction_controller.begin();
         Video.global.transaction_controller.begin();
@@ -2436,6 +2546,11 @@ public class TrashUntrashPhotosCommand : PageCommand {
         
         LibraryPhoto.global.transaction_controller.commit();
         Video.global.transaction_controller.commit();
+        
+        foreach (Tag tag in tags)
+            tag.thaw_media_views();
+        foreach (Event event in events)
+            event.thaw_view();
     }
     
     private void untrash(ProgressMonitor? monitor) {
@@ -2494,13 +2609,16 @@ public class FlagUnflagCommand : MultipleDataSourceAtOnceCommand {
     
     public override void execute_on_all(Gee.Collection<DataSource> sources) {
         int num_processed = 0;
+        int progress_step = int.max(1, sources.size / 100);
         
         foreach (DataSource source in sources) {
             flag_unflag(source, flag);
             
             num_processed++;
             
-            if (progress_dialog != null) {
+            // the dialog is brought up to date a hundred times, not once for each source: running the main loop is
+            // what costs (each time it handles what the sources told so far), and the bar does not move that finely
+            if (progress_dialog != null && (num_processed % progress_step) == 0) {
                 progress_dialog.set_fraction(num_processed, sources.size);
                 progress_dialog.queue_draw();
                 spin_event_loop();

@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shotwell import: how a file flows through it now (joe/import-v2-main, 4171fe5a)</title>
+<style>
+  :root {
+    --bg: #fafaf8; --fg: #1d1d1b; --muted: #6b6b66; --card: #ffffff; --line: #d6d6d0;
+    --thread: #2f6db5; --main: #b5522f; --limit: #6a4fb0; --measured: #2e7d4f; --warn: #b07a12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --fg: #e8e8e3; --muted: #9a9a93; --card: #20201e; --line: #3a3a36;
+            --thread: #6ea3e6; --main: #e58a66; --limit: #a58ee8; --measured: #6cc38f; --warn: #e0b04a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 24px 64px; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1060px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 40px 0 12px; }
+  p { margin: 6px 0; }
+  .sub { color: var(--muted); margin-bottom: 18px; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin: 12px 0 24px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+                         margin-right: 6px; vertical-align: -1px; background: var(--c); }
+
+  /* the flow */
+  .flow { display: grid; grid-template-columns: 1fr; gap: 0; }
+  .row { display: grid; grid-template-columns: 150px 1fr; gap: 16px; align-items: stretch; }
+  .where { font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; padding-top: 16px;
+           text-align: right; }
+  .where.t { color: var(--thread); } .where.m { color: var(--main); }
+  .card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--c);
+          border-radius: 8px; padding: 12px 16px; }
+  .card h3 { font-size: 15px; margin: 0 0 4px; }
+  .card h3 small { font-weight: 400; color: var(--muted); }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { font-size: 12.5px; border-radius: 999px; padding: 2px 10px; border: 1px solid var(--c); color: var(--c);
+          white-space: nowrap; }
+  .chip.limit { --c: var(--limit); } .chip.time { --c: var(--measured); } .chip.warn { --c: var(--warn); }
+  .arrow { grid-column: 2; height: 30px; position: relative; }
+  .arrow::before { content: ""; position: absolute; left: 28px; top: 0; bottom: 8px; border-left: 2px solid var(--line); }
+  .arrow::after { content: ""; position: absolute; left: 23px; bottom: 2px; border: 6px solid transparent;
+                  border-top: 8px solid var(--line); }
+  .arrow span { position: absolute; left: 44px; top: 5px; font-size: 12.5px; color: var(--muted); }
+  .arrow span b { color: var(--limit); font-weight: 600; }
+
+  /* pacers */
+  .pacers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 760px) { .pacers { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; }
+                              .where { text-align: left; padding-top: 8px; } }
+  .pacer { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .pacer h3 { font-size: 14px; margin: 0 0 6px; }
+  .tl { margin: 14px 0 6px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .tl svg { width: 100%; height: auto; display: block; }
+  .tl text { font: 11px system-ui, sans-serif; fill: var(--muted); }
+
+  /* main-thread bars */
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bar { height: 12px; border-radius: 3px; background: var(--main); opacity: .85; }
+  .bar.ev { background: var(--warn); }
+  .note { font-size: 13px; color: var(--muted); }
+  .callout { border-left: 4px solid var(--warn); background: var(--card); padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Shotwell import: how a file flows through it now</h1>
+<p class="sub">Branch <code>joe/import-v2-main</code> at 4171fe5a, 2026-12-08. Limits and threads are read from the code.
+Timings and shares are measured in the main-thread round (<code>docs/import-v2-main-thread-report.md</code>): rhonas
+(Ryzen 9 9950X, 32 threads), P8 with 12,000 small JPEGs into a library of 100,000 photos, 10 pairs against the round's base.
+Each number on the page says where it comes from.</p>
+
+<div class="legend">
+  <span style="--c: var(--thread)">a thread of the import</span>
+  <span style="--c: var(--main)">the main thread</span>
+  <span style="--c: var(--limit)">a limit (read from the code)</span>
+  <span style="--c: var(--measured)">a timing or share (measured, with its source)</span>
+  <span style="--c: var(--warn)">worth a look, or a guess</span>
+</div>
+
+<p class="note">Labels used below: <b>read</b> is from the code at 4171fe5a. <b>measured</b> is from a report in <code>docs/</code>, and the chip or note says which.
+<b>guess</b> is the report's own guess, or mine, and is marked. The head's profile was taken on <code>v2-s3</code> (6d0de9d2), which has the head's product code except the RAW development hold (5e8aa1b7, four code lines, run only for RAW files; the report reads that P8 and <code>jpeg24</code> are not changed by it).</p>
+
+<h2>The flow</h2>
+<div class="flow">
+
+  <div class="row"><div class="where t">1 background thread</div>
+    <div class="card" style="--c: var(--thread)">
+      <h3>Listing <small>ImportList, ImportListJob</small></h3>
+      <p>Walks the folders of each job, refuses files by name, makes one <code>ImportRequest</code> per unit, and joins RAW+JPEG pairs
+      (by name for folder files, by job for camera files). The main loop gets a "working" call every 125 ms meanwhile.</p>
+      <div class="facts"><span class="chip limit">working call every 125 ms (WORKING_MSEC)</span></div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span>the requests, in order. On the main thread, <code>start_import()</code> makes the <code>LibraryImportView</code>: it reads the naming settings once and loads the library's XXH3 index</span></div></div>
+
+  <div class="row"><div class="where t">1 thread</div>
+    <div class="card" style="--c: var(--thread)">
+      <h3>Dispatcher <small>ImportPipeline.dispatch_loop</small></h3>
+      <p>Numbers the items in order. Waits while an item is a window or more ahead of the next outcome the main thread has not taken.
+      For a camera or lazy item, runs its prepare function here (the download, one unit at a time, in order). Waits for a read slot.</p>
+      <div class="facts">
+        <span class="chip limit">window = 8 × (N + M) + 32 = 448 with N = 4 and M = 48</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span><b>read slots: 3N = 12</b></span></div></div>
+
+  <div class="row"><div class="where t">pool of N = 4</div>
+    <div class="card" style="--c: var(--thread)">
+      <h3>Readers <small>ImportPipeline.read</small></h3>
+      <p>Read each member of a unit once into memory, hashing the blocks as they come (XXH3; MD5 too only when an old hash could match,
+      <code>LegacyHashes.may_match_any()</code>). A member above 512 MB is not held; the stages stream it. The read slot is given back
+      in one <code>finally</code>.</p>
+      <div class="facts">
+        <span class="chip limit">N = 4 (READ_THREADS)</span>
+        <span class="chip limit">byte budget 2,048 MB (BUDGET_MB)</span>
+        <span class="chip limit">streamed above 512 MB (LARGE_FILE_MB)</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span><b>work slots: 3M = 144</b> (a reader waits for one while holding its read slot)</span></div></div>
+
+  <div class="row"><div class="where t">pool of M = 48</div>
+    <div class="card" style="--c: var(--thread)">
+      <h3>Workers <small>LibraryImportStages: analyze() then write()</small></h3>
+      <p><code>analyze()</code> first asks the <code>ImportIndex</code> whether the contents are a duplicate (then nothing is analysed or copied).
+      If not, it parses the metadata once from the bytes, picks the RAW developer, decodes at a small scale and makes the thumbnails.
+      <code>write()</code> claims the name in the library folder and holds it from the monitor, writes the copy, develops a RAW file (and holds
+      the development from the monitor), reserves the row id and writes the thumbnails under it, notes it all in the journal, and frees the
+      metadata on the worker. No database, no collections, no waiting for the main thread.</p>
+      <div class="facts">
+        <span class="chip limit">M = CPUs × 3 / 2 (get_work_threads()): 48 if the CPU count is 32 (read)</span>
+        <span class="chip time">pool threads running, mean 22 to 23 at the head; the pool uses 16.9 CPUs (rhonas, threads-import.py, 2 runs; main-thread report, "At the head")</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span>outcomes, in any order</span></div></div>
+
+  <div class="row"><div class="where t">shared, locked</div>
+    <div class="card" style="--c: var(--thread)">
+      <h3>Reorder buffer <small>ReorderBuffer, src/threads/ReorderBuffer.vala</small></h3>
+      <p>Puts the outcomes back into the order of the files. When the next one in order arrives, it calls the arrival function, which is
+      <code>ImportPipeline.schedule_delivery()</code>: one idle source on the main context, if none is scheduled. Outcomes that the main
+      thread has not taken yet wait here; the window is what keeps this bounded.</p>
+      <div class="facts"><span class="chip limit">at most 448 ahead of the next outcome taken (read, M = 48)</span></div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span><b>pacer 1</b>: an idle callback at LOW priority, a 10 ms slice per pass</span></div></div>
+
+  <div class="row"><div class="where m">main thread</div>
+    <div class="card" style="--c: var(--main)">
+      <h3>Delivery and commit <small>ImportPipeline.deliver_some → ImportCommit.commit / end_tick</small></h3>
+      <p>Takes outcomes one at a time, in order, until 10 ms have passed (checked after each commit), then yields to GTK. The first commit
+      of a tick opens one database transaction; <code>end_tick()</code> commits it before the main loop runs anything else. Each commit
+      decides what only the library can (duplicates, the trash, offline photos), writes the row, adds the developments the worker made, and
+      puts the photo with its preview into the hand-over. Before each take it asks the hand-over for room (<b>pacer 3</b>).</p>
+      <div class="facts">
+        <span class="chip time">24.2% of the main thread's samples at the head (the base: 24.2%)</span>
+        <span class="chip time">row INSERT 9.7%, duplicate query 4.8%, the tick's commit 3.6%, items freed 2.7% (inclusive)</span>
+        <span class="chip time">about 40 rows a tick at P8 12,000 (rows report)</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span><b>hand-over bound: 512 not reported</b> (the commit waits when it is full)</span></div></div>
+
+  <div class="row"><div class="where m">main thread</div>
+    <div class="card" style="--c: var(--main)">
+      <h3>Hand-over list <small>ImportHandOver</small></h3>
+      <p>The photos put into the library, in order, each still holding its preview and its record of held files, until it is reported.</p>
+      <div class="facts">
+        <span class="chip limit">at most 512 not reported (HANDOVER_MOST_NOT_REPORTED)</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span><b>pacer 2</b>: a 125 ms timer at DEFAULT priority; after each tick it lets pacer 1 go again (<code>resume_delivery()</code>)</span></div></div>
+
+  <div class="row"><div class="where m">main thread</div>
+    <div class="card" style="--c: var(--main)">
+      <h3>Report <small>ImportHandOver.tick → BatchImport.imported</small></h3>
+      <p>Reports the photos not yet reported, in order, for up to 10 ms: the <code>imported</code> signal (with how many follow in this
+      burst) and the progress.</p>
+      <div class="facts">
+        <span class="chip limit">10 ms slice (TICK_BUDGET_MSEC)</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span>once 10 or more are reported (FLUSH_COUNT), and at the end of the import</span></div></div>
+
+  <div class="row"><div class="where m">main thread</div>
+    <div class="card" style="--c: var(--warn)">
+      <h3>Flush into the collections <small>ImportHandOver.flush</small></h3>
+      <p>In one transaction with the collections' and the events' and tags' signals held, in this order: <code>Event.generate_many_events()</code>
+      (each photo finds its event in <code>ImportEvents</code>, and the photos of each event join it in one call, before any is announced),
+      then <code>import_many</code> for photos and videos (the tag index is made once for the batch), then the release of the held files,
+      each job's <code>complete()</code>, and the commit of the transaction. The 10 ms slice does not cover it: it runs to the end.</p>
+      <div class="facts">
+        <span class="chip time">24.9% of the main thread's samples at the head, 39.7% at the base</span>
+        <span class="chip time">import_many 7.4%, the event join 4.3%, the events branch 2.5% (inclusive)</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span>the collections' signals; the held files leave the monitor's blacklist 5 s later</span></div></div>
+
+  <div class="row"><div class="where m">main thread</div>
+    <div class="card" style="--c: var(--main)">
+      <h3>The library monitor <small>LibraryMonitor, DirectoryMonitor</small></h3>
+      <p>The files the import wrote are on the blacklist and in a set of held files (<code>blacklist_new_file()</code>) from their names on,
+      so the monitor drops their events at once (all but a move). When a file leaves the blacklist, <code>reread()</code> asks for its info
+      once, in the queue's order, and the monitor's map takes it. No change is reported for it. The monitor's walk of the whole library goes on in the
+      same main loop.</p>
+      <div class="facts">
+        <span class="chip limit">blacklist time at least 5 s (MIN_BLACKLIST_DURATION_MSEC)</span>
+        <span class="chip time">13.7% of the main thread's samples: start-up walk 5.4, events 4.4, info completions 3.9</span>
+      </div>
+    </div></div>
+  <div class="row"><div></div><div class="arrow"><span>the collections' signals</span></div></div>
+
+  <div class="row"><div class="where m">main thread</div>
+    <div class="card" style="--c: var(--main)">
+      <h3>The views <small>the library window, the camera page</small></h3>
+      <p>See the photos arrive, each with its event already. GTK draws between the import's callbacks.</p>
+      <div class="facts">
+        <span class="chip time">GTK's frame clock 13.9% (the benchmark's software renderer; likely less on a desktop, a guess)</span>
+      </div>
+    </div></div>
+</div>
+
+<h2>The three pacers at the end of the import</h2>
+<div class="pacers">
+  <div class="pacer"><h3>1. Delivery (idle, LOW)</h3>
+    <p>Commits for 10 ms a pass, then yields. A new idle source is made when an outcome arrives and none is scheduled (<code>schedule_delivery()</code>, read). It keeps itself only when a tick ran out of time.</p></div>
+  <div class="pacer"><h3>2. Report timer (125 ms, DEFAULT)</h3>
+    <p>Reports what was committed since the last tick, for 10 ms, then flushes if 10 or more are reported. Then it lets pacer 1 go again. Its list sits outside the pipeline's window.</p></div>
+  <div class="pacer"><h3>3. The bound (512)</h3>
+    <p>Holds pacer 1 while 512 photos wait for pacer 2. How full it gets at the head was not measured for this page.</p></div>
+</div>
+
+<h2>What happens to one file, step by step</h2>
+<p class="note">Where each piece of work runs, read from the code. The threads' costs are not timed per stage. The main thread's cost is its share of the main thread's profile samples at the head (measured, 8 runs of P8 12,000 on rhonas, <code>v2-s3</code>); inclusive shares overlap, so they do not add up.</p>
+<table>
+  <tr><th>#</th><th>Where</th><th>Code</th><th>The work</th><th class="n">Main thread share</th></tr>
+  <tr><td>1</td><td>listing thread</td><td><code>ImportList</code></td><td>Walk the folders, refuse files by name, make one <code>ImportRequest</code> per unit, join RAW+JPEG pairs.</td><td class="n">—</td></tr>
+  <tr><td>2</td><td>main</td><td><code>BatchImport.start_import()</code></td><td>Make the <code>LibraryImportView</code> (naming settings read once, the library's XXH3 index and the revivable files loaded), start the pipeline.</td><td class="n">—</td></tr>
+  <tr><td>3</td><td>dispatcher</td><td><code>dispatch_loop()</code></td><td>Number the item; wait for the window and a read slot; a camera item downloads here.</td><td class="n">—</td></tr>
+  <tr><td>4</td><td>reader</td><td><code>read()</code></td><td>Read the whole file into memory once (streamed above 512 MB), hash it.</td><td class="n">—</td></tr>
+  <tr><td>5</td><td>worker</td><td><code>analyze()</code></td><td>Look up the hash in <code>ImportIndex</code> (a duplicate stops here); parse the metadata once from the bytes, pick the RAW developer, decode at a small scale, make the thumbnails.</td><td class="n">—</td></tr>
+  <tr><td>6</td><td>worker</td><td><code>write()</code></td><td>Claim the name in the library folder and hold it from the monitor, copy the file, develop a RAW file, write the thumbnails under the row id it will get, note it all in the journal, free the metadata.</td><td class="n">—</td></tr>
+  <tr><td>7</td><td>reorder buffer</td><td><code>ReorderBuffer</code></td><td>Wait for the files before it; schedule the delivery.</td><td class="n">bare main loop 17.1% (below)</td></tr>
+  <tr><td>8</td><td>main, idle LOW</td><td><code>ImportCommit.commit()</code></td><td>Decide: a duplicate (by the hash), the trash, offline. Then the photo's row (INSERT, in the tick's transaction), its tombstone, its developments, and the hand-over.</td><td class="n">24.2%</td></tr>
+  <tr><td>9</td><td>main, 125 ms timer</td><td><code>ImportHandOver.tick()</code></td><td>The <code>imported</code> signal and the progress.</td><td class="n">inside the 24.9% of the profile's tick-and-flush row</td></tr>
+  <tr><td>10</td><td>main, after the tick</td><td><code>ImportHandOver.flush()</code></td><td>In one database transaction, with the signals held: the photo's event (found in <code>ImportEvents</code>, joined unannounced), the add to the library's collection and tags, the held files released, the job's <code>complete()</code>, then the commit.</td><td class="n">24.9%</td></tr>
+  <tr><td>11</td><td>main, LOW timer</td><td><code>LibraryMonitor</code></td><td>5 s after the flush, the held files leave the blacklist; <code>reread()</code> reads each one's info once.</td><td class="n">within 13.7%</td></tr>
+</table>
+
+<h2>Where the main thread's time goes at the head</h2>
+<p class="note">Measured: 8 runs of P8 12,000 on rhonas, cut to the import, <code>PERF_SCOPE=main</code>, DWARF stacks, <code>mainmerge.py</code> (main-thread report, "The profiles"). Shares of each build's samples; head 10,037 samples (about 1,255 a run), base 10,259 (about 1,282 a run). GTK and SQLite have no debug symbols in the image, so their inner names are not to be trusted; their totals are.</p>
+<table>
+  <tr><th>What the main loop ran</th><th class="n">Head</th><th class="n">Base</th><th style="width:45%"></th></tr>
+  <tr><td>The hand-over's flush (<code>ImportHandOver.tick</code>, with the flush)</td><td class="n">24.9%</td><td class="n">39.7%</td><td><div class="bar ev" style="width:100%"></div></td></tr>
+  <tr><td>The delivery tick (<code>ImportPipeline.deliver_some</code>)</td><td class="n">24.2%</td><td class="n">24.2%</td><td><div class="bar" style="width:97%"></div></td></tr>
+  <tr><td>The main loop, nothing named below it (wakes)</td><td class="n">17.1%</td><td class="n">3.3%</td><td><div class="bar ev" style="width:68.7%"></div></td></tr>
+  <tr><td>GTK's frame clock (software renderer)</td><td class="n">13.9%</td><td class="n">13.0%</td><td><div class="bar" style="width:55.8%"></div></td></tr>
+  <tr><td>The library monitor, three rows together</td><td class="n">13.7%</td><td class="n">14.0%</td><td><div class="bar" style="width:55%"></div></td></tr>
+  <tr><td>Everything else</td><td class="n">6.2%</td><td class="n">5.8%</td><td><div class="bar" style="width:24.9%"></div></td></tr>
+</table>
+<p class="note">The monitor's rows at the head: start-up walk 5.4% (base 2.7%), the file monitors' events 4.4% (2.3%), info completions 3.9% (9.0%). Shares of the head's rows add to 99.9% by rounding.</p>
+
+<h2>Inside the flush and the delivery, at the head</h2>
+<p class="note">Inclusive shares of the main thread's samples (measured, same profile). The "what it is" column is read from the code.</p>
+<table>
+  <tr><th>Function</th><th class="n">Head</th><th class="n">Base</th><th>What it is (read)</th></tr>
+  <tr><td><code>import_hand_over_flush</code></td><td class="n">20.3%</td><td class="n">33.8%</td><td>The flush: events, <code>import_many</code>, the held files' release, <code>complete()</code>, the commit.</td></tr>
+  <tr><td><code>media_source_join_many_unannounced</code> (base: <code>event_set_many_to</code>)</td><td class="n">4.3%</td><td class="n">13.1%</td><td>Each event's photos join it in one call, before they are announced: one <code>UPDATE</code> of <code>event_id</code> a photo, and the event's view takes the group. The new <code>Alteration</code> of <code>Event.on_media_added()</code> is made once and shared.</td></tr>
+  <tr><td><code>media_source_collection_real_import_many</code></td><td class="n">7.4%</td><td class="n">9.9%</td><td>Add to the collections and their maps, the keywords as tags (the tag index once per batch), the signals.</td></tr>
+  <tr><td><code>library_photo_import_create</code></td><td class="n">9.7%</td><td class="n">9.4%</td><td>The photo's row INSERT, in the tick's transaction.</td></tr>
+  <tr><td><code>import_decision_ask_library</code></td><td class="n">4.8%</td><td class="n">5.0%</td><td>The duplicate query.</td></tr>
+  <tr><td><code>database_table_commit_transaction</code></td><td class="n">3.6%</td><td class="n">3.7%</td><td>The tick's commit.</td></tr>
+  <tr><td><code>import_item_finalize</code></td><td class="n">2.7%</td><td class="n">2.9%</td><td>The items freed.</td></tr>
+  <tr><td><code>_events_branch_on_events_altered</code></td><td class="n">2.5%</td><td class="n">2.4%</td><td>The sidebar's events branch reacting to the events' alterations.</td></tr>
+  <tr><td><code>sqlite3_step</code>, all callers</td><td class="n">14.9%</td><td class="n">15.0%</td><td>SQLite's statements.</td></tr>
+  <tr><td><code>g_source_ref</code> + <code>g_source_unref_internal</code> (leaf)</td><td class="n">11.8%</td><td class="n">1.7%</td><td>GLib's work for each source of the main context at every wake of the main loop.</td></tr>
+</table>
+
+<h2>What limits it now</h2>
+<p class="note">All from the main-thread report, "At the head" (rhonas, P8 12,000, 10 pairs of the base and <code>v2-s3</code>; load 6.2 at the start, 6.0 at the end).</p>
+<table>
+  <tr><th></th><th class="n">Base</th><th class="n">Head</th><th class="n">Change</th><th>Label</th></tr>
+  <tr><td>Main thread, ms a file (its callbacks)</td><td class="n">0.2022</td><td class="n">0.1564</td><td class="n">−22.6% (p &lt; 0.0001)</td><td>measured</td></tr>
+  <tr><td>Main thread busy</td><td class="n">76%</td><td class="n">59%</td><td class="n">−22.6%</td><td>measured</td></tr>
+  <tr><td>Files a second</td><td class="n">3,773</td><td class="n">3,805</td><td class="n">+0.8% (p = 0.0052)</td><td>measured</td></tr>
+  <tr><td>CPU of all threads, ms a file</td><td class="n">4.675</td><td class="n">4.653</td><td class="n">−0.5%</td><td>measured</td></tr>
+  <tr><td>Peak memory, MB</td><td class="n">1,305</td><td class="n">1,340</td><td class="n">+2.7% (p = 0.0001)</td><td>measured</td></tr>
+  <tr><td>Machine idle, of 32 CPUs (<code>THREADS=1</code>, 2 runs each)</td><td class="n">43.5% to 44.3%</td><td class="n">43.3% to 43.4%</td><td class="n">same</td><td>measured</td></tr>
+  <tr><td>Main thread's CPU, in CPUs</td><td class="n">0.79 to 0.80</td><td class="n">0.78</td><td class="n">about the same</td><td>measured</td></tr>
+</table>
+<div class="callout">
+  <p><b>The main thread is not the limit at P8 on rhonas any more, and the workers are not full.</b> The callbacks take 22.6% less time a file,
+  and files/s rose 0.8%. At 59% busy the main thread's callbacks are likely not the limit (a guess, from a measurement: with the monitor off,
+  step 1 gave +0.6% files/s for −13.4% main-thread time). The machine is 43% idle, so the workers have spare capacity too. What limits P8 at
+  about 3,800 files/s is not known (a guess: the claim lock, or the reorder buffer's waits).</p>
+  <p><b>The time that the callbacks freed went elsewhere.</b> The main thread's CPU did not fall (0.78 CPUs against 0.79 to 0.80, measured).
+  Three things took it: the monitor's deferred work that the base left for after the import, the monitor's start-up walk of the 100,000 files
+  (5.4% against 2.7%), and wakes of the main loop that run nothing (17.1% against 3.3%).</p>
+  <p><b>The next target is the bare main-loop wakes.</b> <code>ImportPipeline.schedule_delivery()</code> makes one <code>IdleSource</code> when an
+  outcome arrives and none is scheduled, so a main thread with time to spare wakes for about each outcome, and each wake prepares and checks every
+  source of the main context. That these wakes are the 17.1% is a guess from the leaves (<code>g_source_ref</code> and <code>g_source_unref_internal</code>,
+  1.7% to 11.8%); the number of wakes was not counted. Also a guess: the context has many sources because the monitor has a file monitor for each folder
+  of the library. A delivery that waits for a few outcomes or a short time would wake less; whether it frees the 17% is not known. Smaller targets (the
+  report's list, sizes measured, savings a guess): the row INSERT 9.7% and the duplicate query 4.8% (a known-file index would take the query off),
+  <code>import_many</code> 7.4%, GTK's frame clock 13.9%.</p>
+</div>
+
+<h2>Other sets</h2>
+<table>
+  <tr><th>Case</th><th>Machine</th><th class="n">Files a second</th><th class="n">Main ms a file</th><th class="n">Main busy</th><th>What limits it</th></tr>
+  <tr><td>P8, 12,000 small JPEGs into 100,000</td><td>rhonas</td><td class="n">3,805</td><td class="n">0.1564</td><td class="n">59%</td><td>not known (above)</td></tr>
+  <tr><td><code>jpeg24</code>, 3,000 24 MP JPEGs into 100,000</td><td>Mac, host quiet, 8 pairs</td><td class="n">547.5</td><td class="n">0.425</td><td class="n">24%</td><td>the workers' JPEG decoding (the report's words)</td></tr>
+</table>
+<p class="note">The <code>jpeg24</code> row is the head's <code>main-head</code> (b4c1359f) in the report's "jpeg24 on the Mac" table (measured); the base had 537.7 files/s, 0.599 ms and 32%. The other sets (<code>real3k</code>, <code>raw600</code>) have no head numbers in the reports, so they are left out.</p>
+
+<h2>Since the last page</h2>
+<p class="note">The last page was for <code>joe/import-v2-one-place</code> at b7dc4426 (2026-12-06, the Mac's 18-CPU container, P8 3,000). Its numbers are not carried over. What changed in the code, with the report that has it:</p>
+<table>
+  <tr><th>Round</th><th>What changed</th><th>Where</th></tr>
+  <tr><td>Events</td><td>A photo finds its event in one step through <code>ImportEvents</code>, which keeps the import's events by the day of their earliest photo (<code>EventDay</code>); each event's photos join it in one call. The walk with a day test for each event went. At P8 12,000 the event step fell from 2,696 to 595 ms (measured, the Mac; <code>import-v2-events-report.md</code>).</td><td><code>ImportEvents.vala</code>, <code>EventDay.vala</code></td></tr>
+  <tr><td>Rows</td><td>The rows of one tick of the delivery go into one transaction (<code>end_tick()</code>); the statements that run once per file are prepared once and kept. Commits for 12,000 files: 12,043 to about 366 (measured, the Mac; <code>import-v2-rows-report.md</code>).</td><td><code>ImportCommit.vala</code>, <code>DatabaseTable.statement_of()</code></td></tr>
+  <tr><td>Thumbs</td><td>The workers write the thumbnails, under the row id they reserve (<code>PhotoTable.reserve_id()</code>); one size rule and one scaler (<code>ThumbnailMaker</code>). P8 files/s +40% at 3,000 and +43% at 12,000 (measured, the Mac; <code>import-v2-thumbs-report.md</code>).</td><td><code>LibraryImportStages.write_thumbnails()</code>, <code>ThumbnailMaker.vala</code></td></tr>
+  <tr><td>Metadata-free</td><td>The writer frees a photo's metadata on the worker that read it, not on the main thread (c6c1da6a, read).</td><td><code>LibraryImportStages.write()</code></td></tr>
+  <tr><td>Outcome window</td><td>The window went from 4 × (N + M) + 16 to 8 × (N + M) + 32 (80801ae0). At P8 12,000, 140 against 280 on the Mac's 18 CPUs: 3,137 to 3,452 files/s (+10.1%, p = 0.0006), peak memory +1.6% (measured, the commit message). 560 and 1,120 were no faster than 280.</td><td><code>ImportPipeline.start()</code></td></tr>
+  <tr><td>Main thread</td><td>The events are joined before <code>import_many</code> announces the photos, so no photo passes through "No Event" (99 of 99 at the base, 0 now, measured) and a shared <code>Alteration</code> is sent. The tag index is made once per batch, and again only when <code>Tag.global</code>'s count changes. The monitor holds the import's own files (and a RAW development) and reads each once when it is let go. Main thread −22.6% a file (measured, above).</td><td><code>Event.generate_many_events()</code>, <code>postprocess_imported_media()</code>, <code>LibraryMonitor.blacklist_new_file()</code>, <code>DirectoryMonitor.reread()</code></td></tr>
+</table>
+
+<h2>Numbers that come from the code</h2>
+<table>
+  <tr><th>Name</th><th>Value</th><th>Where</th></tr>
+  <tr><td>Readers, N</td><td>4</td><td><code>READ_THREADS</code>, LibraryImportStages.vala</td></tr>
+  <tr><td>Workers, M</td><td>CPUs × 3 / 2, at least 1 (48 with 32 CPUs)</td><td><code>get_work_threads()</code>, LibraryImportStages.vala</td></tr>
+  <tr><td>Read slots / work slots</td><td>3N / 3M (12 / 144 with M = 48)</td><td><code>start()</code>, ImportPipeline.vala</td></tr>
+  <tr><td>Window</td><td>8 × (N + M) + 32 (448 with M = 48)</td><td><code>start()</code>, ImportPipeline.vala</td></tr>
+  <tr><td>Byte budget</td><td>2,048 MB</td><td><code>BUDGET_MB</code>, LibraryImportStages.vala</td></tr>
+  <tr><td>Streamed above</td><td>512 MB</td><td><code>LARGE_FILE_MB</code>, LibraryImportStages.vala</td></tr>
+  <tr><td>Delivery slice</td><td>10 ms, LOW priority</td><td><code>MAIN_LOOP_TICK_BUDGET_MSEC</code>, BatchImport.vala (passed to <code>deliver()</code>)</td></tr>
+  <tr><td>Report timer</td><td>125 ms, DEFAULT priority</td><td><code>DISPLAY_QUEUE_TIMER_MSEC</code>, BatchImport.vala</td></tr>
+  <tr><td>Report slice</td><td>10 ms</td><td><code>TICK_BUDGET_MSEC</code>, ImportHandOver.vala</td></tr>
+  <tr><td>Flush at</td><td>10 reported, and at the end</td><td><code>FLUSH_COUNT</code>, ImportHandOver.vala</td></tr>
+  <tr><td>Hand-over bound</td><td>512 not reported</td><td><code>HANDOVER_MOST_NOT_REPORTED</code>, BatchImport.vala</td></tr>
+  <tr><td>Listing's "working" call</td><td>every 125 ms</td><td><code>WORKING_MSEC</code>, ImportList.vala</td></tr>
+  <tr><td>Held files stay on the blacklist at least</td><td>5 s</td><td><code>MIN_BLACKLIST_DURATION_MSEC</code>, LibraryMonitor.vala</td></tr>
+  <tr><td>Event day starts at</td><td>04:00 local time</td><td><code>BOUNDARY_HOUR</code>, EventDay.vala</td></tr>
+</table>
+<p class="note">In a benchmark build, <code>SHOTWELL_HASH_THREADS</code>, <code>SHOTWELL_IMPORT_WORKERS</code>, <code>SHOTWELL_HASH_AHEAD_MB</code>, <code>SHOTWELL_LARGE_FILE_MB</code> and <code>SHOTWELL_HANDOVER_MAX</code> replace the values above (<code>tuned()</code>); a product build ignores them.</p>
+</main>
+</body>
+</html>

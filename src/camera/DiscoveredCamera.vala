@@ -9,11 +9,9 @@ internal class CameraImportJob : BatchImportJob {
     private string fulldir;
     private string filename;
     private uint64 filesize;
-    private PhotoMetadata metadata;
     private DateTime exposure_time;
-    private CameraImportJob? associated = null;
-    private BackingPhotoRow? associated_file = null;
     private DuplicatedFile? duplicated_file;
+    private CameraImportJob? paired = null;
     
     public CameraImportJob(GPhoto.Context context, ImportSource import_file,
         DuplicatedFile? duplicated_file = null) {
@@ -21,16 +19,13 @@ internal class CameraImportJob : BatchImportJob {
         this.import_file = import_file;
         this.duplicated_file = duplicated_file;
         
-        // stash everything called in prepare(), as it may/will be called from a separate thread
+        // stash everything download() uses, as it is called from a separate thread
         camera = import_file.get_camera();
         fulldir = import_file.get_fulldir();
         // this should've been caught long ago when the files were first enumerated
         assert(fulldir != null);
         filename = import_file.get_filename();
         filesize = import_file.get_filesize();
-        var photo_import_source = import_file as PhotoImportSource;
-        metadata = (photo_import_source != null) ?
-            photo_import_source.get_metadata() : null;
         exposure_time = import_file.get_exposure_time();
     }
     
@@ -40,6 +35,15 @@ internal class CameraImportJob : BatchImportJob {
     
     public override DuplicatedFile? get_duplicated_file() {
         return duplicated_file;
+    }
+    
+    // The JPEG that the camera made with this RAW file, which is imported with it
+    public void pair_with(CameraImportJob jpeg) {
+        paired = jpeg;
+    }
+    
+    public override BatchImportJob? get_paired_job() {
+        return paired;
     }
 
     public override DateTime? get_exposure_time_override() {
@@ -62,10 +66,6 @@ internal class CameraImportJob : BatchImportJob {
         return fulldir;
     }
     
-    public override void set_associated(BatchImportJob associated) {
-        this.associated = associated as CameraImportJob;
-    }
-    
     public ImportSource get_source() {
         return import_file;
     }
@@ -81,125 +81,61 @@ internal class CameraImportJob : BatchImportJob {
         return true;
     }
     
-    public override bool prepare(out File file_to_import, out bool copy_to_library,
-        Cancellable? cancellable = null) throws Error {
-        file_to_import = null;
-        copy_to_library = false;
-        
-        File dest_file = null;
-        try {
-            bool collision;
-            dest_file = LibraryFiles.generate_unique_file(filename, metadata, exposure_time,
-                out collision);
-        } catch (Error err) {
-            warning("Unable to generate local file for %s: %s", import_file.get_filename(),
-                err.message);
-        }
-        
-        if (dest_file == null) {
-            message("Unable to generate local file for %s", import_file.get_filename());
-            
-            return false;
-        }
-        
-        // always blacklist the copied images from the LibraryMonitor, otherwise it'll think
-        // they should be auto-imported
-        LibraryMonitor.blacklist_file(dest_file, "CameraImportJob.prepare");
-        try {
-            save_image(fulldir, filename, dest_file, cancellable);
-        } catch (Error err) {
-            // Remove the (possibly partial) download before propagating a cancellation or failure.
-            try_delete_file(dest_file);
-            throw err;
-        } finally {
-            LibraryMonitor.unblacklist_file(dest_file);
-        }
-        
-        // Copy over associated file, if it exists.
-        if (associated != null) {
-            try {
-                associated_file = 
-                    RawDeveloper.CAMERA.create_backing_row_for_development(dest_file.get_path(),
-                        associated.get_basename());
-            } catch (Error err) {
-                warning("Unable to generate backing associated file for %s: %s", associated.filename,
-                    err.message);
-            }
-            
-            if (associated_file == null) {
-                message("Unable to generate backing associated file for %s", associated.filename);
-                return false;
-            }
-            
-            File assoc_dest = File.new_for_path(associated_file.filepath);
-            LibraryMonitor.blacklist_file(assoc_dest, "CameraImportJob.prepare");
-            try {
-                save_image(associated.fulldir, associated.filename, assoc_dest, cancellable);
-            } catch (Error err) {
-                try_delete_file(assoc_dest);
-                throw err;
-            } finally {
-                LibraryMonitor.unblacklist_file(assoc_dest);
-            }
-        }
-        
-        file_to_import = dest_file;
-        copy_to_library = false;
-        
+    public override bool downloads() {
         return true;
     }
-
-    private static void try_delete_file(File file) {
-        try {
-            file.delete(null);
-        } catch (Error err) {
-            warning("Unable to delete partial camera download %s: %s", file.get_path(), err.message);
-        }
+    
+    public override uint64 get_download_size() {
+        return filesize;
     }
-
-    // Downloads folder/filename off the camera into dest_file.  When cancellable is cancelled,
-    // gphoto2 aborts the in-flight transfer via the context's cancel func and this throws
-    // IOError.CANCELLED.
-    private void save_image(string folder, string filename, File dest_file,
-        Cancellable? cancellable = null) throws Error {
-        var fd = Posix.creat(dest_file.get_path(), 0640);
-        if (fd < 0) {
-            throw new IOError.FAILED("[%d] Error creating file %s: %m", GLib.errno, dest_file.get_path());
-        }
-
-        // gphoto2 invokes the context's cancel func periodically during a transfer; return
-        // CANCEL to abort an in-flight download when the caller has cancelled.
+    
+    public override DateTime? get_download_time() {
+        return exposure_time;
+    }
+    
+    // The file off the camera into memory; the import names and writes it in the library
+    public override Bytes download(Cancellable? cancellable = null) throws Error {
+        return load_image(fulldir, filename, cancellable);
+    }
+    
+    public override void download_to(File dest, Cancellable? cancellable = null) throws Error {
+        with_cancel(cancellable, () => {
+            GPhoto.save_file_to(context, camera, fulldir, filename, GPhoto.CameraFileType.NORMAL, dest);
+        });
+    }
+    
+    private delegate void Transfer() throws Error;
+    
+    // Runs a transfer that gphoto2 aborts, through the context's cancel func, when `cancellable` is cancelled: it
+    // then throws IOError.CANCELLED
+    private void with_cancel(Cancellable? cancellable, Transfer transfer) throws Error {
         if (cancellable != null)
             context.set_cancel_func((ctx) => cancellable.is_cancelled() ? GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK);
         else
             context.set_cancel_func(null);
-
-        GPhoto.CameraFile camera_file;
-        GPhoto.Result res = GPhoto.CameraFile.create_from_fd(out camera_file, fd);
-        if (res != GPhoto.Result.OK) {
+        
+        try {
+            transfer();
+        } finally {
+            // a stale Cancellable must not be referenced by later, unrelated transfers
             context.set_cancel_func(null);
-            throw new GPhotoError.LIBRARY("[%d] Error allocating camera file: %s", (int) res, res.as_string());
         }
-
-        res = camera.get_file(folder, filename, GPhoto.CameraFileType.NORMAL, camera_file, context);
-        // Clear the cancel func so a stale Cancellable isn't referenced by later, unrelated transfers.
-        context.set_cancel_func(null);
-
+        
         if (cancellable != null && cancellable.is_cancelled())
             throw new IOError.CANCELLED("Camera download cancelled by user");
-
-        if (res != GPhoto.Result.OK) {
-            throw new GPhotoError.LIBRARY("[%d] Error retrieving file object for %s/%s: %s",
-                (int) res, folder, filename, res.as_string());
-        }
     }
-
-    public override File? get_associated_file() {
-        if (associated_file == null) {
-            return null;
-        }
-
-        return File.new_for_path(associated_file.filepath);
+    
+    // Downloads folder/filename off the camera into memory. When cancellable is cancelled, gphoto2 aborts the
+    // transfer through the context's cancel func and this throws IOError.CANCELLED.
+    private Bytes load_image(string folder, string filename, Cancellable? cancellable) throws Error {
+        Bytes? contents = null;
+        with_cancel(cancellable, () => {
+            contents = GPhoto.load_file_into_buffer(context, camera, folder, filename, GPhoto.CameraFileType.NORMAL);
+        });
+        if (contents == null)
+            throw new GPhotoError.LIBRARY("No contents for %s/%s", folder, filename);
+        
+        return contents;
     }
 }
     
@@ -219,6 +155,18 @@ public class DiscoveredCamera : Object {
     private string[] mount_uris;
     private Workers? workers = null;
     private Cancellable? cancellable = null;
+
+    // The camera worker is one thread, because a camera can only be used by one at a time. What is
+    // done with the bytes it fetches (parsing the EXIF data, decoding the preview) needs no camera,
+    // so it is done by these threads and does not hold up the next fetch.
+    private static Workers decode_workers = new Workers(Workers.thread_per_cpu_minus_one(), false);
+
+    // The camera worker can fetch faster than the pool can decode. The bytes that it has fetched and
+    // that are still waiting to be parsed or decoded are limited to this, so that a slow decode
+    // (or a card of large previews) does not fill the memory. When the limit is reached, the
+    // camera worker waits after a fetch until the pool has caught up.
+    private const int64 FETCH_BYTE_BUDGET = 64 * 1024 * 1024;
+    private static ByteBudget fetch_budget = new ByteBudget(FETCH_BYTE_BUDGET);
 
     public DiscoveredCamera(string name, string port, GPhoto.PortInfo port_info, GPhoto.CameraAbilities camera_abilities) throws GPhotoError {
         this.port = port;
@@ -338,16 +286,34 @@ public class DiscoveredCamera : Object {
     private class CameraOpJob : BackgroundJob {
         private CameraOp op;
         private unowned SourceFunc source_func;
+        private GPhoto.Context? context;
 
-        public CameraOpJob(Object owner, Cancellable? cancellable, SourceFunc source_func,
-            CameraOp op) {
+        public CameraOpJob(Object owner, GPhoto.Context? context, Cancellable? cancellable,
+            SourceFunc source_func, CameraOp op) {
             base(owner, on_finished, cancellable, on_finished, null);
+            this.context = context;
             this.source_func = source_func;
             this.op = op;
         }
 
+        // Runs on the worker thread. The context is shared by all the ops of a camera and the
+        // camera worker runs one at a time, but several can be queued. So the cancel callback is
+        // set here, around the op, and not when the op is queued from the main thread, where it
+        // would change under the op that is running and be cleared by the end of the first one.
         public override void execute() {
+            Cancellable? cancellable = get_cancellable();
+            if (context == null || cancellable == null) {
+                op();
+
+                return;
+            }
+
+            // gphoto2 stores the delegate as an unowned void*, so it must outlive the op
+            GPhoto.ContextCancelFunc cancel_func = (ctx) => cancellable.is_cancelled() ?
+                GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK;
+            context.set_cancel_func(cancel_func);
             op();
+            context.set_cancel_func(null);
         }
 
         private static void on_finished(BackgroundJob job) {
@@ -355,33 +321,18 @@ public class DiscoveredCamera : Object {
         }
     }
 
-    // Strong reference to the installed cancel delegate; gphoto2 stores it as an unowned void*
-    private GPhoto.ContextCancelFunc? cancel_func = null;
-
     // Runs a blocking libgphoto2 call on the camera worker pool, then resumes the caller
     private async void run_op(CameraOp op, bool use_cancellable = true) {
         Cancellable? job_cancellable = use_cancellable ? this.cancellable : null;
-        if (job_cancellable != null) {
-            this.cancel_func = (ctx) => job_cancellable.is_cancelled() ?
-                GPhoto.ContextFeedback.CANCEL : GPhoto.ContextFeedback.OK;
-            context.set_cancel_func(this.cancel_func);
-        }
-
-        workers.enqueue(new CameraOpJob(this, job_cancellable, run_op.callback, op));
+        workers.enqueue(new CameraOpJob(this, context, job_cancellable, run_op.callback, op));
         yield;
-
-        context.set_cancel_func(null);
-        this.cancel_func = null;
     }
 
-    private void throw_if_cancelled(Error? error) throws Error {
-        if (this.cancellable != null && this.cancellable.is_cancelled() && error == null) {
-            throw new IOError.CANCELLED("Camera operation cancelled by user");
-        }
-
-        if (error != null) {
-            throw error;
-        }
+    // Runs work on bytes that the camera worker has already fetched on the decode pool, then
+    // resumes the caller. It does not use the camera.
+    private async void run_decode(CameraOp op) {
+        decode_workers.enqueue(new CameraOpJob(this, null, this.cancellable, run_decode.callback, op));
+        yield;
     }
 
     public async GPhoto.Result init() {
@@ -449,6 +400,39 @@ public class DiscoveredCamera : Object {
         return append_path(basedir, folder);
     }
 
+    // How many requests for file information are queued on the camera worker ahead of the one that
+    // is being handled.
+    private const int INFO_LOOK_AHEAD = 32;
+
+    private class FileInfoLoad : Object {
+        public string filename;
+        public GPhoto.Result result = GPhoto.Result.OK;
+        public ulong size = 0;
+        public long mtime = 0;
+        public uint fields = 0;
+        public string? type = null;
+        public bool done = false;
+        public SourceFunc? waiter = null;
+
+        public FileInfoLoad(string filename) {
+            this.filename = filename;
+        }
+    }
+
+    private async void fetch_file_info(FileInfoLoad load, string fulldir) {
+        yield run_op(() => {
+            GPhoto.CameraFileInfo tmp;
+            load.result = gcamera.get_file_info(fulldir, load.filename, out tmp, this.context);
+            load.size = tmp.file.size;
+            load.mtime = tmp.file.mtime;
+            load.fields = tmp.file.fields;
+            load.type = (string) tmp.file.type;
+        });
+        load.done = true;
+        if (load.waiter != null)
+            Idle.add((owned) load.waiter);
+    }
+
     public async GPhoto.Result enumerate_files(int fsid, string dir, Gee.ArrayList<ImportSource> import_list) {
         string? fulldir = yield get_fulldir(fsid, dir);
         if (fulldir == null) {
@@ -479,30 +463,53 @@ public class DiscoveredCamera : Object {
         }
         files.sort();
 
-        for (int ctr = 0; ctr < files.count(); ctr++) {
+        // The camera worker handles one request at a time, and each one is handed back to the main
+        // thread before the next is asked for. So the requests for the next files are queued ahead.
+        int file_count = files.count();
+        var infos = new Gee.ArrayQueue<FileInfoLoad>();
+        int next_info = 0;
+        GPhoto.Result name_result = GPhoto.Result.OK;
+        while (true) {
             if (is_cancelled())
                 return GPhoto.Result.OK;
-            string filename;
-            result = files.get_name(ctr, out filename);
-            if (result != GPhoto.Result.OK) {
-                warning("Unable to get the name of file %d in %s: %s", ctr, fulldir,
-                    result.to_full_string());
-                
-                return result;
+
+            while (name_result == GPhoto.Result.OK && infos.size < INFO_LOOK_AHEAD && next_info < file_count) {
+                string queued_name;
+                name_result = files.get_name(next_info, out queued_name);
+                if (name_result != GPhoto.Result.OK) {
+                    warning("Unable to get the name of file %d in %s: %s", next_info, fulldir,
+                        name_result.to_full_string());
+
+                    break;
+                }
+                next_info++;
+
+                var queued = new FileInfoLoad(queued_name);
+                infos.offer(queued);
+                fetch_file_info.begin(queued, fulldir);
             }
 
-            ulong size = 0;
-            long mtime = 0;
-            uint fields = 0;
-            string type = null;
-            yield run_op(() => {
-                GPhoto.CameraFileInfo tmp;
-                result = gcamera.get_file_info(fulldir, filename, out tmp, this.context);
-                size = tmp.file.size;
-                mtime = tmp.file.mtime;
-                fields = tmp.file.fields;
-                type = (string) tmp.file.type;
-            });
+            if (infos.is_empty) {
+                // out of files, or the name of the next one could not be read
+                if (name_result != GPhoto.Result.OK)
+                    return name_result;
+
+                break;
+            }
+
+            var head = infos.peek();
+            if (!head.done) {
+                head.waiter = enumerate_files.callback;
+                yield;
+            }
+            infos.poll();
+
+            string filename = head.filename;
+            ulong size = head.size;
+            long mtime = head.mtime;
+            uint fields = head.fields;
+            string type = head.type;
+            result = head.result;
             if (result != GPhoto.Result.OK) {
                 warning("Skipping import of %s/%s: name too long", fulldir, filename);
                 continue;
@@ -634,76 +641,172 @@ public class DiscoveredCamera : Object {
         return result;
     }
 
-    public async PhotoMetadata load_metadata(string fulldir, string filename) throws Error {
-        PhotoMetadata metadata = null;
-        Error? error = null;
-        yield run_op(() => {
-            try {
-                Bytes? camera_raw = null;
-                try {
-                    camera_raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir,
-                        filename, GPhoto.CameraFileType.EXIF);
-                } catch (Error e) {
-                    metadata = GPhoto.get_fallback_metadata(gcamera, this.context, fulldir,
-                        filename);
-                    return;
-                }
-
-                if (camera_raw == null || camera_raw.length == 0) {
-                    metadata = null;
-                    return;
-                }
-
-                PhotoMetadata loaded = new PhotoMetadata();
-                loaded.read_from_app1_segment(camera_raw);
-                metadata = loaded;
-            } catch (Error e) {
-                error = e;
-            }
-        });
-        throw_if_cancelled(error);
-
-        return metadata;
+    // What the preview pass needs from the camera for one item. Each part has its own error, so
+    // that one part failing does not hide the others (and the caller can warn about each).
+    public class LoadedItem : Object {
+        public PhotoMetadata? metadata = null;
+        public Error? metadata_error = null;
+        public Gdk.Pixbuf? preview = null;
+        public ContentHashes? preview_hashes = null;
+        public Error? preview_error = null;
+        public PhotoMetadata? associated_metadata = null;
+        public Error? associated_error = null;
     }
 
-    public async Gdk.Pixbuf load_preview(string fulldir, string filename, out string md5) throws Error {
-        Gdk.Pixbuf preview = null;
-        string checksum = null;
-        Error? error = null;
-        yield run_op(() => {
+    // Runs on the camera worker. Fetches the EXIF data of a file. Gives the raw bytes (to be parsed
+    // by parse_exif() on another thread), or, when the camera can not give them, the metadata
+    // that was read from the file itself.
+    private void fetch_exif(string fulldir, string filename, out Bytes? raw, out PhotoMetadata? metadata,
+        out Error? error) {
+        raw = null;
+        metadata = null;
+        error = null;
+        try {
             try {
-                Bytes? raw = null;
-
-                try {
-                    raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
-                        GPhoto.CameraFileType.PREVIEW);
-                } catch (Error e) {
-                    PhotoMetadata metadata = GPhoto.get_fallback_metadata(gcamera, this.context,
-                        fulldir, filename);
-                    if (metadata == null)
-                        return;
-                    if (metadata.get_preview_count() == 0)
-                        return;
-
-                    // Get the smallest preview from meta-data
-                    var fallback = metadata.get_preview(metadata.get_preview_count() - 1);
-                    raw = fallback.flatten();
-                }
-
-                checksum = Checksum.compute_for_bytes(ChecksumType.MD5, raw);
-
-                MemoryInputStream mins = new MemoryInputStream.from_bytes(raw);
-
-                preview = new Gdk.Pixbuf.from_stream_at_scale(mins, ImportPreview.MAX_SCALE,
-                    ImportPreview.MAX_SCALE, true, null);
+                raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
+                    GPhoto.CameraFileType.EXIF);
             } catch (Error e) {
-                error = e;
-            }
-        });
-        throw_if_cancelled(error);
-        md5 = checksum;
+                raw = null;
+                metadata = GPhoto.get_fallback_metadata(gcamera, this.context, fulldir, filename);
 
-        return preview;
+                return;
+            }
+
+            if (raw != null && raw.length == 0)
+                raw = null;
+        } catch (Error e) {
+            raw = null;
+            error = e;
+        }
+    }
+
+    // Runs on the camera worker. Fetches the bytes of the preview of a file, or nothing if there is
+    // none.
+    private void fetch_preview(string fulldir, string filename, out Bytes? raw, out Error? error) {
+        raw = null;
+        error = null;
+        try {
+            try {
+                raw = GPhoto.load_file_into_buffer(this.context, gcamera, fulldir, filename,
+                    GPhoto.CameraFileType.PREVIEW);
+            } catch (Error e) {
+                PhotoMetadata metadata = GPhoto.get_fallback_metadata(gcamera, this.context,
+                    fulldir, filename);
+                if (metadata == null)
+                    return;
+                if (metadata.get_preview_count() == 0)
+                    return;
+
+                // Get the smallest preview from meta-data
+                var fallback = metadata.get_preview(metadata.get_preview_count() - 1);
+                raw = fallback.flatten();
+            }
+        } catch (Error e) {
+            raw = null;
+            error = e;
+        }
+    }
+
+    private static PhotoMetadata? parse_exif(Bytes raw, ref Error? error) {
+        try {
+            PhotoMetadata loaded = new PhotoMetadata();
+            loaded.read_from_app1_segment(raw);
+
+            return loaded;
+        } catch (Error e) {
+            error = e;
+
+            return null;
+        }
+    }
+
+    // Hashes and decodes a preview.
+    private static Gdk.Pixbuf? decode_preview(Bytes raw, out ContentHashes? hashes, ref Error? error) {
+        hashes = null;
+        try {
+            // the MD5 is only for a photo of the library that has no XXH3 (see LegacyHashes)
+            hashes = content_hashes_bytes(raw, LegacyHashes.has_legacy_photos());
+
+            MemoryInputStream mins = new MemoryInputStream.from_bytes(raw);
+
+            return new Gdk.Pixbuf.from_stream_at_scale(mins, ImportPreview.MAX_SCALE,
+                ImportPreview.MAX_SCALE, true, null);
+        } catch (Error e) {
+            error = e;
+
+            return null;
+        }
+    }
+
+    // Reads the metadata and the preview of one item (and the metadata of the JPEG that goes with
+    // it, if there is one) with one job on the camera worker and one on the decode threads. The
+    // camera worker is the scarce resource, and every job costs a hand-off to the main thread.
+    //
+    // preview_* is the file that has the preview: the associated JPEG of a RAW file, if there is
+    // one. Pass null as the metadata file of a video, which has no EXIF data to read.
+    public async LoadedItem load_item(string? fulldir, string? filename, string preview_fulldir,
+        string preview_filename, string? associated_fulldir, string? associated_filename) {
+        var item = new LoadedItem();
+        Bytes? exif_raw = null;
+        Bytes? preview_raw = null;
+        Bytes? associated_raw = null;
+        int64 reserved = 0;
+
+        yield run_op(() => {
+            if (fulldir != null) {
+                fetch_exif(fulldir, filename, out exif_raw, out item.metadata, out item.metadata_error);
+            }
+
+            fetch_preview(preview_fulldir, preview_filename, out preview_raw, out item.preview_error);
+
+            if (associated_fulldir != null) {
+                fetch_exif(associated_fulldir, associated_filename, out associated_raw,
+                    out item.associated_metadata, out item.associated_error);
+            }
+
+            // The bytes are given back to the budget below, when they have been parsed. It is
+            // asked for once, for all of them: waiting for the budget while holding some of it
+            // would never end if nothing else is in flight.
+            if (exif_raw != null)
+                reserved += exif_raw.length;
+            if (preview_raw != null)
+                reserved += preview_raw.length;
+            if (associated_raw != null)
+                reserved += associated_raw.length;
+            if (reserved > 0)
+                fetch_budget.acquire(reserved);
+        });
+
+        if (exif_raw != null || preview_raw != null || associated_raw != null) {
+            // parsed and decoded off the camera thread
+            Bytes? exif = exif_raw;
+            Bytes? preview = preview_raw;
+            Bytes? associated = associated_raw;
+            yield run_decode(() => {
+                if (exif != null)
+                    item.metadata = parse_exif(exif, ref item.metadata_error);
+                if (preview != null) {
+                    ContentHashes? hashes;
+                    item.preview = decode_preview(preview, out hashes, ref item.preview_error);
+                    item.preview_hashes = hashes;
+                }
+                if (associated != null)
+                    item.associated_metadata = parse_exif(associated, ref item.associated_error);
+            });
+        }
+        fetch_budget.release(reserved);
+
+        // As for any other job: when the refresh was cancelled the result can not be trusted.
+        if (is_cancelled()) {
+            if (fulldir != null && item.metadata_error == null)
+                item.metadata_error = new IOError.CANCELLED("Camera operation cancelled by user");
+            if (item.preview_error == null)
+                item.preview_error = new IOError.CANCELLED("Camera operation cancelled by user");
+            if (associated_fulldir != null && item.associated_error == null)
+                item.associated_error = new IOError.CANCELLED("Camera operation cancelled by user");
+        }
+
+        return item;
     }
 
     public async GPhoto.Result shutdown() {

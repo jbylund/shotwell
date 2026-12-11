@@ -56,7 +56,7 @@ public class HeifSniffer : GlycinSniffer {
         // Rely on GdkSniffer to detect corruption
         is_corrupted = false;
         
-        if (!is_supported_bmff_with_variants(file, MAGIC_SEQUENCES))
+        if (!is_supported_bmff_with_variants(MAGIC_SEQUENCES))
             return null;
         
         DetectedPhotoInformation? detected = base.sniff(out is_corrupted);

@@ -72,11 +72,9 @@ public class EventTable : DatabaseTable {
     public EventRow create(string? primary_source_id, string? comment) throws DatabaseError {
         assert(primary_source_id != null && primary_source_id != "");
     
-        Sqlite.Statement stmt;
-        int res = db.prepare_v2(
-            "INSERT INTO EventTable (primary_source_id, time_created, comment) VALUES (?, ?, ?)",
-            -1, out stmt);
-        assert(res == Sqlite.OK);
+        Sqlite.Statement? own;
+        unowned Sqlite.Statement stmt = statement_of("INSERT INTO EventTable (primary_source_id, time_created, comment) VALUES (?, ?, ?)", out own);
+        int res;
         
         int64 time_created = now_sec();
         
@@ -224,7 +222,7 @@ public class EventTable : DatabaseTable {
         return new DateTime.from_unix_utc(stmt.column_int64(0));
     }
 
-    public bool set_comment(EventID event_id, string new_comment) {
+    public bool set_comment(EventID event_id, string? new_comment) {
         return update_text_by_id(event_id.id, "comment", new_comment != null ? new_comment : "");
     }
     

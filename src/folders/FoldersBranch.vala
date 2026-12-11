@@ -3,8 +3,10 @@
  */
 
 public class Folders.Branch : Sidebar.Branch {
-    private Gee.HashMap<File, Folders.SidebarEntry> entries =
-        new Gee.HashMap<File, Folders.SidebarEntry>(file_hash, file_equal);
+    // Keyed by the path of the folder. The path of a local File is canonical, and two local Files
+    // are equal when their paths are, so this finds the same entry as a map keyed by File.
+    private Gee.HashMap<string, Folders.SidebarEntry> entries =
+        new Gee.HashMap<string, Folders.SidebarEntry>();
     private File home_dir;
     
     public Branch() {
@@ -21,12 +23,15 @@ public class Folders.Branch : Sidebar.Branch {
             
             // monitor
             sources.contents_altered.connect(on_media_contents_altered);
+            sources.master_file_replaced.connect(on_master_source_replaced);
         }
     }
     
     ~Branch() {
-        foreach (MediaSourceCollection sources in MediaCollectionRegistry.get_instance().get_all())
+        foreach (MediaSourceCollection sources in MediaCollectionRegistry.get_instance().get_all()) {
             sources.contents_altered.disconnect(on_media_contents_altered);
+            sources.master_file_replaced.disconnect(on_master_source_replaced);
+        }
     }
     
     private static int comparator(Sidebar.Entry a, Sidebar.Entry b) {
@@ -53,22 +58,29 @@ public class Folders.Branch : Sidebar.Branch {
     
     private void on_media_contents_altered(Gee.Iterable<DataObject>? added, Gee.Iterable<DataObject>? removed) {
         if (added != null) {
-            foreach (DataObject object in added) {
+            foreach (DataObject object in added)
                 add_entry((MediaSource) object);
-                ((MediaSource) object).master_replaced.connect(on_master_source_replaced);
-            }
         }
         
         if (removed != null) {
-            foreach (DataObject object in removed) {
+            foreach (DataObject object in removed)
                 remove_entry(((MediaSource) object).get_file());
-                ((MediaSource) object).master_replaced.disconnect(on_master_source_replaced);
-            }
         }
     }
     
     void add_entry(MediaSource media) {
         File file = media.get_file();
+        
+        // The common case: the folder of the photo has an entry, and so do all its parents.
+        string? file_path = file.get_path();
+        if (file_path != null) {
+            Folders.SidebarEntry? folder_entry = entries.get(Path.get_dirname(file_path));
+            if (folder_entry != null) {
+                folder_entry.count++;
+                
+                return;
+            }
+        }
         
         Gee.ArrayList<File> elements = new Gee.ArrayList<File>();
         
@@ -93,10 +105,10 @@ public class Folders.Branch : Sidebar.Branch {
             // save current parent, needed if this entry needs to be grafted
             Folders.SidebarEntry? old_parent_entry = parent_entry;
             
-            parent_entry = entries.get(parent_dir);
+            parent_entry = entries.get(parent_dir.get_path());
             if (parent_entry == null) {
                 parent_entry = new Folders.SidebarEntry(parent_dir);
-                entries.set(parent_dir, parent_entry);
+                entries.set(parent_dir.get_path(), parent_entry);
                 
                 graft((old_parent_entry == null) ? get_root() : old_parent_entry, parent_entry);
             }
@@ -108,7 +120,11 @@ public class Folders.Branch : Sidebar.Branch {
     }
     
     private void remove_entry(File file) {
-        Folders.SidebarEntry? folder_entry = entries.get(file.get_parent());
+        string? file_path = file.get_path();
+        if (file_path == null)
+            return;
+        
+        Folders.SidebarEntry? folder_entry = entries.get(Path.get_dirname(file_path));
         if (folder_entry == null)
             return;
         
@@ -123,7 +139,7 @@ public class Folders.Branch : Sidebar.Branch {
         assert(prune_point != null);
         
         for (;;) {
-            bool removed = entries.unset(prune_point.dir);
+            bool removed = entries.unset(prune_point.dir.get_path());
             assert(removed);
             
             Folders.SidebarEntry? parent = get_parent(prune_point) as Folders.SidebarEntry;

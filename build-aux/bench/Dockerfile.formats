@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Shotwell contributors
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# The benchmark image plus what the corpus of other formats and the videos need: the GStreamer plug-ins that
+# decode a video (the metadata of a video fails without uridecodebin), ffmpeg and ImageMagick to make test
+# files, and the encoders of HEIF, AVIF, JPEG XL and JPEG 2000.
+#
+#   docker build -t shotwell-bench:p9 -f build-aux/bench/Dockerfile.formats build-aux/bench   (FROM shotwell-bench:p8)
+ARG BASE=shotwell-bench:p8
+FROM ${BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
+        ffmpeg imagemagick libheif-examples libheif-plugin-x265 libheif-plugin-libde265 libavif-bin libjxl-tools libopenjp2-tools \
+        webp libwebp-dev libheif-plugin-aomenc libheif-plugin-aomdec \
+    && rm -rf /var/lib/apt/lists/*

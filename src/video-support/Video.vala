@@ -199,45 +199,40 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         }
     }
 
-    public static bool is_duplicate(File? file, string? full_md5) {
-        assert(file != null || full_md5 != null);
-#if !NO_DUPE_DETECTION
-        return VideoTable.get_instance().has_duplicate(file, full_md5);
-#else
-        return false;
-#endif
+    // The source id of the video with `video_id`, which names its thumbnails, also before its row is made
+    public static string thumbnail_name_for(VideoID video_id) {
+        return ("%s-%016" + int64.FORMAT_MODIFIER + "x").printf(TYPENAME, video_id.id);
+    }
+    
+    // The id that thumbnail_name_for() gave `name` (without its extension), or an invalid id if it is not such a name
+    public static VideoID id_of_thumbnail_name(string name) {
+        string prefix = TYPENAME + "-";
+        if (!name.has_prefix(prefix) || name.length != prefix.length + 16)
+            return VideoID();
+        
+        return VideoID(int64.parse(name.substring(prefix.length), 16));
     }
 
-    public static ImportResult import_create(VideoImportParams params, out Video video) {
+    // `reserved`: the id the row is to have (VideoTable.reserve_id()), or none for the next one
+    public static ImportResult import_create(VideoRow row, out Video video,
+        VideoID reserved = VideoID()) {
         video = null;
 
         // add to the database
-        try {
-            if (VideoTable.get_instance().add(params.row).is_invalid())
-                return ImportResult.DATABASE_ERROR;
-        } catch (DatabaseError err) {
+        if (VideoTable.get_instance().add(row, reserved).is_invalid())
             return ImportResult.DATABASE_ERROR;
-        }
 
         // create local object but don't add to global until thumbnails generated
-        video = new Video(params.row);
+        video = new Video(row);
 
         return ImportResult.SUCCESS;
-    }
-
-    public static void import_failed(Video video) {
-        try {
-            VideoTable.get_instance().remove(video.get_video_id());
-        } catch (DatabaseError err) {
-            AppWindow.database_error(err);
-        }
     }
 
     public override BackingFileState[] get_backing_files_state() {
         BackingFileState[] backing = new BackingFileState[1];
         lock (backing_row) {
             backing[0] = new BackingFileState(backing_row.filepath, backing_row.filesize,
-                backing_row.timestamp, backing_row.md5);
+                backing_row.timestamp, new ContentHashes(backing_row.xxh3, backing_row.md5));
         }
 
         return backing;
@@ -247,9 +242,20 @@ public class Video : VideoSource, Flaggable, Monitorable, Dateable {
         return ThumbnailCache.fetch(this, scale);
     }
 
-    public override string get_master_md5() {
+    public override ContentHashes get_master_hashes() {
         lock (backing_row) {
-            return backing_row.md5;
+            return new ContentHashes(backing_row.xxh3, backing_row.md5);
+        }
+    }
+    
+    // Gives a video that has no XXH3 its hash (see HashBackfill)
+    public void set_xxh3(string xxh3) {
+        lock (backing_row) {
+            if (backing_row.xxh3 != null)
+                return;
+            
+            VideoTable.get_instance().set_xxh3(backing_row.video_id, xxh3);
+            backing_row.xxh3 = xxh3;
         }
     }
 

@@ -18,7 +18,7 @@ public class MediaSourceItem : CheckerboardItem {
         this.natural_collation_key = null;
     }
     
-    public string get_natural_collation_key() {
+    public unowned string get_natural_collation_key() {
         if (this.natural_collation_key == null) {
             this.natural_collation_key = NaturalCollate.collate_key(this.get_title());
         }
@@ -872,9 +872,19 @@ public abstract class MediaPage : CheckerboardPage {
         sort_ascending_action().change_state (ascending ? "ascending" : "descending");
     }
     
+    // The sort criterion of the comparator last set on the view, 0 if none was.
+    private int view_sort_by = 0;
+    
+    // True if the view is ordered by the exposure time of its items (earliest first, or latest first
+    // if its is_descending() is true).
+    public bool is_view_sorted_by_exposure_time() {
+        return view_sort_by == SortBy.EXPOSURE_DATE;
+    }
+    
     void set_view_comparator(int sort_by, bool ascending) {
         Comparator comparator;
         ComparatorPredicate predicate;
+        SortKey? sort_key = null;
         
         switch (sort_by) {
             case SortBy.TITLE:
@@ -885,11 +895,13 @@ public abstract class MediaPage : CheckerboardPage {
             case SortBy.EXPOSURE_DATE:
                 comparator = Thumbnail.exposure_time_ascending_comparator;
                 predicate = Thumbnail.exposure_time_comparator_predicate;
+                sort_key = Thumbnail.exposure_time_sort_key;
                 break;
             
             case SortBy.RATING:
                 comparator = Thumbnail.rating_ascending_comparator;
                 predicate = Thumbnail.rating_comparator_predicate;
+                sort_key = Thumbnail.rating_sort_key;
                 break;
             
             case SortBy.FILENAME:
@@ -904,7 +916,8 @@ public abstract class MediaPage : CheckerboardPage {
                 break;
         }
         
-        get_view().set_comparator(comparator, predicate, !ascending);
+        view_sort_by = sort_by;
+        get_view().set_comparator(comparator, predicate, !ascending, sort_key);
     }
 
     protected void sync_sort() {

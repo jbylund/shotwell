@@ -9,6 +9,13 @@ public class Thumbnails {
     public Thumbnails() {
     }
     
+    // The thumbnails in the order of ThumbnailCache.ALL_SIZES
+    public Thumbnails.of(Gdk.Pixbuf[] thumbnails) {
+        assert(thumbnails.length == ThumbnailCache.ALL_SIZES.length);
+        for (int ctr = 0; ctr < thumbnails.length; ctr++)
+            map.set(ThumbnailCache.ALL_SIZES[ctr], thumbnails[ctr]);
+    }
+    
     public void set(ThumbnailCache.Size size, Gdk.Pixbuf pixbuf) {
         map.set(size, pixbuf);
     }
@@ -57,7 +64,7 @@ public class ThumbnailCache : Object {
         }
     }
     
-    private static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
+    public static Size[] ALL_SIZES = { Size.LARGE, Size.BIG, Size.MEDIUM };
     
     public delegate void AsyncFetchCallback(Gdk.Pixbuf? pixbuf, Gdk.Pixbuf? unscaled, Dimensions dim,
         Gdk.InterpType interp, Error? err);
@@ -219,17 +226,69 @@ public class ThumbnailCache : Object {
     
     public static void import_from_source(ThumbnailSource source, bool force = false)
         throws Error {
+#if BENCHMARK
+        var bench_scope = new BenchCounters.Scope(BenchCounters.Probe.THUMBNAIL_IMPORT_FROM_SOURCE); bench_scope.start();
+#endif
         debug("import from source: %s", source.to_string());
         big._import_from_source(source, force);
         medium._import_from_source(source, force);
         large._import_from_source(source, force);
     }
     
-    public static void import_thumbnails(ThumbnailSource source, Thumbnails thumbnails,
-        bool force = false) throws Error {
-        big._import_thumbnail(source, thumbnails.get(Size.BIG), force);
-        medium._import_thumbnail(source, thumbnails.get(Size.MEDIUM), force);
-        large._import_thumbnail(source, thumbnails.get(Size.LARGE), force);
+    // Told of the file of a thumbnail before it is written (the import's record and journal)
+    public delegate void NamedFunc(File file);
+    
+    // The thumbnails of a photo or a video whose row is still to be made, but whose id is known: `thumbnail_name` is
+    // what its get_representative_id() will give (Photo.thumbnail_name_for(), Video.thumbnail_name_for()). They are
+    // written where the cache keeps them, in the order of ALL_SIZES: JPEG files as they are, or pixbufs in `format`.
+    // `named` is told of each file
+    // before it is written, and a JPEG is written into the file itself, with no file of another name on the way, so
+    // that what a killed process leaves is the file `named` was told of. Any thread.
+    public static File[] write_encoded_for(string thumbnail_name, EncodedThumbnail[] thumbnails, NamedFunc named)
+        throws Error {
+        assert(thumbnails.length == ALL_SIZES.length);
+        
+        File[] written = new File[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            written[ctr] = get_cache_for(ALL_SIZES[ctr]).get_cached_file(thumbnail_name, PhotoFileFormat.JFIF);
+            named(written[ctr]);
+            write_in_place(written[ctr], thumbnails[ctr].jpeg);
+        }
+        
+        return written;
+    }
+    
+    public static File[] write_pixbufs_for(string thumbnail_name, Thumbnails thumbnails, PhotoFileFormat format,
+        NamedFunc named) throws Error {
+        File[] written = new File[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            written[ctr] = get_cache_for(ALL_SIZES[ctr]).get_cached_file(thumbnail_name, format);
+            named(written[ctr]);
+            write_thumbnail(written[ctr], thumbnails.get(ALL_SIZES[ctr]), format, true);
+        }
+        
+        return written;
+    }
+    
+    // Writes `contents` into `file` itself (created, or emptied), not into a file of another name that is then
+    // renamed to it. Not FileUtils.set_contents_full(): it made P8 7% slower, measured (import-v2-safe-report.md,
+    // step 3)
+    private static void write_in_place(File file, Bytes contents) throws Error {
+        string path = file.get_path();
+        int fd = Posix.open(path, Posix.O_WRONLY | Posix.O_CREAT | Posix.O_TRUNC | Posix.O_CLOEXEC, 0666);
+        if (fd < 0)
+            throw BlockReader.make_write_error(path, Posix.errno);
+        
+        unowned uint8[] data = contents.get_data();
+        try {
+            BlockReader.write_all(fd, data, data.length, path);
+        } catch (Error err) {
+            Posix.close(fd);
+            
+            throw err;
+        }
+        if (Posix.close(fd) != 0)
+            throw BlockReader.make_write_error(path, Posix.errno);
     }
     
     public static void duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {
@@ -306,38 +365,25 @@ public class ThumbnailCache : Object {
         }
     }
     
-    // This does not add the thumbnails to the ThumbnailCache, merely generates them for the
-    // supplied image file.
-    public static void generate_for_photo(Thumbnails thumbnails, PhotoFileReader reader,
-        Orientation orientation, Dimensions original_dim) throws Error {
-        // Taking advantage of Size's values matching their pixel size
-        Size max_size = Size.BIG * 2;
-        Dimensions dim = max_size.get_scaling().get_scaled_dimensions(original_dim);
-        Gdk.Pixbuf? largest_thumbnail = null;
-        try {
-            largest_thumbnail = reader.scaled_read(original_dim, dim);
-        } catch (Error err) {
-            // if the scaled read generated an error, catch it and try to do an unscaled read
-            // followed by a downsample. If the call to unscaled_read() below throws an error,
-            // just propagate it up to the caller
-            largest_thumbnail = reader.unscaled_read();
-        }
-        largest_thumbnail = orientation.rotate_pixbuf(largest_thumbnail);
-        Dimensions largest_thumb_dimensions = Dimensions.for_pixbuf(largest_thumbnail);
-
-        foreach (Size size in ALL_SIZES) {
-            dim = size.get_scaling().get_scaled_dimensions(largest_thumb_dimensions);
-            thumbnails.set(size, largest_thumbnail.scale_simple(dim.width, dim.height, Gdk.InterpType.HYPER));
+    // The sizes of the thumbnails of a picture of width x height as it is shown (turned by its orientation), in the
+    // order of ALL_SIZES: each is fitted to it, as LibraryPhoto.generate_thumbnails() fits them (a ThumbnailSizeRule)
+    public static void thumbnail_sizes(int width, int height, out int[] widths, out int[] heights) {
+        widths = new int[ALL_SIZES.length];
+        heights = new int[ALL_SIZES.length];
+        for (int ctr = 0; ctr < ALL_SIZES.length; ctr++) {
+            Dimensions dim = ALL_SIZES[ctr].get_scaling().get_scaled_dimensions(Dimensions(width, height));
+            widths[ctr] = dim.width;
+            heights[ctr] = dim.height;
         }
     }
     
-    public static void generate_for_video_frame(Thumbnails thumbnails, Gdk.Pixbuf preview_frame) {
-        foreach (Size size in ALL_SIZES) {
-            Scaling current_scaling = size.get_scaling();
-            Gdk.Pixbuf current_thumbnail = current_scaling.perform_on_pixbuf(preview_frame,
-                Gdk.InterpType.HYPER, true);
-            thumbnails.set(size, current_thumbnail);
-        }
+    // The thumbnails of a picture as it is shown, in the order of ALL_SIZES (ThumbnailMaker.make()). This does not add
+    // them to the ThumbnailCache.
+    public static Gdk.Pixbuf[] make_thumbnails(Gdk.Pixbuf shown) {
+        int[] widths, heights;
+        thumbnail_sizes(shown.width, shown.height, out widths, out heights);
+        
+        return ThumbnailMaker.make(shown, widths, heights);
     }
     
     // Displaying a debug message for each thumbnail loaded and dropped can cause a ton of messages
@@ -479,28 +525,6 @@ public class ThumbnailCache : Object {
         
         // See note in _import_with_pixbuf for reason why this is not maintained in in-memory
         // cache
-    }
-    
-    private void _import_thumbnail(ThumbnailSource source, Gdk.Pixbuf? scaled, bool force = false) 
-        throws Error {
-        assert(scaled != null);
-        assert(Dimensions.for_pixbuf(scaled).approx_scaled(size.get_scale()));
-        
-        // if not forcing the cache operation, check if file exists and is represented in the
-        // database before continuing
-        if (!force) {
-            if (_exists(source))
-                return;
-        } else {
-            // wipe previous from system and continue
-            _remove(source);
-        }
-        
-        save_thumbnail(get_source_cached_file(source), scaled, source);
-        
-        // do NOT store in the in-memory cache ... if a lot of photos are being imported at
-        // once, this will blow cache locality, especially when the user is viewing one portion
-        // of the collection while new photos are added far off the viewport
     }
     
     private void _duplicate(ThumbnailSource src_source, ThumbnailSource dest_source) {
@@ -649,8 +673,33 @@ public class ThumbnailCache : Object {
     }
     
     private void save_thumbnail(File file, Gdk.Pixbuf pixbuf, ThumbnailSource source) throws Error {
-        source.get_preferred_thumbnail_format().create_writer(file.get_path()).write(pixbuf,
-            DEFAULT_QUALITY);
+        write_thumbnail(file, pixbuf, source.get_preferred_thumbnail_format());
+    }
+    
+    // `in_place`: a JPEG goes into the file itself (write_in_place()), not through a file of another name
+    private static void write_thumbnail(File file, Gdk.Pixbuf pixbuf, PhotoFileFormat format, bool in_place = false)
+        throws Error {
+        // A JPEG of plain RGB pixels is encoded here, in this process, and not by a glycin loader
+        // (which costs a copy of the pixels each way and about as much CPU again as the encode)
+        if (format == PhotoFileFormat.JFIF && !pixbuf.has_alpha && pixbuf.n_channels == 3
+            && pixbuf.bits_per_sample == 8) {
+            Bytes? encoded = ThumbnailMaker.encode_rgb(pixbuf.get_pixels(), pixbuf.width, pixbuf.height,
+                pixbuf.rowstride);
+            if (encoded != null) {
+                if (in_place) {
+                    write_in_place(file, encoded);
+                    
+                    return;
+                }
+                FileOutputStream os = file.replace(null, false, FileCreateFlags.NONE);
+                os.write_all(encoded.get_data(), null);
+                os.close();
+                
+                return;
+            }
+        }
+        
+        format.create_writer(file.get_path()).write(pixbuf, DEFAULT_QUALITY);
     }
 }
 

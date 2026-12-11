@@ -1,0 +1,92 @@
+# The branches merged into the fork composite (joe/fork-composite) by update.sh, in this order, after upstream
+# master. A branch that upstream has all of can come out (update.sh lists them).
+
+# the import pipeline (v2), which already has the camera, sorting, view-filter, start-up, monitor, XXH3 and
+# benchmark branches
+origin/joe/import-v2-main
+
+# JfifWriter encodes with libjpeg (the encoder of the thumbnails) instead of glycin: a RAW development's JPEG at
+# import, and saved edits and exports to JPEG
+origin/joe/jpeg-encode-libjpeg
+
+# Thumbnail: the list of tags made when the thumbnail is exposed (fork PR #71)
+origin/joe/gitlab/thumbnail-tags-on-expose
+
+# TieredList (fork PR #62, with the branch it is stacked on). The composite already has this TieredList through a
+# copy commit (406a122f) of the import branch; this brings the real history, so that branches stacked on #62 merge
+origin/joe/sorted-list/tiered-vector
+
+# TieredList.remove_all in one pass instead of a search from the start for each item (fork PR #81, on #62)
+origin/joe/tiered-list/remove-all
+
+# CheckerboardLayout: from 20,000 items on, only the rows near the viewport are measured and the height of the page is
+# estimated (fork PR #85)
+origin/joe/layout/virtual
+
+# LibraryWindow: the first photo for the Fullscreen action without listing every photo; one arrow key at 300,000 photos
+# 155 -> 0.5 ms (fork PR #86)
+origin/joe/gitlab/fullscreen-start-first
+
+# TieredList.add_all inserts a run at once (stacked on #81); for the one-pass refilter
+origin/joe/tiered-list/add-all
+
+# ViewCollection: filter every view in one pass instead of a pass for the shown and one for the hidden (fork PR #83)
+origin/joe/gitlab/refilter-one-pass
+
+# Properties: summarize many photos without a DateTime for each, and from the ends of a view sorted by exposure time
+# (fork PR #84, on the exposure-time integer key branch the composite has)
+origin/joe/gitlab/properties-multi-faster
+
+# Trashing many photos: Tag.detach_many looks the children up once (fork PR #87), ProgressDialog runs the event loop
+# when the display is updated (fork PR #88); unselect all clears the selection when every view goes (fork PR #89)
+origin/joe/gitlab/tag-detach-many-batch
+origin/joe/gitlab/progress-dialog-spin-when-updated
+origin/joe/gitlab/unselect-all-clears
+
+# Select all adds the views in selection order (fork PR #90)
+origin/joe/gitlab/select-all-in-order
+
+# Tags as rows: a Tag tree table and a row for each photo's terminal tags (schema 26), undo of untagging attaches each tag
+# once, the file is compacted after the migration (fork PR #91)
+origin/joe/tags/rows
+
+# Trash and undo of many photos, 1M heavy: 8.5-9.6 s -> 1.0 s (spread selection 2.4 s), undo 3.6-3.9 s -> 0.83 s (fork issue
+# #95; notes in docs/trash-untrash-notes.md). Tag.break_link_many takes only its own views, the containers of a relink are looked up
+# once, the rows of the tags are deleted and stored together, the views are frozen, events are told once per event,
+# remove_marked takes its objects out of the set in one call. Behaviour changes that need the owner's yes before PRs: see
+# the notes. Not for upstream as it is.
+origin/joe/trash/remove-batch
+
+# Adjust date and time of many photos: the events are looked at once (191 s -> 4.8 s for 10,000 photos at 50,000), and undo
+# puts every photo back in its event (fork PR #97 for upstream; this is the composite copy with the operations screen of the
+# timing probe, fork PR #98)
+origin/joe/adjust-date-composite
+
+# Moving photos to an event: one proxy for each event the photos leave, not one for each photo (merge events after an undone
+# new event 13-19 s -> 1.2 s; fork PR #99 for upstream, composite copy with the merge modes of the screen, fork PR #100)
+origin/joe/merge-events-work
+
+# Flag: the progress dialog is brought up to date a hundred times, not once for each photo (10k photos at 50k 16-19 s -> 1.2 s;
+# fork PR #101 for upstream, composite copy with TAGSCREEN=flag, fork PR #102)
+origin/joe/flag-progress-work
+
+# Flagging a photo does not queue a reflow of the grid (the alteration of a flag is metadata:flags and metadata:flagged, only the first alone was let through): with the progress dialog at every photo 16-19 s -> 2.0 s
+origin/joe/flag-no-reflow
+
+# Altered objects of a frozen collection are put in place in one pass (SortedList.resort_items, DataSet.defer_resort); adjust date 10k at 50k 4.7 s -> 0.29 s (fork PR #104)
+origin/joe/resort-altered
+
+# Undo of duplicate destroys the duplicates together (1k at 50k: 17.4-18.0 s -> 0.87 s; fork PR for upstream, composite copy with the screen checks)
+origin/joe/duplicate-undo-batch
+
+# Duplicate: the file copy lets the main loop run every 100 ms, not at each progress call (1k at 100k 10.6 s -> 6.8 s; fork PR #107 for upstream, composite copy #108)
+origin/joe/duplicate-spin-throttle
+
+# Marking photos dirty for the metadata writer tells the collections once (rename of the biggest tag, 85k photos at 200k: 3.5 s -> 1.6 s; fork PR #109)
+origin/joe/metadata-dirty-freeze
+
+# A quiet log: no seat, an event comment that is none (fork PR #110)
+origin/joe/quiet-background
+
+# Reparent a tag: attach and detach the photos together, 7.3 s -> 1.9 s for the biggest tag at 50k (fork PR #111)
+origin/joe/reparent-batch

@@ -1,0 +1,36 @@
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="Seed 03-04" filter_ms=635.2 idle_ms=651.4 shown=4322 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="00-01-19" filter_ms=548.9 idle_ms=566.7 shown=28511 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="zzzz" filter_ms=527.7 idle_ms=534.4 shown=0 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="s" filter_ms=559.7 idle_ms=578.3 shown=300000 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=284.3 idle_ms=292.2 shown=300000 page=Library
+round1 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH done
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="Seed 03-04" filter_ms=732.2 idle_ms=744.0 shown=4322 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="00-01-19" filter_ms=553.8 idle_ms=571.2 shown=28511 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="zzzz" filter_ms=569.1 idle_ms=575.8 shown=0 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="s" filter_ms=664.8 idle_ms=678.2 shown=300000 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=335.1 idle_ms=346.9 shown=300001 page=Library
+round1 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH done
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="Seed 03-04" filter_ms=682.0 idle_ms=696.6 shown=4322 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="00-01-19" filter_ms=578.5 idle_ms=612.6 shown=28511 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="zzzz" filter_ms=528.7 idle_ms=535.7 shown=0 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="s" filter_ms=515.4 idle_ms=530.9 shown=300000 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=280.3 idle_ms=288.3 shown=300000 page=Library
+round2 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH done
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="Seed 03-04" filter_ms=672.4 idle_ms=684.8 shown=4322 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="00-01-19" filter_ms=569.4 idle_ms=587.4 shown=28511 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="zzzz" filter_ms=521.4 idle_ms=527.9 shown=0 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="s" filter_ms=668.5 idle_ms=683.8 shown=300000 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=362.2 idle_ms=373.7 shown=300001 page=Library
+round2 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH done
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="Seed 03-04" filter_ms=669.5 idle_ms=682.5 shown=4322 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="00-01-19" filter_ms=578.2 idle_ms=599.3 shown=28511 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="zzzz" filter_ms=502.7 idle_ms=509.3 shown=0 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="s" filter_ms=506.3 idle_ms=521.9 shown=300000 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=278.9 idle_ms=286.6 shown=300000 page=Library
+round3 tags-baseh cv2t-tags-heavy-300000 | BENCH_SEARCH done
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="Seed 03-04" filter_ms=744.4 idle_ms=758.1 shown=4322 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="00-01-19" filter_ms=546.1 idle_ms=564.5 shown=28511 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="zzzz" filter_ms=524.7 idle_ms=531.9 shown=0 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="s" filter_ms=680.7 idle_ms=696.1 shown=300000 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH text="" filter_ms=316.0 idle_ms=327.6 shown=300001 page=Library
+round3 tags-s3h t26-tags-heavy-300000 | BENCH_SEARCH done

@@ -103,11 +103,17 @@ public class DataCollection {
     }
     
     private string name;
-    private DataSet dataset = new DataSet();
+    // Holds exactly the objects whose membership is this collection.
+    private DataSet dataset = new DataSet(false);
     private Gee.HashMap<string, Value?> properties = new Gee.HashMap<string, Value?>();
     private int64 object_ordinal_generator = 0;
     private int notifies_frozen = 0;
     private Gee.HashMap<DataObject, Alteration> frozen_items_altered = null;
+    // The last merge of two alterations of an object while frozen. Alterations are immutable, and the objects of a
+    // collection are mostly altered in the same way one after the other, so the same merge comes again.
+    private Alteration? merged_from = null;
+    private Alteration? merged_with = null;
+    private Alteration? merged_to = null;
     private bool fire_ordering_changed = false;
     
     // When this signal has been fired, the added items are part of the collection
@@ -230,9 +236,9 @@ public class DataCollection {
     }
     
     public virtual void set_comparator(Comparator comparator, ComparatorPredicate? predicate,
-        bool descending = false) {
-        dataset.set_comparator(comparator, predicate, descending);
-        notify_ordering_changed();
+        bool descending = false, SortKey? sort_key = null) {
+        if (dataset.set_comparator(comparator, predicate, descending, sort_key))
+            notify_ordering_changed();
     }
     
     // Return to natural ordering of DataObjects, which is order-added
@@ -243,6 +249,14 @@ public class DataCollection {
     
     public virtual Gee.Collection<DataObject> get_all() {
         return dataset.get_all();
+    }
+    
+    // An empty set that orders objects as this collection does.
+    protected DataSet get_dataset_template() {
+        DataSet empty = new DataSet();
+        empty.set_comparator(dataset.get_comparator(), dataset.get_comparator_predicate(), dataset.is_descending());
+        
+        return empty;
     }
     
     protected DataSet get_dataset_copy() {
@@ -268,12 +282,7 @@ public class DataCollection {
     // Because subclasses may filter out objects (by overriding key methods here), need an
     // internal_contains for consistency checking.
     private bool internal_contains(DataObject object) {
-        if (!dataset.contains(object))
-            return false;
-        
-        assert(object.get_membership() == this);
-        
-        return true;
+        return object.is_member_of(this);
     }
     
     private void internal_add(DataObject object) {
@@ -305,7 +314,27 @@ public class DataCollection {
         bool removed = dataset.remove(object);
         assert(removed);
         
+        // an alteration of an object that has left is of no use to the observers when the collection thaws
+        if (frozen_items_altered != null)
+            frozen_items_altered.unset(object);
+        
         object.internal_clear_membership();
+    }
+    
+    private void internal_remove_many(Gee.Collection<DataObject> objects) {
+        if (objects.size == 0)
+            return;
+        
+        bool removed = dataset.remove_many(objects);
+        assert(removed);
+        
+        foreach (DataObject object in objects) {
+            // an alteration of an object that has left is of no use to the observers when the collection thaws
+            if (frozen_items_altered != null)
+                frozen_items_altered.unset(object);
+            
+            object.internal_clear_membership();
+        }
     }
     
     // Returns false if item is already part of the collection.
@@ -427,8 +456,9 @@ public class DataCollection {
         // freeze the marker before signalling, so it doesn't remove all its items
         marker.freeze();
         
-        // remove everything in the marked list
+        // remove everything in the marked list, all of it from the set in one call
         Gee.ArrayList<DataObject> skipped = null;
+        Gee.ArrayList<DataObject> present = new Gee.ArrayList<DataObject>();
         foreach (DataObject object in marker.marked) {
             // although marker should track items already removed, catch it here as well
             if (!internal_contains(object)) {
@@ -442,8 +472,10 @@ public class DataCollection {
                 continue;
             }
             
-            internal_remove(object);
+            present.add(object);
         }
+        
+        internal_remove_many(present);
         
         if (skipped != null)
             marker.marked.remove_all(skipped);
@@ -501,9 +533,16 @@ public class DataCollection {
     public void internal_notify_altered(DataObject object, Alteration alteration) {
         assert(internal_contains(object));
         
-        bool resort_occurred = dataset.resort_object(object, alteration);
+        bool frozen = are_notifications_frozen();
         
-        if (are_notifications_frozen()) {
+        // frozen, the object is put in its place with the others altered, when the notifications thaw
+        bool resort_occurred = false;
+        if (frozen)
+            dataset.defer_resort(object, alteration);
+        else
+            resort_occurred = dataset.resort_object(object, alteration);
+        
+        if (frozen) {
             if (frozen_items_altered == null)
                 frozen_items_altered = new Gee.HashMap<DataObject, Alteration>();
             
@@ -511,7 +550,7 @@ public class DataCollection {
             // new one, otherwise set the supplied one
             Alteration? current = frozen_items_altered.get(object);
             if (current != null)
-                current = current.compress(alteration);
+                current = compress_cached(current, alteration);
             else
                 current = alteration;
             
@@ -526,6 +565,18 @@ public class DataCollection {
             notify_ordering_changed();
         
         notify_items_altered(get_alteration_singleton(object, alteration));
+    }
+    
+    private Alteration compress_cached(Alteration current, Alteration alteration) {
+        if (merged_to != null && (merged_from == current || merged_from.equals(current))
+            && (merged_with == alteration || merged_with.equals(alteration)))
+            return merged_to;
+        
+        merged_to = current.compress(alteration);
+        merged_from = current;
+        merged_with = alteration;
+        
+        return merged_to;
     }
     
     public Value? get_property(string name) {
@@ -590,8 +641,12 @@ public class DataCollection {
         if (notifies_frozen == 0)
             return;
         
-        if (--notifies_frozen == 0)
+        if (--notifies_frozen == 0) {
+            if (dataset.resort_deferred())
+                fire_ordering_changed = true;
+            
             notify_thawed();
+        }
     }
     
     public bool are_notifications_frozen() {
@@ -612,7 +667,8 @@ public class DataCollection {
             Gee.Map<DataObject, Alteration> copy = frozen_items_altered;
             frozen_items_altered = null;
             
-            notify_items_altered(copy);
+            if (copy.size > 0)
+                notify_items_altered(copy);
         }
         
         if (fire_ordering_changed) {

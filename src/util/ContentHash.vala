@@ -1,0 +1,119 @@
+/* SPDX-FileCopyrightText: 2026 Software Freedom Conservancy Inc.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+// The hash that identifies the content of a file or of a block of bytes. Every place that computes
+// one goes through here, so the algorithm is chosen in a single place.
+
+// XXH3 (128 bits, written as the 32 hex characters of its canonical form) of data that arrives in pieces, for
+// callers that read the file themselves
+public class ContentHasher {
+    private Xxh3.Hasher xxh3 = new Xxh3.Hasher();
+    
+    public void update(uint8[] data, size_t length) {
+        xxh3.update(data[0:length]);
+    }
+    
+    // Valid once; the hasher cannot be updated afterwards.
+    public string get_string() {
+        return xxh3.get_hex();
+    }
+}
+
+public string content_hash_file(File file) throws Error {
+    return content_hashes_file(file, false).xxh3;
+}
+
+private string get_local_path(File file) throws Error {
+    string? path = file.get_path();
+    if (path == null)
+        throw new IOError.NOT_SUPPORTED("%s is not a local file".printf(file.get_uri()));
+    
+    return path;
+}
+
+// The hashes of one file, thumbnail or preview. A hash that is stored now is XXH3. MD5 is only
+// there when a row of the library that has no XXH3 yet could be the same content (see
+// LegacyHashes), because such a row can only be matched by its MD5.
+public class ContentHashes {
+    public string? xxh3;
+    public string? md5;
+    
+    public ContentHashes(string? xxh3, string? md5) {
+        this.xxh3 = (xxh3 == null || xxh3 == "") ? null : xxh3;
+        this.md5 = (md5 == null || md5 == "") ? null : md5;
+    }
+    
+    public bool is_empty() {
+        return xxh3 == null && md5 == null;
+    }
+    
+    // True if both are the hash of the same content. Hashes made with different algorithms
+    // cannot be compared, so that is not a match; neither is a missing hash.
+    public bool matches(ContentHashes? other) {
+        if (other == null)
+            return false;
+        
+        if (xxh3 != null && other.xxh3 != null)
+            return xxh3 == other.xxh3;
+        
+        if (md5 != null && other.md5 != null)
+            return md5 == other.md5;
+        
+        return false;
+    }
+    
+    // As matches(), but two empty hashes are the same
+    public bool same_as(ContentHashes? other) {
+        if (other == null)
+            return is_empty();
+        
+        return (is_empty() && other.is_empty()) || matches(other);
+    }
+    
+    public string to_string() {
+        return "xxh3=%s md5=%s".printf(xxh3 ?? "-", md5 ?? "-");
+    }
+}
+
+// Hashes the data in one pass: XXH3, and the MD5 as well when with_md5 is set.
+public class ContentHashesBuilder {
+    private ContentHasher xxh3 = new ContentHasher();
+    private Checksum? md5 = null;
+    
+    public ContentHashesBuilder(bool with_md5) {
+        if (with_md5)
+            md5 = new Checksum(ChecksumType.MD5);
+    }
+    
+    public void update(uint8[] data, size_t length) {
+        xxh3.update(data, length);
+        if (md5 != null)
+            md5.update((uchar[]) data, length);
+    }
+    
+    public ContentHashes get_hashes() {
+        return new ContentHashes(xxh3.get_string(), (md5 != null) ? md5.get_string() : null);
+    }
+}
+
+public ContentHashes content_hashes_file(File file, bool with_md5) throws Error {
+#if BENCHMARK
+    var bench_scope = new BenchCounters.Scope.md5(file); bench_scope.start();
+#endif
+    ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
+    BlockReader.read_file(get_local_path(file), (buffer, length) => { builder.update(buffer, length); });
+    
+    return builder.get_hashes();
+}
+
+public ContentHashes content_hashes_data(uint8[] data, size_t length, bool with_md5) {
+    ContentHashesBuilder builder = new ContentHashesBuilder(with_md5);
+    builder.update(data, length);
+    
+    return builder.get_hashes();
+}
+
+public ContentHashes content_hashes_bytes(Bytes bytes, bool with_md5) {
+    return content_hashes_data(bytes.get_data(), bytes.get_size(), with_md5);
+}

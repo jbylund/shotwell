@@ -84,6 +84,12 @@ public class LibraryWindow : AppWindow {
     
     // Sidebar tree and roots (ordered by SidebarRootPosition)
     private Sidebar.Tree sidebar_tree;
+    
+#if BENCHMARK
+    public Gtk.TreeModel? get_sidebar_model_for_benchmark() {
+        return sidebar_tree.get_model();
+    }
+#endif
     private Library.Branch library_branch = new Library.Branch();
     private Tags.Branch tags_branch = new Tags.Branch();
     private Folders.Branch folders_branch = new Folders.Branch();
@@ -389,12 +395,11 @@ public class LibraryWindow : AppWindow {
 
         // if a selection is present, use the first selected LibraryPhoto, otherwise do
         // nothing; if no selection present, use the first LibraryPhoto
-        Gee.List<DataSource>? sources = (view.get_selected_count() > 0)
-            ? view.get_selected_sources_of_type(typeof(LibraryPhoto))
-            : view.get_sources_of_type(typeof(LibraryPhoto));
+        DataSource? source = (view.get_selected_count() > 0)
+            ? view.get_first_selected_source_of_type(typeof(LibraryPhoto))
+            : view.get_first_source_of_type(typeof(LibraryPhoto));
 
-        return (sources != null && sources.size != 0)
-            ? (Photo) sources[0] : null;
+        return (Photo?) source;
     }
 
     private bool get_fullscreen_photo(Page page, out CollectionPage collection, out Photo start,
@@ -670,6 +675,44 @@ public class LibraryWindow : AppWindow {
         action.set_state (is_shown);
     }
     
+    // Benchmark hook, started by SHOTWELL_BENCH_SEARCH (texts separated by "|"; an empty text clears
+    // the box): after delay_ms, types each text into the search box as the user would and prints
+    // how long the filter took, and how long until the main loop was idle again.
+    private string[] bench_texts = new string[0];
+
+    public void bench_search(string[] given, uint delay_ms) {
+        // the timers outlive the caller's array, so keep a copy in the window
+        bench_texts = new string[given.length];
+        for (int i = 0; i < given.length; i++)
+            bench_texts[i] = given[i];
+        GLib.Timeout.add(delay_ms, () => {
+            show_search_bar(true);
+            bench_search_step(0);
+            return false;
+        });
+    }
+
+    private void bench_search_step(int index) {
+        if (index >= bench_texts.length) {
+            stderr.printf("BENCH_SEARCH done\n");
+            GLib.Process.exit(0);
+        }
+
+        string? text = (bench_texts[index] == "") ? null : bench_texts[index];
+        ViewCollection view = get_current_page().get_view();
+        int64 t0 = GLib.get_monotonic_time();
+        search_actions.text.set_text(text);
+        int64 t1 = GLib.get_monotonic_time();
+        GLib.Idle.add_full(GLib.Priority.LOW, () => {
+            int64 t2 = GLib.get_monotonic_time();
+            stderr.printf("BENCH_SEARCH text=\"%s\" filter_ms=%.1f idle_ms=%.1f shown=%d page=%s\n",
+                bench_texts[index], (t1 - t0) / 1000.0, (t2 - t0) / 1000.0, view.get_count(),
+                get_current_page().get_page_name());
+            bench_search_step(index + 1);
+            return false;
+        });
+    }
+
     public void show_search_bar(bool display) {
         if (!(get_current_page() is CheckerboardPage))
             return;
@@ -1212,6 +1255,10 @@ public class LibraryWindow : AppWindow {
         return (get_current_page() is CheckerboardPage) ? is_search_toolbar_visible : false;
     }
     
+    // Shared by all pages. install_view_filter() ignores a filter that is already installed, so
+    // showing a page again neither adds another filter to its view nor filters its items again.
+    private DisabledViewFilter disabled_view_filter = new DisabledViewFilter();
+
     // Turns the search bar on or off.  Note that if show is true, page must not be null.
     private void toggle_search_bar(bool show, CheckerboardPage? page = null) {
         search_toolbar.set_reveal_child(show);
@@ -1221,7 +1268,7 @@ public class LibraryWindow : AppWindow {
             page.get_view().install_view_filter(page.get_search_view_filter());
         } else {
             if (page != null)
-                page.get_view().install_view_filter(new DisabledViewFilter());
+                page.get_view().install_view_filter(disabled_view_filter);
         }
     }
     
@@ -1298,14 +1345,16 @@ public class LibraryWindow : AppWindow {
     }
     
     private void on_update_properties() {
-        properties_scheduler.at_idle();
+        // Rebuilding the properties is expensive, and nobody can read a summary that changes more
+        // than a few times a second, so collapse a burst of changes into one update.
+        properties_scheduler.after_timeout(50, false);
     }
     
     private void on_update_properties_now() {
         if (bottom_frame.visible)
             basic_properties.update_properties(get_current_page());
 
-        if (extended_properties.visible)
+        if (extended_properties_revealer.get_reveal_child())
             extended_properties.update_properties(get_current_page());
     }
     

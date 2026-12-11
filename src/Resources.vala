@@ -804,6 +804,9 @@ along with Shotwell; if not, write to the Free Software Foundation, Inc.,
     public void init () {
         init_icon_theme_engine();
         init_css_provider();
+        // the import's workers take the badge of a video that cannot be read; made here, on the main thread,
+        // they only read it (two that made it at the same moment could get a pixbuf the other one freed)
+        get_noninterpretable_badge_pixbuf();
         // load application-wide stock icons as IconSets
         generate_rating_strings();
     }
